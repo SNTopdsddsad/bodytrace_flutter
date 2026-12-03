@@ -204,6 +204,20 @@ class BodyTraceRepository {
         .toList();
   }
 
+  Future<FoodItem> createFood(FoodCreatePayload payload) async {
+    final data = await _api.post('/api/v1/foods', data: payload.toJson());
+    return FoodItem.fromJson(_asMap(_asMap(data)['food']));
+  }
+
+  Future<FoodItem> updateFood(String id, FoodPatchPayload patch) async {
+    final data = await _api.patch('/api/v1/foods/$id', data: patch.toJson());
+    return FoodItem.fromJson(_asMap(_asMap(data)['food']));
+  }
+
+  Future<void> deleteFood(String id) async {
+    await _api.delete('/api/v1/foods/$id');
+  }
+
   Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {
     if (query.trim().isEmpty) return const [];
     final data = await _api.get(
