@@ -1,0 +1,593 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../core/config/app_config.dart';
+import '../../core/media/meal_photo_preparer.dart';
+import '../../core/models/meal_models.dart';
+import '../../core/native/sticker_cutout_service.dart';
+import '../../core/state/app_state.dart';
+import '../../core/theme/bodytrace_tokens.dart';
+import '../journal/meal_photo_image.dart';
+
+Future<List<XFile>> _pickGallery() => ImagePicker().pickMultiImage();
+
+class MealPhotoCamera extends ConsumerStatefulWidget {
+  const MealPhotoCamera({
+    super.key,
+    required this.mealType,
+    required this.onMealChanged,
+    required this.onFinished,
+    this.pickGallery = _pickGallery,
+    this.preparer = const MealPhotoPreparer(),
+  });
+
+  final MealType mealType;
+  final ValueChanged<MealType> onMealChanged;
+  final void Function(MealPhotoSlot, MealPhotoBatchResult) onFinished;
+  final Future<List<XFile>> Function() pickGallery;
+  final MealPhotoPreparer preparer;
+
+  @override
+  ConsumerState<MealPhotoCamera> createState() => _MealPhotoCameraState();
+}
+
+class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
+    with WidgetsBindingObserver {
+  late final BodyTraceController _controller;
+  late final bool _demo;
+  CameraController? _camera;
+  bool _cameraReady = false;
+  int _cameraGeneration = 0;
+  int _selection = 0;
+  MealPhotoSlot? _slot;
+  List<MealPhotoDraft> _drafts = [];
+  bool _preparing = false;
+  bool _picking = false;
+  bool _submitting = false;
+  bool _original = false;
+  int _previewIndex = 0;
+  String? _error;
+  String? _quotaNote;
+
+  bool get _usesCamera =>
+      !_demo &&
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = ref.read(bodyTraceControllerProvider.notifier);
+    _demo = ref.read(bodyTraceControllerProvider).isDemo;
+    WidgetsBinding.instance.addObserver(this);
+    if (_usesCamera) _startCamera();
+  }
+
+  Future<void> _startCamera() async {
+    final generation = ++_cameraGeneration;
+    try {
+      final devices = await availableCameras();
+      if (!mounted || generation != _cameraGeneration || devices.isEmpty) {
+        return;
+      }
+      final device =
+          devices
+              .where((d) => d.lensDirection == CameraLensDirection.back)
+              .firstOrNull ??
+          devices.first;
+      final camera = CameraController(
+        device,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
+      _camera = camera;
+      await camera.initialize();
+      if (mounted && generation == _cameraGeneration) {
+        setState(() => _cameraReady = true);
+      }
+    } catch (_) {
+      if (mounted && generation == _cameraGeneration) {
+        _stopCamera();
+        setState(() {});
+      }
+    }
+  }
+
+  void _stopCamera() {
+    _cameraGeneration++;
+    _cameraReady = false;
+    final camera = _camera;
+    _camera = null;
+    if (camera != null) unawaited(camera.dispose().catchError((Object _) {}));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_usesCamera) return;
+    if ((state == AppLifecycleState.inactive && _cameraReady) ||
+        state == AppLifecycleState.paused) {
+      _stopCamera();
+      setState(() {});
+    } else if (state == AppLifecycleState.resumed && _camera == null) {
+      _startCamera();
+    }
+  }
+
+  void _reset() {
+    _selection++;
+    final slot = _slot;
+    if (_submitting && slot != null) _controller.cancelMealPhotoUploads(slot);
+    _slot = null;
+    _drafts = [];
+    _picking = _preparing = _submitting = _original = false;
+    _previewIndex = 0;
+    _error = null;
+    _quotaNote = null;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reset();
+    _stopCamera();
+    super.dispose();
+  }
+
+  bool _isCurrent(int selection, MealPhotoSlot slot) =>
+      mounted &&
+      selection == _selection &&
+      _controller.isPhotoSlotCurrent(slot);
+
+  Future<void> _select({required bool gallery, required int remaining}) async {
+    if (_preparing || _submitting || remaining <= 0) return;
+    final slot = _controller.capturePhotoSlot(widget.mealType);
+    final selection = ++_selection;
+    setState(() {
+      _slot = slot;
+      _error = null;
+      _quotaNote = null;
+      _preparing = true;
+      _picking = gallery;
+    });
+    try {
+      final drafts = <MealPhotoDraft>[];
+      final demoSource = _demo && gallery
+          ? await _selectDemoSource(context)
+          : null;
+      if (_demo && gallery && demoSource == null) return;
+      final example = _demo && (!gallery || demoSource == true);
+      if (!_isCurrent(selection, slot)) return;
+      if (example) {
+        final original = await rootBundle.load('assets/demo_photos/coffee.jpg');
+        final sticker = await rootBundle.load(
+          'assets/demo_photos/coffee_sticker.png',
+        );
+        if (!_isCurrent(selection, slot)) return;
+        drafts.add(
+          MealPhotoDraft(
+            jpeg: Uint8List.sublistView(original),
+            stickerPng: Uint8List.sublistView(sticker),
+          ),
+        );
+      } else {
+        final pictures = gallery
+            ? await widget.pickGallery()
+            : [await _camera!.takePicture()];
+        if (!_isCurrent(selection, slot)) return;
+        setState(() {
+          _picking = false;
+          if (pictures.length > remaining) {
+            _quotaNote = '这一餐还可以添加 $remaining 张照片';
+          }
+        });
+        for (final picture in pictures.take(remaining)) {
+          try {
+            final jpeg = await widget.preparer.prepare(
+              await picture.readAsBytes(),
+            );
+            if (!_isCurrent(selection, slot)) return;
+            Uint8List? sticker;
+            try {
+              sticker =
+                  (await const StickerCutoutService().generateDieCutSticker(
+                    jpeg,
+                  )).pngBytes;
+            } catch (_) {
+              // A cutout failure still leaves a valid, full-size meal photo.
+            }
+            if (!_isCurrent(selection, slot)) return;
+            drafts.add(MealPhotoDraft(jpeg: jpeg, stickerPng: sticker));
+          } catch (error) {
+            if (!_isCurrent(selection, slot)) return;
+            _error = error is FormatException
+                ? error.message
+                : '部分照片无法读取，请改选 JPEG 或 PNG。';
+          }
+        }
+      }
+      if (_isCurrent(selection, slot)) setState(() => _drafts = drafts);
+    } catch (_) {
+      if (_isCurrent(selection, slot)) {
+        setState(() => _error = '无法读取餐照，请检查权限，或重新选择 JPEG、PNG 照片。');
+      }
+    } finally {
+      if (_isCurrent(selection, slot)) setState(() => _preparing = false);
+    }
+  }
+
+  Future<void> _upload() async {
+    final slot = _slot;
+    final selection = _selection;
+    if (slot == null ||
+        !_isCurrent(selection, slot) ||
+        _drafts.isEmpty ||
+        _submitting) {
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      final result = await _controller.uploadMealPhotos(slot, _drafts);
+      if (!_isCurrent(selection, slot)) return;
+      setState(() {
+        _submitting = false;
+        _drafts = [];
+      });
+      widget.onFinished(slot, result);
+    } catch (error) {
+      if (_isCurrent(selection, slot)) {
+        setState(() {
+          _error = '上传失败：$error';
+          _submitting = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final state = ref.watch(bodyTraceControllerProvider);
+    final date = state.selectedDate;
+    final type = widget.mealType;
+    final remaining = state.remainingPhotoCapacity(date, type);
+    final pending = state.pendingPhotosFor(date, type);
+    final loaded = state.summary?.date == date;
+    final canAdd =
+        loaded &&
+        remaining > 0 &&
+        pending.isEmpty &&
+        !state.photosBusyFor(date, type) &&
+        !state.photoClearing &&
+        !BizDate.isFuture(date, referenceToday: state.today);
+    final canPick = canAdd && !_preparing && !_submitting;
+    final hasDraft = _drafts.isNotEmpty;
+    final draft = hasDraft ? _drafts[_previewIndex] : null;
+    final camera = _camera;
+
+    return PopScope<bool>(
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) _reset();
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final frameHeight = (constraints.maxHeight - 210).clamp(172.0, 570.0);
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+            children: [
+              Center(
+                child: Wrap(
+                  spacing: 5,
+                  children: [
+                    for (final meal in MealType.values)
+                      ChoiceChip(
+                        label: Text(meal.label),
+                        selected: type == meal,
+                        showCheckmark: false,
+                        side: BorderSide.none,
+                        shape: const StadiumBorder(),
+                        selectedColor: t.charcoal,
+                        backgroundColor: t.card,
+                        labelStyle: TextStyle(
+                          color: type == meal ? t.inkOnDark : t.inkSecondary,
+                        ),
+                        onSelected: (_) {
+                          if (type == meal) return;
+                          setState(_reset);
+                          widget.onMealChanged(meal);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$date · ${type.label} · ${!loaded
+                    ? "配额读取中"
+                    : remaining == 0
+                    ? "已满 6/6 张"
+                    : "已拍 ${6 - remaining} / 6 张"}',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: t.inkSecondary),
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(32),
+                child: Container(
+                  height: frameHeight,
+                  color: t.pill,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      if (draft != null)
+                        Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 280),
+                            transitionBuilder: (child, animation) =>
+                                ScaleTransition(
+                                  scale: Tween(begin: 0.94, end: 1.0).animate(
+                                    CurvedAnimation(
+                                      parent: animation,
+                                      curve: Curves.easeOutBack,
+                                    ),
+                                  ),
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                ),
+                            child: MealPhotoImage(
+                              key: ValueKey((_previewIndex, _original)),
+                              original: MemoryImage(draft.jpeg),
+                              sticker: _original ? null : draft.stickerPng,
+                              stickerMode: !_original,
+                            ),
+                          ),
+                        )
+                      else if (_preparing && _picking)
+                        const Icon(Icons.photo_library_outlined, size: 38)
+                      else if (_preparing)
+                        CircularProgressIndicator(
+                          color: t.honey,
+                          semanticsLabel: '正在准备餐照',
+                        )
+                      else ...[
+                        if (_demo)
+                          Image.asset(
+                            'assets/demo_photos/coffee.jpg',
+                            fit: BoxFit.cover,
+                            width: double.infinity,
+                            height: double.infinity,
+                          )
+                        else if (camera != null && _cameraReady)
+                          Positioned.fill(
+                            child: Center(child: CameraPreview(camera)),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.all(34),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.photo_camera_outlined,
+                                  size: 38,
+                                  color: t.inkSecondary,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  kIsWeb ? '从相册选择餐照' : '相机未就绪，可从相册选图',
+                                  textAlign: TextAlign.center,
+                                ),
+                                TextButton(
+                                  onPressed: canPick
+                                      ? () => _select(
+                                          gallery: true,
+                                          remaining: remaining,
+                                        )
+                                      : null,
+                                  child: const Text('从相册选图'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: Padding(
+                              padding: const EdgeInsets.all(18),
+                              child: CustomPaint(painter: _Reticle(t.card)),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (draft != null)
+                        Positioned(
+                          right: 12,
+                          top: 12,
+                          child: FilledButton.tonal(
+                            onPressed: () =>
+                                setState(() => _original = !_original),
+                            child: Text(_original ? '贴纸效果' : '原图餐照'),
+                          ),
+                        ),
+                      if (hasDraft && _drafts.length > 1)
+                        Positioned(
+                          bottom: 8,
+                          child: Material(
+                            color: t.card,
+                            borderRadius: BorderRadius.circular(32),
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  tooltip: '上一张',
+                                  onPressed: _previewIndex > 0
+                                      ? () => setState(() => _previewIndex--)
+                                      : null,
+                                  icon: const Icon(Icons.chevron_left),
+                                ),
+                                Text(
+                                  '${_previewIndex + 1} / ${_drafts.length}',
+                                ),
+                                IconButton(
+                                  tooltip: '下一张',
+                                  onPressed: _previewIndex + 1 < _drafts.length
+                                      ? () => setState(() => _previewIndex++)
+                                      : null,
+                                  icon: const Icon(Icons.chevron_right),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_error != null)
+                Text(_error!, style: TextStyle(color: t.coral)),
+              if (_quotaNote != null)
+                Text(
+                  _quotaNote!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: t.inkSecondary),
+                ),
+              if (pending.isNotEmpty && !hasDraft)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text('回日记核对 ${pending.length} 张餐照'),
+                ),
+              if (!loaded && state.errorMessage != null)
+                TextButton(
+                  onPressed: _controller.refreshAll,
+                  child: const Text('重试读取餐照配额'),
+                ),
+              if (hasDraft || _preparing) ...[
+                Text(
+                  _preparing
+                      ? '正在准备餐照…'
+                      : '已选择 ${_drafts.length} 张 · $date ${type.label}',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    FilledButton.tonal(
+                      onPressed: _submitting ? null : () => setState(_reset),
+                      child: const Text('重拍'),
+                    ),
+                    FilledButton(
+                      onPressed: canPick && hasDraft ? _upload : null,
+                      child: Text(_submitting ? '正在贴入…' : '贴进${type.label}'),
+                    ),
+                  ],
+                ),
+              ] else
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(
+                      tooltip: '取消',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                    Container(
+                      width: 72,
+                      height: 72,
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: t.card,
+                        boxShadow: BodyTraceTokens.airyCardShadow,
+                      ),
+                      child: IconButton.filled(
+                        tooltip: '拍照',
+                        onPressed: canPick && (_demo || _cameraReady)
+                            ? () {
+                                HapticFeedback.mediumImpact();
+                                _select(gallery: false, remaining: remaining);
+                              }
+                            : null,
+                        icon: const Icon(Icons.camera_alt_rounded),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '相册',
+                      onPressed: canPick
+                          ? () => _select(gallery: true, remaining: remaining)
+                          : null,
+                      icon: const Icon(Icons.photo_library_outlined),
+                    ),
+                  ],
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+Future<bool?> _selectDemoSource(BuildContext context) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    useSafeArea: true,
+    builder: (context) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Image.asset(
+                'assets/demo_photos/coffee.jpg',
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
+              ),
+              title: const Text('选用咖啡示例'),
+              onTap: () => Navigator.pop(context, true),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('从设备相册选择'),
+              onTap: () => Navigator.pop(context, false),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _Reticle extends CustomPainter {
+  const _Reticle(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(24)),
+      );
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final metric in path.computeMetrics()) {
+      for (double start = 0; start < metric.length; start += 17) {
+        canvas.drawPath(metric.extractPath(start, start + 10), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Reticle oldDelegate) => color != oldDelegate.color;
+}

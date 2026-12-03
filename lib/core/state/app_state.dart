@@ -1182,11 +1182,16 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final owner = _photoOwner;
     _clearingRecords = true;
     _invalidatePhotoWork();
-    state = state.copyWith(photoClearing: true, photoGeneration: _photoGeneration,
-        pendingPhotos: const [], activePhotoSlots: const {});
+    state = state.copyWith(
+      photoClearing: true,
+      photoGeneration: _photoGeneration,
+      pendingPhotos: const [],
+      activePhotoSlots: const {},
+    );
     try {
       if (owner != null) {
-        await _queuePhotoCache(() => _stickerCache.clearPending(owner)).catchError((Object _) {});
+        await _queuePhotoCache(() => _stickerCache.clearPending(owner))
+            .catchError((Object _) {});
       }
       if (!_currentSession(epoch)) throw const ApiException(message: '会话已变更。');
       final result = await _clearRecords();
@@ -1194,7 +1199,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         try {
           await _queuePhotoCache(() => _stickerCache.clearUser(owner));
         } catch (_) {
-          if (_currentSession(epoch)) state = state.copyWith(errorMessage: '记录已清空，本地贴纸缓存清理失败。');
+          if (_currentSession(epoch)) {
+            state = state.copyWith(errorMessage: '记录已清空，本地贴纸缓存清理失败。');
+          }
         }
       }
       return result;
@@ -1243,8 +1250,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     try {
       result = await _repo.clearAllRecords();
     } catch (error) {
-      if (!_currentSession(session) || error is ApiException && error.statusCode != null &&
-          error.statusCode! < 500 && error.statusCode != 408) {
+      final status = error is ApiException ? error.statusCode : null;
+      if (!_currentSession(session) ||
+          (status != null && status < 500 && status != 408)) {
         rethrow;
       }
       await refreshAll();

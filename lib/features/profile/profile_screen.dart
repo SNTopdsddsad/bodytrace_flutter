@@ -324,7 +324,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const Divider(),
                   const _SettingsRow(
                     title: '一拍即贴端侧抠图引擎',
-                    subtitle: '阶段 2 桥接 iOS Vision / Android ML Kit',
+                    subtitle: 'Android 使用本地 U²-Netp，iOS 17 及以上使用 Vision',
                   ),
                   if (kDebugMode) ...[
                     const Divider(),

@@ -307,8 +307,10 @@ extension MealPhotoActions on BodyTraceController {
           }
         } finally {
           // A cancelled first lookup never sent a photo. Discard only its JPEG.
-          if (draft != null && !_runningPhoto(slot, token) &&
-              _currentSession(slot._session) && _photoGeneration == slot._generation &&
+          if (draft != null &&
+              !_runningPhoto(slot, token) &&
+              _currentSession(slot._session) &&
+              _photoGeneration == slot._generation &&
               !_data.pendingPhotos.any((p) => p.requestId == item.requestId)) {
             await _releasePendingFile(item);
           }
@@ -385,43 +387,44 @@ extension MealPhotoActions on BodyTraceController {
     }
     if (bytes == null) throw const ApiException(message: '待传文件不可用，请先核对或放弃此项。');
     if (_data.isDemo) {
-      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-      try {
-        final descriptor = await ui.ImageDescriptor.encoded(buffer);
-        try {
-          if (!_runningPhoto(slot, token)) {
-            throw const ApiException(message: '已停止等待餐照。');
-          }
-          final id = _uuid.v4();
-          final photos =
-              _data.summary!.byMeal
-                  .where((g) => g.mealType == slot.mealType)
-                  .firstOrNull
-                  ?.photos ??
-              [];
-          final position = photos.fold<int>(
-            0,
-            (next, p) => p.position >= next ? p.position + 1 : next,
-          );
-          _data = _data.copyWith(
-            demoPhotoBytes: {..._data.demoPhotoBytes, id: bytes},
-          );
-          return MealPhoto(
-            id: id,
-            date: slot.date,
-            mealType: slot.mealType,
-            url: '',
-            thumbUrl: '',
-            width: descriptor.width,
-            height: descriptor.height,
-            position: position,
-          );
-        } finally {
-          descriptor.dispose();
-        }
-      } finally {
-        buffer.dispose();
+      late int width;
+      late int height;
+      final codec = await ui.instantiateImageCodecWithSize(
+        await ui.ImmutableBuffer.fromUint8List(bytes),
+        getTargetSize: (w, h) {
+          width = w;
+          height = h;
+          return const ui.TargetImageSize(width: 1);
+        },
+      );
+      codec.dispose();
+      if (!_runningPhoto(slot, token)) {
+        throw const ApiException(message: '已停止等待餐照。');
       }
+      final id = _uuid.v4();
+      final photos =
+          _data.summary!.byMeal
+              .where((g) => g.mealType == slot.mealType)
+              .firstOrNull
+              ?.photos ??
+          [];
+      final position = photos.fold<int>(
+        0,
+        (next, p) => p.position >= next ? p.position + 1 : next,
+      );
+      _data = _data.copyWith(
+        demoPhotoBytes: {..._data.demoPhotoBytes, id: bytes},
+      );
+      return MealPhoto(
+        id: id,
+        date: slot.date,
+        mealType: slot.mealType,
+        url: '',
+        thumbUrl: '',
+        width: width,
+        height: height,
+        position: position,
+      );
     }
     // From this point, cancelling local waiting cannot recall a server write.
     _setPending(item, '餐照上传结果待核对。');

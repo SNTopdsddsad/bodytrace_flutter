@@ -4,14 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/meal_models.dart';
-import '../../core/native/sticker_cutout_service.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/segmented_pill.dart';
-import '../../core/widgets/sticker_hero.dart';
 import '../foods/food_lookup_panel.dart';
+import 'meal_photo_camera.dart';
 import 'meal_reuse_panel.dart';
 
 enum _CaptureMode { camera, input }
@@ -26,7 +25,6 @@ class _QuickFoodPreset {
     required this.protein100,
     required this.carbs100,
     required this.fat100,
-    required this.stickerAsset,
   });
 
   final String name;
@@ -35,7 +33,6 @@ class _QuickFoodPreset {
   final double protein100;
   final double carbs100;
   final double fat100;
-  final String stickerAsset;
 }
 
 const _presets = <_QuickFoodPreset>[
@@ -46,7 +43,6 @@ const _presets = <_QuickFoodPreset>[
     protein100: 12.6,
     carbs100: 32.0,
     fat100: 9.8,
-    stickerAsset: StickerAssets.bun,
   ),
   _QuickFoodPreset(
     name: '鸡胸肉蔬菜沙拉',
@@ -55,7 +51,6 @@ const _presets = <_QuickFoodPreset>[
     protein100: 15.0,
     carbs100: 10.2,
     fat100: 5.1,
-    stickerAsset: StickerAssets.salad,
   ),
   _QuickFoodPreset(
     name: '炙烤三文鱼配青柠',
@@ -64,7 +59,6 @@ const _presets = <_QuickFoodPreset>[
     protein100: 21.3,
     carbs100: 10.9,
     fat100: 12.0,
-    stickerAsset: StickerAssets.salmon,
   ),
   _QuickFoodPreset(
     name: '冰美式 / 燕麦拿铁',
@@ -73,7 +67,6 @@ const _presets = <_QuickFoodPreset>[
     protein100: 1.4,
     carbs100: 6.2,
     fat100: 1.2,
-    stickerAsset: StickerAssets.bun,
   ),
 ];
 
@@ -83,9 +76,11 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     super.key,
     this.initialMealType,
     this.openHistory = false,
+    this.openLibrary = false,
   });
   final MealType? initialMealType;
   final bool openHistory;
+  final bool openLibrary;
 
   @override
   ConsumerState<QuickCaptureScreen> createState() => _QuickCaptureScreenState();
@@ -101,14 +96,21 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   final _proteinCtrl = TextEditingController(text: '14');
   final _carbsCtrl = TextEditingController(text: '18');
   final _fatCtrl = TextEditingController(text: '5');
-  final _cutoutService = const StickerCutoutService();
   bool _saving = false;
-  int _selectedPresetIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _mode = widget.openHistory ? _CaptureMode.input : _CaptureMode.camera;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // The previous meal's nutrition action belongs to the journal it was shown on.
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.removeCurrentSnackBar();
+    });
+    _mode = widget.openHistory || widget.openLibrary
+        ? _CaptureMode.input
+        : _CaptureMode.camera;
     _input = widget.openHistory ? _InputMode.history : _InputMode.library;
     final hour = DateTime.now().toUtc().add(AppConfig.appUtcOffset).hour;
     _mealType =
@@ -132,10 +134,9 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     super.dispose();
   }
 
-  void _applyPreset(_QuickFoodPreset preset, int index) {
+  void _applyPreset(_QuickFoodPreset preset) {
     HapticFeedback.selectionClick();
     setState(() {
-      _selectedPresetIndex = index;
       _nameCtrl.text = preset.name;
       _gramsCtrl.text = preset.grams.round().toString();
       _kcalCtrl.text = preset.kcal100.round().toString();
@@ -143,27 +144,6 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       _carbsCtrl.text = NutritionMath.formatNumber(preset.carbs100);
       _fatCtrl.text = NutritionMath.formatNumber(preset.fat100);
     });
-  }
-
-  Future<void> _onShutterTap() async {
-    HapticFeedback.mediumImpact();
-    final supported = await _cutoutService.isSupported();
-    if (!mounted) return;
-    final preset = _presets[_selectedPresetIndex];
-    _applyPreset(preset, _selectedPresetIndex);
-    setState(() {
-      _mode = _CaptureMode.input;
-      _input = _InputMode.manual;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          supported
-              ? '已生成贴纸草稿，请核对份量后保存。'
-              : '已预填「${preset.name}」贴纸草稿（端侧自动抠图插件将在阶段 2 接入）。',
-        ),
-      ),
-    );
   }
 
   Future<void> _saveMeal() async {
@@ -231,7 +211,6 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
-    final preset = _presets[_selectedPresetIndex];
     final writing = _saving || state.mealCopyBusy || state.foodWriteBusy;
 
     return AmbientScaffold(
@@ -278,7 +257,16 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
 
               Expanded(
                 child: _mode == _CaptureMode.camera
-                    ? _buildCameraBody(tokens, preset)
+                    ? MealPhotoCamera(
+                        key: ValueKey((
+                          state.selectedDate,
+                          state.photoGeneration,
+                        )),
+                        mealType: _mealType,
+                        onMealChanged: (type) =>
+                            setState(() => _mealType = type),
+                        onFinished: _finishPhotos,
+                      )
                     : _buildInputBody(tokens, state, writing),
               ),
             ],
@@ -288,130 +276,41 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     );
   }
 
-  Widget _buildCameraBody(BodyTraceTokens tokens, _QuickFoodPreset preset) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      child: Column(
-        children: [
-          // Meal type chips
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final type in MealType.values)
-                ChoiceChip(
-                  label: Text(type.label),
-                  selected: _mealType == type,
-                  showCheckmark: false,
-                  side: BorderSide.none,
-                  shape: const StadiumBorder(),
-                  selectedColor: tokens.charcoal,
-                  backgroundColor: tokens.card.withValues(alpha: 0.85),
-                  labelStyle: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: _mealType == type
-                        ? tokens.inkOnDark
-                        : tokens.inkSecondary,
-                  ),
-                  onSelected: (_) => setState(() => _mealType = type),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Rounded viewfinder card with dashed die-cut sticker reticle
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF3EFE7),
-                borderRadius: BorderRadius.circular(32),
-                boxShadow: BodyTraceTokens.airyCardShadow,
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: CustomPaint(
-                        painter: _DashedRoundedRectPainter(
-                          color: tokens.card.withValues(alpha: 0.9),
-                        ),
+  void _finishPhotos(MealPhotoSlot slot, MealPhotoBatchResult result) {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    navigator.pop(true);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          [
+            if (result.saved > 0)
+              '${result.saved} 张餐照已贴进${slot.mealType.label}',
+            if (result.message != null) result.message!,
+          ].join('。'),
+        ),
+        action: result.saved == 0
+            ? null
+            : SnackBarAction(
+                label: '顺手记营养',
+                onPressed: () {
+                  if (!navigator.mounted ||
+                      !controller.isPhotoSlotCurrent(slot)) {
+                    return;
+                  }
+                  navigator.push(
+                    MaterialPageRoute<bool>(
+                      builder: (_) => QuickCaptureScreen(
+                        initialMealType: slot.mealType,
+                        openLibrary: true,
                       ),
                     ),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      StickerHero(assetPath: preset.stickerAsset, size: 168),
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.card.withValues(alpha: 0.92),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '每餐最多 6 张照片 · 拍照与营养记录独立保存',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: tokens.inkSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                  );
+                },
               ),
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Minimalist shutter row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _RoundControlButton(
-                icon: Icons.close_rounded,
-                tooltip: '取消',
-                onTap: () => Navigator.of(context).pop(),
-              ),
-              GestureDetector(
-                onTap: _onShutterTap,
-                child: Container(
-                  width: 72,
-                  height: 72,
-                  padding: const EdgeInsets.all(5),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: tokens.card,
-                    boxShadow: BodyTraceTokens.airyCardShadow,
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: tokens.charcoal,
-                    ),
-                    child: Icon(
-                      Icons.camera_alt_rounded,
-                      color: tokens.inkOnDark,
-                      size: 26,
-                    ),
-                  ),
-                ),
-              ),
-              _RoundControlButton(
-                icon: Icons.photo_library_outlined,
-                tooltip: '切换文字补记',
-                onTap: () => setState(() => _mode = _CaptureMode.input),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -514,7 +413,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                       '${item.name} · ${item.grams.round()}g',
                       style: TextStyle(fontSize: 12, color: tokens.inkPrimary),
                     ),
-                    onPressed: () => _applyPreset(item, index),
+                    onPressed: () => _applyPreset(item),
                   );
                 },
               ),
@@ -639,72 +538,4 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       ),
     );
   }
-}
-
-class _RoundControlButton extends StatelessWidget {
-  const _RoundControlButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: tokens.card.withValues(alpha: 0.92),
-            shape: BoxShape.circle,
-            boxShadow: BodyTraceTokens.airyCardShadow,
-          ),
-          child: Icon(icon, size: 22, color: tokens.inkPrimary),
-        ),
-      ),
-    );
-  }
-}
-
-class _DashedRoundedRectPainter extends CustomPainter {
-  const _DashedRoundedRectPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rrect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      const Radius.circular(24),
-    );
-    final path = Path()..addRRect(rrect);
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-
-    const dashLen = 10.0;
-    const gapLen = 7.0;
-    for (final metric in path.computeMetrics()) {
-      double distance = 0;
-      while (distance < metric.length) {
-        final end = (distance + dashLen).clamp(0.0, metric.length);
-        canvas.drawPath(metric.extractPath(distance, end), paint);
-        distance += dashLen + gapLen;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedRoundedRectPainter oldDelegate) =>
-      oldDelegate.color != color;
 }

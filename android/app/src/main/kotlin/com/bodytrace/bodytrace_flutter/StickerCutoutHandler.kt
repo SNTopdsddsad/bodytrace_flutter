@@ -191,6 +191,8 @@ private object StickerInference {
             try {
                 config.setIntraOpNumThreads(min(4, Runtime.getRuntime().availableProcessors()))
                 config.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                // PYB110 retained another ~300 MiB after the first run with a cached memory pattern.
+                config.setMemoryPatternOptimization(false)
                 val weights = context.assets.open(MODEL).use { it.readBytes() }
                 env.createSession(weights, config).also { session = it; options = config }
             } catch (error: Throwable) {

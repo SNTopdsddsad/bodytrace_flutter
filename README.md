@@ -69,9 +69,40 @@ flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
 
 验收范围与接口规则见[阶段 2 切片 A 开发文档](docs/phase2_slice_a_food_library_and_meal_reuse.md)。
 
+## 真机餐照与本地贴纸
+
+在日记选择日期，点中央 `+` 或餐次卡上的「拍一张」。拍摄或从相册选图后，可切换查看完整餐照和白边贴纸，确认后逐张上传。每餐最多 6 张。结果待核对时，返回原日期的餐次卡即可重试或放弃。
+
+服务端保存长边不超过 1600 像素的完整 JPEG。Android 用随包分发的 U²-Netp 模型生成贴纸，iOS 17 及以上用 Vision。浏览器及抠图失败的设备显示拍立得预览。手机保留本次上传的固定 JPEG，浏览器在当前标签页保留同一份字节。
+
+演示模式内置一张咖啡餐照，可离线体验拍记、贴纸和删除。原图由 Rachel Michetti 在 Pikolo Espresso Bar 拍摄，以 CC0 发布；演示贴纸使用同一张照片生成。[图片出处](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.coffee)
+
+切片 B 的真机脚本默认只用本地样图，记录十轮抠图耗时、动画帧、进程内存和贴纸白边。专用测试账号已登录时，在构建命令上添加 `--dart-define=BODYTRACE_E2E_WRITE=true` 会额外上传一张咖啡样图，模拟回包丢失，再核对并删除该图。大图实测可将 PNG 放入 Android 应用专用外部文件目录，命名为 `slice-b-large-input.png`，添加 `--dart-define=BODYTRACE_E2E_LARGE_FIXTURE=true` 即可记录输出像素和字节数。[切片 B 验收记录](docs/phase2_slice_b_meal_photos_and_sticker_cutout.md#7-本次验收记录)
+
+Android 单架构发布包有独立的 `versionCode`。若测试包版本较低或签名不同，`flutter drive` 可能在覆盖失败后自动卸载应用，清除手机登录态与本地缓存。已有数据的设备先查版本，构建同版本同签名的测试包，并通过 `adb install -r` 确认可以覆盖安装。以下以 PowerShell 为例。
+
+```powershell
+$device = '<设备ID>'
+$installed = adb -s $device shell dumpsys package com.bodytrace.bodytrace_flutter | Select-String 'versionCode=(\d+)' | Select-Object -First 1
+$version = if ($installed) { $installed.Matches[0].Groups[1].Value } else { '1' }
+$target = 'integration_test/slice_b_device_test.dart'
+$apk = 'build/app/outputs/flutter-apk/app-profile.apk'
+flutter build apk --profile --build-number=$version --target=$target
+if ($LASTEXITCODE -ne 0) { throw '测试包构建失败' }
+adb -s $device install -r $apk
+if ($LASTEXITCODE -ne 0) { throw '无法保留本机数据覆盖安装，请检查版本号与签名' }
+flutter drive --profile -d $device --keep-app-running --use-application-binary=$apk --driver=test_driver/slice_a_driver.dart --target=$target
+```
+
+本机 Web 验收使用 Chrome 和 Node.js 22+。测试服务主动断开首次上传连接，记录重试前后的编号与 JPEG 摘要。结果写入 `build/slice_b_web_result.json`。
+
+```bash
+flutter build web --no-pub --no-web-resources-cdn -t integration_test/slice_b_web.dart -o build/slice_b_web_site
+node test_driver/slice_b_web.mjs
+```
+
 ## 后续阶段规划
 
-- **阶段 2（一拍即贴 & 拍照上传）**：接入 `image_picker` / `camera` 与真实餐照 multipart 上传，并在 iOS（Vision `VNGenerateForegroundInstanceMaskRequest`）与 Android（ML Kit Subject Segmentation）原生层实现 `com.bodytrace/sticker_cutout` 通道。
 - **阶段 2（AI 营养草稿）**：直连本机保存的 DeepSeek Key（`https://api.deepseek.com`）生成可核对营养草稿。
 - **阶段 3（iOS 付费体验打磨）**：接入 `health`（Apple HealthKit / Android Health Connect）、`home_widget`（iOS WidgetKit 桌面与锁屏小组件）和 `purchases_flutter`（RevenueCat Apple IAP 订阅）。
 
@@ -82,7 +113,7 @@ flutter analyze
 flutter test
 ```
 
-PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入测试数据。
+PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入切片 A 的测试数据。手机已有单架构包时，使用上面的同版本覆盖安装流程，将目标文件替换为 `integration_test/slice_a_device_test.dart`，并把本次所需的 `--dart-define` 传给构建命令。
 
 ```bash
 flutter drive -d <设备ID> --keep-app-running --driver=test_driver/slice_a_driver.dart --target=integration_test/slice_a_device_test.dart --dart-define=BODYTRACE_E2E_WRITE=true

@@ -14,6 +14,7 @@ import '../../core/widgets/sticker_hero.dart';
 import '../capture/meal_reuse_panel.dart';
 import '../capture/quick_capture_screen.dart';
 import 'meal_detail_screen.dart';
+import 'meal_photo_card.dart';
 
 /// Screen 01 · 今日口袋（`wash-green`）.
 class JournalScreen extends ConsumerWidget {
@@ -35,6 +36,18 @@ class JournalScreen extends ConsumerWidget {
     final today = state.today;
     final selectedDate = state.selectedDate;
     final summary = state.summary?.date == selectedDate ? state.summary : null;
+    final groups = [
+      ...?summary?.byMeal,
+      for (final type in MealType.values)
+        if (state.pendingPhotosFor(selectedDate, type).isNotEmpty &&
+            (summary?.byMeal.every((g) => g.mealType != type) ?? true))
+          MealGroup(
+            mealType: type,
+            label: type.label,
+            entries: const [],
+            photos: const [],
+          ),
+    ];
     final isToday = selectedDate == today;
     final shortcuts = <MealType, RecentMealSummary>{
       if (summary != null && state.recentMealsDate == selectedDate)
@@ -199,6 +212,9 @@ class JournalScreen extends ConsumerWidget {
               ),
             ),
           if (state.uncertainMealCopy != null) const UncertainCopyBanner(),
+          if (summary == null)
+            for (final group in groups)
+              MealPhotoCard(date: selectedDate, group: group),
           if (summary != null) ...[
             // Airy calorie card + thin 4pt sage progress bar + 3-col open-air macros
             AiryCard(
@@ -248,29 +264,31 @@ class JournalScreen extends ConsumerWidget {
                           ),
                         ],
                       ),
-                      const Spacer(),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            '已记录 ${NutritionMath.formatNumber(totalCal)}',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.inkSecondary,
-                              fontFeatures: AppTheme.tabularNums,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '已记录 ${NutritionMath.formatNumber(totalCal)}',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.inkSecondary,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '目标 ${NutritionMath.formatNumber(goalCal)} kcal',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: tokens.inkMuted,
-                              fontFeatures: AppTheme.tabularNums,
+                            const SizedBox(height: 2),
+                            Text(
+                              '目标 ${NutritionMath.formatNumber(goalCal)} kcal',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: tokens.inkMuted,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -357,8 +375,13 @@ class JournalScreen extends ConsumerWidget {
                 child: const Text('历史餐次加载失败，重试'),
               ),
             if (shortcuts.isEmpty &&
-                summary.byMeal.every(
-                  (group) => group.entries.isEmpty && group.photos.isEmpty,
+                groups.every(
+                  (group) =>
+                      group.entries.isEmpty &&
+                      group.photos.isEmpty &&
+                      state
+                          .pendingPhotosFor(selectedDate, group.mealType)
+                          .isEmpty,
                 ))
               AiryCard(
                 onTap: onOpenCapture,
@@ -397,15 +420,19 @@ class JournalScreen extends ConsumerWidget {
                 ),
               )
             else ...[
-              for (final group in summary.byMeal) ...[
+              for (final group in groups) ...[
                 if (shortcuts[group.mealType] case final source?)
                   MealReuseCard(
                     source: source,
                     target: group.mealType,
                     onOpenHistory: () => openHistory(group.mealType),
                   ),
-                if (group.photos.isNotEmpty) ...[
-                  _MealPhotos(group: group),
+                if (group.entries.isNotEmpty ||
+                    group.photos.isNotEmpty ||
+                    state
+                        .pendingPhotosFor(selectedDate, group.mealType)
+                        .isNotEmpty) ...[
+                  MealPhotoCard(date: selectedDate, group: group),
                   const SizedBox(height: 10),
                 ],
                 for (final entry in group.entries) ...[
@@ -525,54 +552,6 @@ class JournalScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MealPhotos extends StatelessWidget {
-  const _MealPhotos({required this.group});
-
-  final MealGroup group;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return AiryCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${group.label}餐照',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final photo in group.photos)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Image.network(
-                    photo.thumbUrl,
-                    width: 76,
-                    height: 76,
-                    fit: BoxFit.cover,
-                    semanticLabel: '${group.label}照片',
-                    errorBuilder: (_, _, _) => SizedBox.square(
-                      dimension: 76,
-                      child: Icon(
-                        Icons.broken_image_outlined,
-                        color: tokens.inkMuted,
-                        semanticLabel: '餐照加载失败',
-                      ),
-                    ),
-                  ),
-                ),
             ],
           ),
         ],

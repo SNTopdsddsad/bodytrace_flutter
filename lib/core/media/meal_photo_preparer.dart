@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -16,17 +15,19 @@ class MealPhotoPreparer {
   Future<Uint8List> prepare(Uint8List source) async {
     if (source.isEmpty) throw const FormatException('照片为空，请重新选图。');
     final buffer = await ui.ImmutableBuffer.fromUint8List(source);
-    ui.ImageDescriptor? descriptor;
     ui.Codec? codec;
     ui.Image? image;
     try {
-      descriptor = await ui.ImageDescriptor.encoded(buffer);
-      final longest = math.max(descriptor.width, descriptor.height);
-      final target = math.min(longest, maxEdge);
-      final landscape = descriptor.width >= descriptor.height;
-      codec = await descriptor.instantiateCodec(
-        targetWidth: landscape ? target : null,
-        targetHeight: landscape ? null : target,
+      codec = await ui.instantiateImageCodecWithSize(
+        buffer,
+        getTargetSize: (width, height) {
+          if (width <= maxEdge && height <= maxEdge) {
+            return const ui.TargetImageSize();
+          }
+          return width >= height
+              ? const ui.TargetImageSize(width: maxEdge)
+              : const ui.TargetImageSize(height: maxEdge);
+        },
       );
       image = (await codec.getNextFrame()).image;
       return await _encodeFrame(image);
@@ -37,8 +38,6 @@ class MealPhotoPreparer {
     } finally {
       image?.dispose();
       codec?.dispose();
-      descriptor?.dispose();
-      buffer.dispose();
     }
   }
 

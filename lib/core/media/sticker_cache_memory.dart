@@ -18,8 +18,11 @@ class MemoryStickerCacheStore implements StickerCacheStore {
   }
 
   @override
-  Future<Uint8List?> readPending(String user, String requestId) async =>
-      _pending[user]?[requestId]?.asUnmodifiableView();
+  Future<Uint8List?> readPending(String user, String requestId) async {
+    final jpeg = _pending[user]?[requestId];
+    // Flutter Web's image codecs require native typed arrays.
+    return jpeg == null ? null : Uint8List.fromList(jpeg);
+  }
 
   @override
   Future<void> deletePending(String user, String requestId) async {
@@ -44,7 +47,7 @@ class MemoryStickerCacheStore implements StickerCacheStore {
     final stickers = _stickers[user];
     final png = stickers?.remove(photoId);
     if (png != null) stickers![photoId] = png;
-    return png?.asUnmodifiableView();
+    return png == null ? null : Uint8List.fromList(png);
   }
 
   @override

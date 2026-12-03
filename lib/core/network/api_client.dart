@@ -180,10 +180,19 @@ class BodyTraceApiClient {
       token.cancel();
     });
     try {
-      return await _guardResponse(() => _dio.request<dynamic>(
-        path, data: data, queryParameters: queryParameters, cancelToken: token,
-        options: Options(method: method, sendTimeout: timeout, receiveTimeout: timeout),
-      ));
+      return await _guardResponse(
+        () => _dio.request<dynamic>(
+          path,
+          data: data,
+          queryParameters: queryParameters,
+          cancelToken: token,
+          options: Options(
+            method: method,
+            sendTimeout: data == null ? null : timeout,
+            receiveTimeout: timeout,
+          ),
+        ),
+      );
     } on ApiException {
       if (expired) throw const ApiException(message: '餐照请求超时。', code: 'TIMEOUT');
       rethrow;

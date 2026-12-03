@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/auth_models.dart';
@@ -445,16 +446,51 @@ void main() {
   test('Demo 离线预览原图，切日期后仍保留，可以独立删除照片', () async {
     ctrl.enterDemoMode();
     final demo = ctrl.capturePhotoSlot(MealType.lunch);
+    // A 3 × 2 JPEG keeps this regression independent of the platform asset loader.
     final image = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2NfwAAAABJRU5ErkJggg==',
+      '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U'
+      'HRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgy'
+      'IRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/'
+      'wAARCAACAAMDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtR'
+      'AAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2Jy'
+      'ggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqD'
+      'hIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi'
+      '4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtR'
+      'EAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRCh'
+      'YkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6go'
+      'OEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4u'
+      'Pk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/ooooA//2Q==',
     );
-    expect(
-      (await ctrl.uploadMealPhotos(demo, [MealPhotoDraft(jpeg: image)])).saved,
-      1,
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
+      'AAAADUlEQVR4nGP49evXfwAJzgPuHRVHmwAAAABJRU5ErkJggg==',
     );
+    final result = await ctrl.uploadMealPhotos(demo, [
+      MealPhotoDraft(jpeg: image, stickerPng: png),
+    ]);
+    expect(result.saved, 1, reason: result.message);
     final photo = visible().single;
-    expect(photo.width, 1);
+    MealGroup lunch() => ctrl.current.summary!.byMeal.singleWhere(
+      (group) => group.mealType == demo.mealType,
+    );
+    await ctrl.deleteMealEntry(lunch().entries.single.id);
+    expect(lunch().entries, isEmpty);
+    expect(lunch().photos.single.id, photo.id);
+    expect((photo.width, photo.height), (3, 2));
     expect(ctrl.current.demoPhotoBytes[photo.id], image);
+    final codec = await ui.instantiateImageCodec(
+      (await ctrl.readMealSticker(photo.id))!,
+    );
+    try {
+      final sticker = (await codec.getNextFrame()).image;
+      try {
+        expect((sticker.width, sticker.height), (1, 1));
+      } finally {
+        sticker.dispose();
+      }
+    } finally {
+      codec.dispose();
+    }
     await ctrl.selectDate('2026-01-01');
     await ctrl.selectDate(demo.date);
     expect(visible().single.id, photo.id);

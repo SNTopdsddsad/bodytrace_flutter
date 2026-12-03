@@ -30,6 +30,22 @@ void main() {
     );
     expect(await preparer.prepare(source), [42]);
     expect(qualities, [85, 72]);
+
+    qualities.clear();
+    final oversized = Uint8List(MealPhotoPreparer.maxBytes + 1);
+    final stillTooLarge = MealPhotoPreparer(
+      encodeJpeg: (png, width, height, quality) async {
+        qualities.add(quality);
+        return oversized;
+      },
+    );
+    await expectLater(
+      stillTooLarge.prepare(source),
+      throwsA(isA<FormatException>().having(
+        (e) => e.message, '错误提示', contains('仍超过 8 MiB'),
+      )),
+    );
+    expect(qualities, [85, 72]);
   });
 
   test('长边缩至 1600，坏图在编码前报错', () async {
@@ -86,6 +102,9 @@ void main() {
       expect(await store.readSticker(user, 'old'), isNull);
       expect(await store.readSticker(user, 's0'), bytes);
       expect(await store.readSticker('another', 's0'), isNull);
+      expect(await store.readPending(user, 'r'), bytes);
+      final read = (await store.readPending(user, 'r'))!;
+      read[0] = 99;
       expect(await store.readPending(user, 'r'), bytes);
       await store.clearUser(user);
       expect(await store.readPending(user, 'r'), isNull);
