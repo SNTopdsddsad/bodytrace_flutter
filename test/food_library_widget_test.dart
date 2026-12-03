@@ -7,6 +7,7 @@ import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
 import 'package:bodytrace_flutter/features/foods/food_library_screen.dart';
 import 'package:bodytrace_flutter/features/foods/food_lookup_panel.dart';
+import 'package:bodytrace_flutter/features/shell/app_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,6 +76,8 @@ class _DelayedCatalog extends BodyTraceApiClient {
   final searches = <String, Completer<void>>{};
   final createResponse = Completer<void>();
   var creates = 0;
+  final meals = <Map<String, dynamic>>[];
+  bool loseMealResponse = false;
 
   @override
   Future<dynamic> get(
@@ -99,6 +102,14 @@ class _DelayedCatalog extends BodyTraceApiClient {
         ],
       };
     }
+    if (path == '/api/v1/summary') {
+      return {
+        'date': queryParameters!['date'],
+        'byMeal': [
+          {'mealType': 'snack', 'entries': meals},
+        ],
+      };
+    }
     return {'foods': []};
   }
 
@@ -108,6 +119,17 @@ class _DelayedCatalog extends BodyTraceApiClient {
     Object? data,
     Map<String, dynamic>? queryParameters,
   }) async {
+    if (path == '/api/v1/meals') {
+      final entry = {
+        ...data! as Map<String, dynamic>,
+        'id': 'meal-${meals.length + 1}',
+      };
+      meals.add(entry);
+      if (loseMealResponse) {
+        throw const ApiException(message: '响应中断', statusCode: 503);
+      }
+      return {'entry': entry};
+    }
     if (path != '/api/v1/foods') throw StateError(path);
     creates++;
     await createResponse.future;
@@ -243,6 +265,71 @@ void main() {
     api.createResponse.complete();
     await tester.pumpAndSettle();
     expect(find.text('只写一份'), findsOneWidget);
+  });
+
+  testWidgets('新建后记餐时下拖，仍只创建一项食物并记录一餐', (tester) async {
+    final api = _DelayedCatalog()..reads = 1;
+    var logged = 0;
+    final scope = await _open(
+      tester,
+      _lookup(() => logged++),
+      controller: _TestSession(api),
+    );
+    await _tap(tester, find.text('新建自定义食物'));
+    await tester.enterText(_field('名称'), '小米糕');
+    await tester.enterText(_field('热量（kcal）'), '120');
+    await tester.enterText(_field('一份的克数（选填）'), '85');
+    await tester.tap(find.text('存入并记入加餐'));
+    await tester.pump();
+    expect(api.creates, 1);
+    expect(api.meals, isEmpty);
+    final sheet = find.byType(BottomSheet);
+    await tester.flingFrom(
+      tester.getTopLeft(sheet) + const Offset(12, 6),
+      const Offset(0, 520),
+      1800,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    api.createResponse.complete();
+    await tester.pumpAndSettle();
+
+    final state = scope.read(bodyTraceControllerProvider);
+    final food = state.foods.singleWhere((item) => item.name == '小米糕');
+    expect(api.creates, 1);
+    expect(api.meals, hasLength(1));
+    final entry = state.summary!.allEntries.single;
+    expect(entry.foodId, food.id);
+    expect(entry.mealType, MealType.snack);
+    expect(entry.grams, 85);
+    expect(logged, 1);
+  });
+
+  testWidgets('查库记餐已入库但响应丢失时返回日记核对', (tester) async {
+    final api = _DelayedCatalog()
+      ..reads = 1
+      ..loseMealResponse = true;
+    final scope = await _open(
+      tester,
+      const AppShell(),
+      controller: _TestSession(api),
+    );
+    await _tap(tester, find.byIcon(Icons.add_rounded).last);
+    await _tap(tester, find.text('输入'));
+    await _tap(tester, find.widgetWithText(ChoiceChip, '加餐'));
+    await _tap(tester, find.text('全部 (1)'));
+    await _tap(tester, find.widgetWithText(ListTile, '测试食物'));
+    await _tap(tester, find.text('贴进加餐'));
+
+    final state = scope.read(bodyTraceControllerProvider);
+    expect(find.text('今日食光'), findsOneWidget);
+    expect(find.text('贴进加餐'), findsNothing);
+    expect(
+      find.text('记餐结果待确认，请先在日记中核对 ${state.selectedDate} 的加餐记录。'),
+      findsOneWidget,
+    );
+    expect(state.summary!.allEntries.single.foodId, 'a');
+    expect(api.meals, hasLength(1));
   });
 
   testWidgets('参考搜索等待 300ms，清空取消搜索，缺失营养不显示为零', (tester) async {

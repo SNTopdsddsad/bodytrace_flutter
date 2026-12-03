@@ -22,6 +22,8 @@ class _Api extends BodyTraceApiClient {
   int creates = 0;
   int searchesByName = 0;
   bool rejectMeal = false;
+  ApiException? lostMealResponse;
+  final summaryReads = <String>[];
   Completer<dynamic>? pendingSearch;
   Completer<dynamic>? pendingHistory;
   Completer<void>? pendingMeal;
@@ -52,8 +54,9 @@ class _Api extends BodyTraceApiClient {
         }
         return {'meals': meals.isEmpty ? [] : historyAfterWrite};
       case '/api/v1/summary':
+        summaryReads.add(queryParameters!['date'] as String);
         return {
-          'date': queryParameters!['date'],
+          'date': queryParameters['date'],
           'byMeal': [
             {
               'mealType': 'lunch',
@@ -91,6 +94,7 @@ class _Api extends BodyTraceApiClient {
     if (rejectMeal) throw const ApiException(statusCode: 400, message: '记餐被拒绝');
     final entry = {'id': 'entry-${meals.length}', 'name': '鸡蛋', ...json};
     meals.add(entry);
+    if (lostMealResponse case final error?) throw error;
     return {'entry': entry};
   }
 
@@ -158,6 +162,49 @@ void main() {
     expect(api.meals, hasLength(1));
   });
 
+  for (final (label, submit, error) in [
+    ('个人食物', logRice, const ApiException(code: 'TIMEOUT', message: '超时')),
+    ('官方转存', logEgg, const ApiException(statusCode: 503, message: '服务不可用')),
+    (
+      '手动快照',
+      () => controller.logQuickSnapshotMeal(
+        mealType: MealType.lunch,
+        name: '米饭',
+        grams: 100,
+        caloriesPer100g: 116,
+        proteinPer100g: 2.6,
+        carbsPer100g: 25.9,
+        fatPer100g: 0.3,
+      ),
+      const ApiException(code: 'CONNECTION_ERROR', message: '连接中断'),
+    ),
+  ]) {
+    test('$label 已写入但响应丢失时，只读取目标日记供核对', () async {
+      api.lostMealResponse = error;
+      await expectLater(
+        submit(),
+        throwsA(
+          isA<MealSaveUnconfirmed>()
+              .having((e) => e.message, '目标日期', contains(date))
+              .having((e) => e.message, '目标餐次', contains('午餐')),
+        ),
+      );
+      expect(api.meals, hasLength(1));
+      expect(api.summaryReads, [date]);
+      expect(controller.state.summary!.allEntries.single.id, 'entry-0');
+    });
+  }
+
+  test('记餐被服务端明确拒绝时保留失败原因', () async {
+    api.rejectMeal = true;
+    await expectLater(
+      logRice(),
+      throwsA(isA<ApiException>().having((e) => e.statusCode, '状态码', 400)),
+    );
+    expect(api.summaryReads, isEmpty);
+    expect(api.meals, isEmpty);
+  });
+
   for (final (sourceDay, insideWindow) in [
     ('2026-11-20', true),
     ('2026-11-19', false),
@@ -210,10 +257,32 @@ void main() {
     expect(controller.state.foods.single.id, 'web-id');
     api.rejectMeal = false;
     await logEgg();
-    expect(api.searchesByName, 1);
+    expect(api.searchesByName, 2);
     expect(api.creates, 0);
     expect(api.meals.single['foodId'], 'web-id');
     expect(api.meals.single['grams'], 125.5);
+  });
+
+  test('Web 修改已缓存副本的营养后，下一餐使用新建的官方副本', () async {
+    await logEgg();
+    api.catalog.single['calories'] = 99;
+    await logEgg();
+
+    expect(api.meals.map((entry) => entry['foodId']), ['id-1', 'id-2']);
+    expect(api.catalog.map((food) => food['calories']), [99, 156]);
+  });
+
+  test('Web 删除已缓存的副本并重新转存后，下一餐复用服务端的新编号', () async {
+    await logEgg();
+    final deleted = api.catalog.removeLast();
+    api.catalog.add({...deleted, 'id': 'web-replacement'});
+    await logEgg();
+
+    expect(api.meals.map((entry) => entry['foodId']), [
+      'id-1',
+      'web-replacement',
+    ]);
+    expect(api.creates, 1);
   });
 
   test('首次转存后记餐失败，重试不会再建食物；清空历史保留库', () async {

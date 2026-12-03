@@ -16,6 +16,7 @@ Future<FoodEditorResult?> showFoodEditor(
   MealType? mealType,
 }) => showModalBottomSheet<FoodEditorResult>(
   context: context,
+  enableDrag: food != null,
   isScrollControlled: true,
   useSafeArea: true,
   backgroundColor: context.tokens.card,

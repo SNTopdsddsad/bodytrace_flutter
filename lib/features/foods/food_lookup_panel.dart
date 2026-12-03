@@ -89,30 +89,38 @@ class _FoodLookupPanelState extends ConsumerState<FoodLookupPanel> {
     String? errorPrefix,
   }) async {
     if (_saving) return;
+    final route = ModalRoute.of(context);
+    var message = success;
     setState(() => _saving = true);
     try {
       await save();
-      if (!mounted) return;
-      _notify(success);
-      widget.onLogged();
+    } on MealSaveUnconfirmed catch (error) {
+      message = '食物已存入个人库。${error.message}';
     } catch (error) {
-      if (mounted) _notify('${errorPrefix ?? ''}${foodErrorMessage(error)}');
+      if (mounted && route?.isCurrent == true) {
+        _notify('${errorPrefix ?? ''}${foodErrorMessage(error)}');
+      }
+      return;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    if (!mounted || route?.isCurrent != true) return;
+    _notify(message);
+    widget.onLogged();
   }
 
   Future<void> _personal(FoodItem food, String date) async {
     final meal = widget.mealType;
-    final logged = await showModalBottomSheet<bool>(
+    final route = ModalRoute.of(context);
+    final message = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: context.tokens.card,
       builder: (_) => _GramsSheet(food: food, meal: meal, date: date),
     );
-    if (logged != true || !mounted) return;
-    _notify('已记入${meal.label}');
+    if (message == null || !mounted || route?.isCurrent != true) return;
+    _notify(message);
     widget.onLogged();
   }
 
@@ -375,6 +383,8 @@ class _GramsSheetState extends ConsumerState<_GramsSheet> {
 
   Future<void> _save(double grams) async {
     if (_saving) return;
+    final route = ModalRoute.of(context);
+    var message = '已记入${widget.meal.label}';
     setState(() {
       _saving = true;
       _error = null;
@@ -387,7 +397,8 @@ class _GramsSheetState extends ConsumerState<_GramsSheet> {
             mealType: widget.meal,
             grams: grams,
           );
-      if (mounted) Navigator.pop(context, true);
+    } on MealSaveUnconfirmed catch (error) {
+      message = error.message;
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -395,7 +406,9 @@ class _GramsSheetState extends ConsumerState<_GramsSheet> {
           _saving = false;
         });
       }
+      return;
     }
+    if (mounted && route?.isCurrent == true) Navigator.pop(context, message);
   }
 
   @override

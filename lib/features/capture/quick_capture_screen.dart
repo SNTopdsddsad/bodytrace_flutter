@@ -189,6 +189,8 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     }
 
     final session = ref.read(bodyTraceControllerProvider);
+    final route = ModalRoute.of(context);
+    String? unconfirmed;
     setState(() => _saving = true);
     try {
       await ref
@@ -202,24 +204,27 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
             carbsPer100g: carbs,
             fatPer100g: fat,
           );
-      if (!mounted) return;
-      final current = ref.read(bodyTraceControllerProvider);
-      if (session.mode != current.mode ||
-          session.user?.id != current.user?.id ||
-          session.baseUrl != current.baseUrl) {
-        return;
-      }
-      HapticFeedback.lightImpact();
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop(true);
-      messenger.showSnackBar(const SnackBar(content: Text('餐食已保存')));
+    } on MealSaveUnconfirmed catch (error) {
+      unconfirmed = error.message;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || route?.isCurrent != true) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
+      return;
     }
+    if (!mounted || route?.isCurrent != true) return;
+    final current = ref.read(bodyTraceControllerProvider);
+    if (session.mode != current.mode ||
+        session.user?.id != current.user?.id ||
+        session.baseUrl != current.baseUrl) {
+      return;
+    }
+    if (unconfirmed == null) HapticFeedback.lightImpact();
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop(true);
+    messenger.showSnackBar(SnackBar(content: Text(unconfirmed ?? '餐食已保存')));
   }
 
   @override

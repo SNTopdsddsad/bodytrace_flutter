@@ -141,21 +141,25 @@ extension FoodLibraryActions on BodyTraceController {
   }) => _foodWrite((session) async {
     _checkMealPortion(grams);
     final day = _dateEpoch;
-    var food = findReferenceCopy(_data.foods, reference);
-    if (food == null && !_data.isDemo) {
-      final matches = await _repo.searchFoods(query: reference.name);
-      if (!_currentDay(session, day)) {
-        throw const ApiException(message: '账号或记餐日期已切换。');
-      }
-      food = findReferenceCopy(matches, reference);
-      if (food != null) _rememberFood(food);
+    final candidates = _data.isDemo
+        ? _data.foods
+        : await _repo.searchFoods(query: reference.name);
+    if (!_currentDay(session, day)) {
+      throw const ApiException(message: '账号或记餐日期已切换。');
     }
-    food ??= await _createLibraryFood(referenceFoodValues(reference), session);
+    var food = findReferenceCopy(candidates, reference);
+    if (food == null) {
+      food = await _createLibraryFood(referenceFoodValues(reference), session);
+    } else if (!_data.isDemo) {
+      _rememberFood(food);
+    }
     try {
       if (!_currentDay(session, day)) {
         throw const ApiException(message: '记餐日期已切换。');
       }
       await _logLibraryFood(food, mealType, grams, session);
+    } on MealSaveUnconfirmed {
+      rethrow;
     } catch (error) {
       if (!_currentSession(session)) rethrow;
       throw ApiException(message: '已转存至食物库，记餐未完成：${_err(error)}。可从个人库核对后重试。');
@@ -182,11 +186,15 @@ extension FoodLibraryActions on BodyTraceController {
             carbs: NutritionMath.scaleFromPer100g(food.carbs, grams),
             fat: NutritionMath.scaleFromPer100g(food.fat, grams),
           )
-        : await _repo.createMealFromFood(
-            date: date,
-            mealType: mealType,
-            foodId: food.id,
-            grams: grams,
+        : await _submitMealEntry(
+            date,
+            mealType,
+            _repo.createMealFromFood(
+              date: date,
+              mealType: mealType,
+              foodId: food.id,
+              grams: grams,
+            ),
           );
     if (!_currentSession(session)) return;
     // "Recently eaten" is ordered by recording time, even when backfilling yesterday.

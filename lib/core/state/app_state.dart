@@ -18,6 +18,11 @@ part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
 part 'demo_food_library.dart';
 
+class MealSaveUnconfirmed extends ApiException {
+  MealSaveUnconfirmed(String date, MealType mealType)
+      : super(message: '记餐结果待确认，请先在日记中核对 $date 的${mealType.label}记录。');
+}
+
 enum AppSessionMode {
   booting,
   signedOut,
@@ -540,6 +545,28 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   int _mealWriteRevision = 0;
 
+  Future<MealEntry> _submitMealEntry(
+    String date,
+    MealType mealType,
+    Future<MealEntry> request,
+  ) async {
+    final session = _sessionEpoch;
+    try {
+      return await request;
+    } on ApiException catch (error) {
+      final status = error.statusCode;
+      if (!_currentSession(session) ||
+          (status != null && status != 408 && status < 500)) {
+        rethrow;
+      }
+      if (state.selectedDate == date) {
+        _mealWriteRevision++;
+        await _refreshAfterMealWrite(date, session, _dateEpoch, '记餐结果待确认');
+      }
+      throw MealSaveUnconfirmed(date, mealType);
+    }
+  }
+
   Future<void> logQuickSnapshotMeal({
     required MealType mealType,
     required String name,
@@ -570,15 +597,19 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         fat: NutritionMath.scaleFromPer100g(fatPer100g, grams),
       );
     } else {
-      entry = await _repo.createMealSnapshot(
-        date: date,
-        mealType: mealType,
-        name: name,
-        grams: grams,
-        caloriesPer100g: caloriesPer100g,
-        proteinPer100g: proteinPer100g,
-        carbsPer100g: carbsPer100g,
-        fatPer100g: fatPer100g,
+      entry = await _submitMealEntry(
+        date,
+        mealType,
+        _repo.createMealSnapshot(
+          date: date,
+          mealType: mealType,
+          name: name,
+          grams: grams,
+          caloriesPer100g: caloriesPer100g,
+          proteinPer100g: proteinPer100g,
+          carbsPer100g: carbsPer100g,
+          fatPer100g: fatPer100g,
+        ),
       );
       if (!_currentDay(session, day)) return;
     }
