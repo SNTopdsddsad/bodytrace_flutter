@@ -160,11 +160,12 @@ extension MealCopyActions on BodyTraceController {
     }
   }
 
-  void confirmUncertainMealCopy() {
+  Future<void> confirmUncertainMealCopy() async {
     final attempt = _data.uncertainMealCopy;
     if (attempt != null &&
         attempt.summaryChecked &&
         !_data.mealCopyBusy &&
+        !_clearingRecords &&
         attempt.targetDate == _data.selectedDate &&
         _data.summary?.byMeal.any(
               (group) =>
@@ -172,7 +173,23 @@ extension MealCopyActions on BodyTraceController {
                   group.entries.isNotEmpty,
             ) ==
             true) {
-      _data = _data.copyWith(uncertainMealCopy: null);
+      final session = _sessionEpoch;
+      final day = _dateEpoch;
+      _data = _data.copyWith(uncertainMealCopy: null, mealCopyBusy: true);
+      try {
+        await Future.wait([
+          loadRecentMeals(),
+          if (!_data.isDemo) _readRecentFoods(session),
+        ]);
+      } catch (_) {
+        if (_currentDay(session, day)) {
+          _data = _data.copyWith(errorMessage: '餐食已确认入账，最近食物刷新失败。');
+        }
+      } finally {
+        if (_currentSession(session)) {
+          _data = _data.copyWith(mealCopyBusy: false);
+        }
+      }
     }
   }
 }

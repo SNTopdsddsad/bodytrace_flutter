@@ -35,6 +35,9 @@ class CopyApi extends BodyTraceApiClient {
   bool dropNextResponse = false;
   bool sendEmpty = false;
   Completer<void>? gate;
+  List<Map<String, dynamic>> recentMeals = [];
+  List<Map<String, dynamic>> recentFoods = [];
+  Completer<void>? recentFoodsGate;
 
   Map<String, dynamic> summary(String day) {
     final entries = saved.values.where((e) => e['date'] == day).toList();
@@ -99,11 +102,14 @@ class CopyApi extends BodyTraceApiClient {
     Map<String, dynamic>? queryParameters,
   }) async {
     reads.add(path);
+    if (path == '/api/v1/foods/recents' && recentFoodsGate != null) {
+      await recentFoodsGate!.future;
+    }
     final day = queryParameters?['date'] as String? ?? date;
     return switch (path) {
       '/api/v1/summary' => summary(day),
-      '/api/v1/meals/recent' => {'meals': []},
-      '/api/v1/foods/recents' => {'foods': []},
+      '/api/v1/meals/recent' => {'meals': recentMeals},
+      '/api/v1/foods/recents' => {'foods': recentFoods},
       '/api/v1/supplements' => {'date': day, 'today': date},
       _ => throw StateError(path),
     };
@@ -227,18 +233,58 @@ void main() {
     );
   });
 
-  test('刷新核对只读当餐，用户确认后才关闭提醒', () async {
+  test('核对只读当餐，确认已入账后刷新历史餐次与最近食物，不再复制', () async {
     api.dropNextResponse = true;
     expect(await submit(), isFalse);
-    ctrl.confirmUncertainMealCopy();
+    await ctrl.confirmUncertainMealCopy();
     expect(ctrl.current.uncertainMealCopy, isNotNull);
     await ctrl.verifyUncertainMealCopy();
     expect(ctrl.current.uncertainMealCopy!.summaryChecked, isTrue);
-    ctrl.confirmUncertainMealCopy();
+    expect(api.reads, ['/api/v1/summary']);
+    api.recentMeals = [
+      {
+        'date': date,
+        'mealType': 'dinner',
+        'items': [api.saved.values.single],
+      },
+    ];
+    api.recentFoods = [
+      {'id': 'food-1', 'name': '大米'},
+    ];
+    await ctrl.confirmUncertainMealCopy();
     expect(ctrl.current.uncertainMealCopy, isNull);
     expect(api.posts, hasLength(1));
-    expect(api.reads, ['/api/v1/summary']);
+    expect(api.reads, [
+      '/api/v1/summary',
+      '/api/v1/meals/recent',
+      '/api/v1/foods/recents',
+    ]);
+    expect(ctrl.current.recentMeals.single.mealType, MealType.dinner);
+    expect(ctrl.current.recentMeals.single.date, date);
+    expect(ctrl.current.recentFoods.single.id, 'food-1');
   });
+
+  for (final switched in [false, true]) {
+    test('确认后的最近食物读取失败仍保留确认结果，已切换账号 $switched', () async {
+      api.dropNextResponse = true;
+      await submit();
+      await ctrl.verifyUncertainMealCopy();
+      api.recentFoodsGate = Completer<void>();
+      final confirmation = ctrl.confirmUncertainMealCopy();
+      expect(ctrl.current.mealCopyBusy, isTrue);
+      expect(ctrl.current.uncertainMealCopy, isNull);
+      if (switched) {
+        await ctrl.signOut();
+        ctrl.enterDemoMode();
+      }
+      api.recentFoodsGate!.completeError(const ApiException(message: '网络断开'));
+      await expectLater(confirmation, completes);
+      expect(ctrl.current.errorMessage, switched ? isNull : contains('已确认入账'));
+      expect(ctrl.current.uncertainMealCopy, isNull);
+      expect(ctrl.current.mealCopyBusy, isFalse);
+      expect(api.posts, hasLength(1));
+    });
+  }
 
   for (final code in [404, 409]) {
     test('明确 $code 清除待确认记录，显示服务端原因并重新读取餐卡与历史', () async {
