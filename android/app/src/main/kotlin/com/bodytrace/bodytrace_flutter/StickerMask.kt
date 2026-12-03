@@ -16,11 +16,14 @@ internal object StickerMask {
 
     fun modelInput(pixels: IntArray, width: Int, height: Int): FloatArray? {
         val resized = resizeAxis(resizeAxis(pixels, width, height, true), SIZE, height, false)
+        val firstRgb = resized.first() and 0xffffff
+        var uniform = true
         var peak = 0
         for (pixel in resized) {
+            if ((pixel and 0xffffff) != firstRgb) uniform = false
             peak = max(peak, maxOf(pixel shr 16 and 255, pixel shr 8 and 255, pixel and 255))
         }
-        if (peak == 0) return null
+        if (uniform) return null
         val values = FloatArray(resized.size * 3)
         for (channel in 0..2) {
             val shift = 16 - channel * 8

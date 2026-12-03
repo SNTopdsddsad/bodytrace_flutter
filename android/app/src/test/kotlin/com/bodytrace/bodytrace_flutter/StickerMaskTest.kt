@@ -28,12 +28,19 @@ class StickerMaskTest {
     @Test fun darkRgbUsesImagePeakAndNchwOrder() {
         val area = 320 * 320
         val dark = IntArray(area) { 0xff102040.toInt() }
+        dark[area - 1] = 0xff10203f.toInt()
         val input = requireNotNull(StickerMask.modelInput(dark, 320, 320))
         assertEquals((0.25f - 0.485f) / 0.229f, input[0], 0.00001f)
         assertEquals((0.5f - 0.456f) / 0.224f, input[area], 0.00001f)
         assertEquals((1f - 0.406f) / 0.225f, input[2 * area], 0.00001f)
-        assertNull(StickerMask.modelInput(IntArray(32 * 16), 32, 16))
         assertNull(StickerMask.softAlpha(FloatArray(area) { 0.2f }, 50, 30))
+    }
+
+    @Test fun uniformColorsDoNotProduceAModelInput() {
+        for (rgb in listOf(0x000000, 0xffffff, 0xfafbdc, 0x11110f)) {
+            val pixels = IntArray(32 * 16) { rgb }
+            assertNull(StickerMask.modelInput(pixels, 32, 16))
+        }
     }
 
     @Test fun circularDistanceAndAntialiasingAgreeInBothAxes() {
