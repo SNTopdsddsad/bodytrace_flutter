@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/domain/meal_reuse_helper.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
@@ -10,6 +11,8 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../capture/meal_reuse_panel.dart';
+import '../capture/quick_capture_screen.dart';
 import 'meal_detail_screen.dart';
 
 /// Screen 01 · 今日口袋（`wash-green`）.
@@ -33,6 +36,24 @@ class JournalScreen extends ConsumerWidget {
     final selectedDate = state.selectedDate;
     final summary = state.summary?.date == selectedDate ? state.summary : null;
     final isToday = selectedDate == today;
+    final shortcuts = <MealType, RecentMealSummary>{
+      if (summary != null && state.recentMealsDate == selectedDate)
+        for (final group in summary.byMeal)
+          if (group.entries.isEmpty)
+            group.mealType: ?findLatestSameMeal(
+              state.recentMeals,
+              selectedDate,
+              group.mealType,
+            ),
+    };
+    void openHistory([MealType? target]) {
+      Navigator.of(context).push(
+        MaterialPageRoute<bool>(
+          builder: (_) =>
+              QuickCaptureScreen(initialMealType: target, openHistory: true),
+        ),
+      );
+    }
 
     final totalCal = summary?.totals.calories ?? 0;
     final goalCal = summary?.goals.calories ?? state.goals.calories.toDouble();
@@ -177,6 +198,7 @@ class JournalScreen extends ConsumerWidget {
                 child: CircularProgressIndicator(semanticsLabel: '正在加载日记'),
               ),
             ),
+          if (state.uncertainMealCopy != null) const UncertainCopyBanner(),
           if (summary != null) ...[
             // Airy calorie card + thin 4pt sage progress bar + 3-col open-air macros
             AiryCard(
@@ -318,17 +340,26 @@ class JournalScreen extends ConsumerWidget {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  '轻点贴纸查看营养细节',
-                  style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+                TextButton.icon(
+                  onPressed: () => openHistory(),
+                  icon: const Icon(Icons.history_rounded, size: 16),
+                  label: const Text('复用历史'),
                 ),
               ],
             ),
             const SizedBox(height: 10),
 
-            if (summary.byMeal.every(
-              (group) => group.entries.isEmpty && group.photos.isEmpty,
-            ))
+            if (state.recentMealsError != null)
+              TextButton(
+                onPressed: ref
+                    .read(bodyTraceControllerProvider.notifier)
+                    .loadRecentMeals,
+                child: const Text('历史餐次加载失败，重试'),
+              ),
+            if (shortcuts.isEmpty &&
+                summary.byMeal.every(
+                  (group) => group.entries.isEmpty && group.photos.isEmpty,
+                ))
               AiryCard(
                 onTap: onOpenCapture,
                 child: Row(
@@ -367,6 +398,12 @@ class JournalScreen extends ConsumerWidget {
               )
             else ...[
               for (final group in summary.byMeal) ...[
+                if (shortcuts[group.mealType] case final source?)
+                  MealReuseCard(
+                    source: source,
+                    target: group.mealType,
+                    onOpenHistory: () => openHistory(group.mealType),
+                  ),
                 if (group.photos.isNotEmpty) ...[
                   _MealPhotos(group: group),
                   const SizedBox(height: 10),

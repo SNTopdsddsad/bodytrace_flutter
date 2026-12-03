@@ -11,13 +11,16 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../foods/food_lookup_panel.dart';
+import 'meal_reuse_panel.dart';
 
 enum _CaptureMode { camera, input }
+
+enum _InputMode { library, history, manual }
 
 class _QuickFoodPreset {
   const _QuickFoodPreset({
     required this.name,
-    required this.mealType,
     required this.grams,
     required this.kcal100,
     required this.protein100,
@@ -27,7 +30,6 @@ class _QuickFoodPreset {
   });
 
   final String name;
-  final MealType mealType;
   final double grams;
   final double kcal100;
   final double protein100;
@@ -39,7 +41,6 @@ class _QuickFoodPreset {
 const _presets = <_QuickFoodPreset>[
   _QuickFoodPreset(
     name: '鲜肉生煎包',
-    mealType: MealType.breakfast,
     grams: 120,
     kcal100: 266,
     protein100: 12.6,
@@ -49,7 +50,6 @@ const _presets = <_QuickFoodPreset>[
   ),
   _QuickFoodPreset(
     name: '鸡胸肉蔬菜沙拉',
-    mealType: MealType.lunch,
     grams: 280,
     kcal100: 173,
     protein100: 15.0,
@@ -59,7 +59,6 @@ const _presets = <_QuickFoodPreset>[
   ),
   _QuickFoodPreset(
     name: '炙烤三文鱼配青柠',
-    mealType: MealType.dinner,
     grams: 220,
     kcal100: 279,
     protein100: 21.3,
@@ -69,7 +68,6 @@ const _presets = <_QuickFoodPreset>[
   ),
   _QuickFoodPreset(
     name: '冰美式 / 燕麦拿铁',
-    mealType: MealType.snack,
     grams: 300,
     kcal100: 42,
     protein100: 1.4,
@@ -81,15 +79,22 @@ const _presets = <_QuickFoodPreset>[
 
 /// Screens 02 (一拍即贴相机) & 03 (AI 补记).
 class QuickCaptureScreen extends ConsumerStatefulWidget {
-  const QuickCaptureScreen({super.key});
+  const QuickCaptureScreen({
+    super.key,
+    this.initialMealType,
+    this.openHistory = false,
+  });
+  final MealType? initialMealType;
+  final bool openHistory;
 
   @override
   ConsumerState<QuickCaptureScreen> createState() => _QuickCaptureScreenState();
 }
 
 class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
-  _CaptureMode _mode = _CaptureMode.camera;
-  MealType _mealType = MealType.lunch;
+  late _CaptureMode _mode;
+  late _InputMode _input;
+  late MealType _mealType;
   final _nameCtrl = TextEditingController();
   final _gramsCtrl = TextEditingController(text: '200');
   final _kcalCtrl = TextEditingController(text: '165');
@@ -99,6 +104,22 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   final _cutoutService = const StickerCutoutService();
   bool _saving = false;
   int _selectedPresetIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.openHistory ? _CaptureMode.input : _CaptureMode.camera;
+    _input = widget.openHistory ? _InputMode.history : _InputMode.library;
+    final hour = DateTime.now().toUtc().add(AppConfig.appUtcOffset).hour;
+    _mealType =
+        widget.initialMealType ??
+        switch (hour) {
+          >= 5 && < 11 => MealType.breakfast,
+          >= 11 && < 15 => MealType.lunch,
+          >= 17 && < 21 => MealType.dinner,
+          _ => MealType.snack,
+        };
+  }
 
   @override
   void dispose() {
@@ -115,7 +136,6 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     HapticFeedback.selectionClick();
     setState(() {
       _selectedPresetIndex = index;
-      _mealType = preset.mealType;
       _nameCtrl.text = preset.name;
       _gramsCtrl.text = preset.grams.round().toString();
       _kcalCtrl.text = preset.kcal100.round().toString();
@@ -131,7 +151,10 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     if (!mounted) return;
     final preset = _presets[_selectedPresetIndex];
     _applyPreset(preset, _selectedPresetIndex);
-    setState(() => _mode = _CaptureMode.input);
+    setState(() {
+      _mode = _CaptureMode.input;
+      _input = _InputMode.manual;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -168,7 +191,9 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final session = ref.read(bodyTraceControllerProvider);
     setState(() => _saving = true);
     try {
-      await ref.read(bodyTraceControllerProvider.notifier).logQuickSnapshotMeal(
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .logQuickSnapshotMeal(
             mealType: _mealType,
             name: name,
             grams: grams,
@@ -186,14 +211,14 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       }
       HapticFeedback.lightImpact();
       final messenger = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
       messenger.showSnackBar(const SnackBar(content: Text('餐食已保存')));
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
     }
   }
 
@@ -202,6 +227,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
     final preset = _presets[_selectedPresetIndex];
+    final writing = _saving || state.mealCopyBusy || state.foodWriteBusy;
 
     return AmbientScaffold(
       wash: _mode == _CaptureMode.camera
@@ -229,14 +255,17 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                         tooltip: '关闭',
                       ),
                     ),
-                    SegmentedPill<_CaptureMode>(
-                      style: SegmentedPillStyle.lightActive,
-                      selected: _mode,
-                      onChanged: (next) => setState(() => _mode = next),
-                      items: const [
-                        (_CaptureMode.camera, '相机'),
-                        (_CaptureMode.input, '输入'),
-                      ],
+                    AbsorbPointer(
+                      absorbing: writing,
+                      child: SegmentedPill<_CaptureMode>(
+                        style: SegmentedPillStyle.lightActive,
+                        selected: _mode,
+                        onChanged: (next) => setState(() => _mode = next),
+                        items: const [
+                          (_CaptureMode.camera, '相机'),
+                          (_CaptureMode.input, '输入'),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -245,7 +274,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
               Expanded(
                 child: _mode == _CaptureMode.camera
                     ? _buildCameraBody(tokens, preset)
-                    : _buildInputBody(tokens, state.selectedDate),
+                    : _buildInputBody(tokens, state, writing),
               ),
             ],
           ),
@@ -310,10 +339,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      StickerHero(
-                        assetPath: preset.stickerAsset,
-                        size: 168,
-                      ),
+                      StickerHero(assetPath: preset.stickerAsset, size: 168),
                       const SizedBox(height: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -385,7 +411,13 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     );
   }
 
-  Widget _buildInputBody(BodyTraceTokens tokens, String selectedDate) {
+  Widget _buildInputBody(
+    BodyTraceTokens tokens,
+    BodyTraceState state,
+    bool writing,
+  ) {
+    final selectedDate = state.selectedDate;
+    final future = BizDate.isFuture(selectedDate, referenceToday: state.today);
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
       child: Column(
@@ -424,150 +456,180 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                           ? tokens.inkOnDark
                           : tokens.inkSecondary,
                     ),
-                    onSelected: (_) => setState(() => _mealType = type),
+                    onSelected: writing
+                        ? null
+                        : (_) => setState(() => _mealType = type),
                   ),
               ],
             ),
           ),
           const SizedBox(height: 14),
 
-          // Quick sticker presets (one-tap prefill)
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _presets.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, index) {
-                final item = _presets[index];
-                return ActionChip(
-                  backgroundColor: tokens.card,
-                  side: BorderSide.none,
-                  shape: const StadiumBorder(),
-                  label: Text(
-                    '${item.name} · ${item.grams.round()}g',
-                    style: TextStyle(fontSize: 12, color: tokens.inkPrimary),
-                  ),
-                  onPressed: () => _applyPreset(item, index),
-                );
-              },
+          Center(
+            child: AbsorbPointer(
+              absorbing: writing,
+              child: SegmentedPill<_InputMode>(
+                selected: _input,
+                onChanged: (value) => setState(() => _input = value),
+                items: const [
+                  (_InputMode.library, '查库记餐'),
+                  (_InputMode.history, '复用历史'),
+                  (_InputMode.manual, '手动快照'),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 14),
-
-          // Pure-white floating input card
-          AiryCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '快速记一餐（一次性快照，不污染个人食物库）',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.inkSecondary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(
-                    hintText: '例如：鲜肉生煎包 / 鸡胸肉沙拉',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _gramsCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '实际份量',
-                          suffixText: 'g',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _kcalCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '每100g热量',
-                          suffixText: 'kcal',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _proteinCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '蛋白/100g',
-                          suffixText: 'g',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _carbsCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '碳水/100g',
-                          suffixText: 'g',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _fatCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '脂肪/100g',
-                          suffixText: 'g',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                FilledButton(
-                  onPressed: _saving ? null : _saveMeal,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: tokens.charcoal,
-                    foregroundColor: tokens.inkOnDark,
-                    padding: const EdgeInsets.symmetric(vertical: 15),
+          const SizedBox(height: 12),
+          if (future) const Text('不能记录未来日期的饮食。'),
+          if (_input == _InputMode.library)
+            FoodLookupPanel(
+              mealType: _mealType,
+              onLogged: () => Navigator.of(context).pop(true),
+            )
+          else if (_input == _InputMode.history)
+            MealReusePanel(
+              target: _mealType,
+              onLogged: () => Navigator.of(context).pop(true),
+            )
+          else ...[
+            // Quick sticker presets (one-tap prefill)
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _presets.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, index) {
+                  final item = _presets[index];
+                  return ActionChip(
+                    backgroundColor: tokens.card,
+                    side: BorderSide.none,
                     shape: const StadiumBorder(),
-                  ),
-                  child: Text(
-                    _saving ? '正在贴进口袋...' : '确认贴进今日口袋',
-                    style: const TextStyle(
-                      fontSize: 14.5,
+                    label: Text(
+                      '${item.name} · ${item.grams.round()}g',
+                      style: TextStyle(fontSize: 12, color: tokens.inkPrimary),
+                    ),
+                    onPressed: () => _applyPreset(item, index),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Pure-white floating input card
+            AiryCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '快速记一餐（一次性快照，不污染个人食物库）',
+                    style: TextStyle(
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
+                      color: tokens.inkSecondary,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(
+                      hintText: '例如：鲜肉生煎包 / 鸡胸肉沙拉',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _gramsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: '实际份量',
+                            suffixText: 'g',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _kcalCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: '每100g热量',
+                            suffixText: 'kcal',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _proteinCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: '蛋白/100g',
+                            suffixText: 'g',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _carbsCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: '碳水/100g',
+                            suffixText: 'g',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _fatCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: '脂肪/100g',
+                            suffixText: 'g',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton(
+                    onPressed: writing || future ? null : _saveMeal,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: tokens.charcoal,
+                      foregroundColor: tokens.inkOnDark,
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Text(
+                      _saving ? '正在贴进口袋...' : '确认贴进今日口袋',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

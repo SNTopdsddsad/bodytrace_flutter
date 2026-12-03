@@ -15,6 +15,7 @@ import '../../core/widgets/debug_log_sheet.dart';
 import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../foods/food_library_screen.dart';
 
 enum _ProfileView { goals, settings }
 
@@ -299,6 +300,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ? '已加密保存在本机（不上传服务器）'
                         : '未配置 · 仅本机直连 api.deepseek.com',
                     onTap: _editDeepSeekKey,
+                  ),
+                  const Divider(),
+                  _SettingsRow(
+                    title: '我的食物库',
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const FoodLibraryScreen()),
+                    ),
                   ),
                 ],
               ),
@@ -738,8 +746,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    final result =
-        await ref.read(bodyTraceControllerProvider.notifier).clearAllRecords();
+    late final ClearRecordsResult result;
+    try {
+      result = await ref.read(bodyTraceControllerProvider.notifier).clearAllRecords();
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '清空失败，请稍后重试。';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

@@ -24,19 +24,20 @@ class _AppShellState extends ConsumerState<AppShell> {
   MeasurementKind _activeBodyKind = MeasurementKind.weight;
 
   AmbientWash get _activeWash => switch (_currentTab) {
-        AppTab.journal => AmbientWash.green,
-        AppTab.supplements => AmbientWash.yellow,
-        AppTab.body => _activeBodyKind.wash,
-        AppTab.profile => AmbientWash.lavender,
-      };
+    AppTab.journal => AmbientWash.green,
+    AppTab.supplements => AmbientWash.yellow,
+    AppTab.body => _activeBodyKind.wash,
+    AppTab.profile => AmbientWash.lavender,
+  };
 
-  void _openQuickCapture() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+  Future<void> _openQuickCapture() async {
+    final logged = await Navigator.of(context).push(
+      MaterialPageRoute<bool>(
         fullscreenDialog: true,
         builder: (_) => const QuickCaptureScreen(),
       ),
     );
+    if (logged == true && mounted) setState(() => _currentTab = AppTab.journal);
   }
 
   @override
