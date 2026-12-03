@@ -40,6 +40,10 @@ dependencies:
   shared_preferences: ^2.5.6
   uuid: ^4.6.0
   intl: ^0.20.3
+  camera: ^0.12.0+2
+  image_picker: ^1.2.4
+  flutter_image_compress: ^2.5.1
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:
@@ -67,6 +71,7 @@ flutter:
 
   assets:
     - assets/stickers/
+    - assets/demo_photos/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

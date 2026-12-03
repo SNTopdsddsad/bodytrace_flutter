@@ -207,6 +207,10 @@ class DebugLogStore extends ChangeNotifier {
 
   static Object? _redactField(String key, Object? value) {
     final lower = key.toLowerCase();
+    if ((lower == 'url' || lower == 'thumburl') &&
+        value is String && Uri.tryParse(value)?.hasQuery == true) {
+      return '<临时地址已隐藏>';
+    }
     if (_secretKeys.contains(lower)) {
       final str = value?.toString() ?? '';
       return str.isEmpty ? '' : '*** (len=${str.length})';

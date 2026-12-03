@@ -7,7 +7,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bodytrace Flutter</string>
+	<string>BodyTrace</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍摄这一餐的照片，预览贴纸后可保存到饮食日记。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选择要保存到饮食日记的餐照。</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
