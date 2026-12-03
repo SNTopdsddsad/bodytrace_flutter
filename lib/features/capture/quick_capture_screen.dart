@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/media/meal_gallery.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
@@ -77,10 +78,12 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     this.initialMealType,
     this.openHistory = false,
     this.openLibrary = false,
+    this.recoveredGallery,
   });
   final MealType? initialMealType;
   final bool openHistory;
   final bool openLibrary;
+  final RecoveredMealGallery? recoveredGallery;
 
   @override
   ConsumerState<QuickCaptureScreen> createState() => _QuickCaptureScreenState();
@@ -263,6 +266,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                           state.photoGeneration,
                         )),
                         mealType: _mealType,
+                        recoveredGallery: widget.recoveredGallery,
                         onMealChanged: (type) =>
                             setState(() => _mealType = type),
                         onFinished: _finishPhotos,

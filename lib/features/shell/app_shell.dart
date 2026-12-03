@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/media/meal_gallery.dart';
 import '../../core/models/measurement_models.dart';
+import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/floating_dock.dart';
@@ -22,6 +26,106 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   AppTab _currentTab = AppTab.journal;
   MeasurementKind _activeBodyKind = MeasurementKind.weight;
+  RecoveredMealGallery? _recovered;
+  bool _openingGallery = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _recoverGallery();
+    });
+  }
+
+  Future<void> _recoverGallery() async {
+    final state = ref.read(bodyTraceControllerProvider);
+    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    final owner = controller.photoOwner;
+    if (owner == null) return;
+    try {
+      final gallery = await ref
+          .read(mealGalleryProvider)
+          .recover(owner, state.today);
+      if (gallery == null) return;
+      if (!mounted ||
+          ref.read(bodyTraceControllerProvider).photoGeneration !=
+              state.photoGeneration) {
+        await releasePhotoSources(gallery.takeFiles());
+        return;
+      }
+      setState(() => _recovered = gallery);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法恢复上次选图，请重新选择。')));
+      }
+    }
+  }
+
+  void _discardRecovery() {
+    final gallery = _recovered;
+    if (gallery == null) return;
+    setState(() => _recovered = null);
+    unawaited(releasePhotoSources(gallery.takeFiles()));
+  }
+
+  Future<void> _openRecovered(RecoveredMealGallery gallery) async {
+    if (_openingGallery) return;
+    setState(() => _openingGallery = true);
+    try {
+      final controller = ref.read(bodyTraceControllerProvider.notifier);
+      if (ref.read(bodyTraceControllerProvider).summary?.date != gallery.date) {
+        await controller.selectDate(gallery.date);
+      }
+      if (!mounted || !identical(_recovered, gallery)) return;
+      final state = ref.read(bodyTraceControllerProvider);
+      final capacity = state.remainingPhotoCapacity(
+        gallery.date,
+        gallery.mealType,
+      );
+      final unavailable =
+          state.selectedDate != gallery.date ||
+          state.summary?.date != gallery.date;
+      final pending = state.pendingPhotosFor(gallery.date, gallery.mealType);
+      if (unavailable || capacity == 0 || pending.isNotEmpty) {
+        final message = unavailable
+            ? '餐次尚未加载，可稍后继续。'
+            : pending.isNotEmpty
+            ? '请先处理该餐次的待核对照片。'
+            : '该餐次已满，可先删除餐照再继续。';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
+      setState(() {
+        _recovered = null;
+        _currentTab = AppTab.journal;
+      });
+      try {
+        await Navigator.of(context).push(
+          MaterialPageRoute<bool>(
+            builder: (_) => QuickCaptureScreen(
+              initialMealType: gallery.mealType,
+              recoveredGallery: gallery,
+            ),
+          ),
+        );
+      } finally {
+        await releasePhotoSources(gallery.takeFiles());
+      }
+    } finally {
+      if (mounted) setState(() => _openingGallery = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    final gallery = _recovered;
+    if (gallery != null) unawaited(releasePhotoSources(gallery.takeFiles()));
+    super.dispose();
+  }
 
   AmbientWash get _activeWash => switch (_currentTab) {
     AppTab.journal => AmbientWash.green,
@@ -42,6 +146,11 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      bodyTraceControllerProvider.select((s) => s.photoGeneration),
+      (_, _) => _discardRecovery(),
+    );
+    final gallery = _recovered;
     return AmbientScaffold(
       wash: _activeWash,
       safeBottom: false,
@@ -53,21 +162,55 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
-          child: IndexedStack(
-            index: _currentTab.index,
+          child: Column(
             children: [
-              JournalScreen(
-                onOpenSupplements: () =>
-                    setState(() => _currentTab = AppTab.supplements),
-                onOpenBody: () => setState(() => _currentTab = AppTab.body),
-                onOpenCapture: _openQuickCapture,
+              if (gallery != null)
+                AiryCard(
+                  child: Column(
+                    children: [
+                      Text(
+                        '已找回 ${gallery.count} 张选图 · ${gallery.date} ${gallery.mealType.label}',
+                      ),
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: _openingGallery
+                                ? null
+                                : _discardRecovery,
+                            child: const Text('放弃选图'),
+                          ),
+                          TextButton(
+                            onPressed: _openingGallery
+                                ? null
+                                : () => _openRecovered(gallery),
+                            child: const Text('继续预览'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: IndexedStack(
+                  index: _currentTab.index,
+                  children: [
+                    JournalScreen(
+                      onOpenSupplements: () =>
+                          setState(() => _currentTab = AppTab.supplements),
+                      onOpenBody: () =>
+                          setState(() => _currentTab = AppTab.body),
+                      onOpenCapture: _openQuickCapture,
+                    ),
+                    const SupplementsScreen(),
+                    BodyScreen(
+                      selectedKind: _activeBodyKind,
+                      onKindChanged: (kind) =>
+                          setState(() => _activeBodyKind = kind),
+                    ),
+                    const ProfileScreen(),
+                  ],
+                ),
               ),
-              const SupplementsScreen(),
-              BodyScreen(
-                selectedKind: _activeBodyKind,
-                onKindChanged: (kind) => setState(() => _activeBodyKind = kind),
-              ),
-              const ProfileScreen(),
             ],
           ),
         ),

@@ -5,9 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/media/meal_gallery.dart';
 import '../../core/media/meal_photo_preparer.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/native/sticker_cutout_service.dart';
@@ -15,22 +15,22 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../journal/meal_photo_image.dart';
 
-Future<List<XFile>> _pickGallery() => ImagePicker().pickMultiImage();
-
 class MealPhotoCamera extends ConsumerStatefulWidget {
   const MealPhotoCamera({
     super.key,
     required this.mealType,
     required this.onMealChanged,
     required this.onFinished,
-    this.pickGallery = _pickGallery,
+    this.pickGallery,
+    this.recoveredGallery,
     this.preparer = const MealPhotoPreparer(),
   });
 
   final MealType mealType;
   final ValueChanged<MealType> onMealChanged;
   final void Function(MealPhotoSlot, MealPhotoBatchResult) onFinished;
-  final Future<List<XFile>> Function() pickGallery;
+  final Future<List<XFile>> Function()? pickGallery;
+  final RecoveredMealGallery? recoveredGallery;
   final MealPhotoPreparer preparer;
 
   @override
@@ -67,7 +67,27 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     _controller = ref.read(bodyTraceControllerProvider.notifier);
     _demo = ref.read(bodyTraceControllerProvider).isDemo;
     WidgetsBinding.instance.addObserver(this);
-    if (_usesCamera) _startCamera();
+    final recovered = widget.recoveredGallery;
+    if (recovered != null && recovered.count > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final state = ref.read(bodyTraceControllerProvider);
+        if (state.selectedDate != recovered.date ||
+            widget.mealType != recovered.mealType) {
+          return;
+        }
+        _select(
+          gallery: true,
+          remaining: state.remainingPhotoCapacity(
+            recovered.date,
+            recovered.mealType,
+          ),
+          recovered: recovered.takeFiles(),
+        );
+      });
+    } else if (_usesCamera) {
+      _startCamera();
+    }
   }
 
   Future<void> _startCamera() async {
@@ -132,6 +152,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     _quotaNote = null;
   }
 
+  void _retake() {
+    setState(_reset);
+    if (_usesCamera && _camera == null) _startCamera();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -145,8 +170,15 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       selection == _selection &&
       _controller.isPhotoSlotCurrent(slot);
 
-  Future<void> _select({required bool gallery, required int remaining}) async {
-    if (_preparing || _submitting || remaining <= 0) return;
+  Future<void> _select({
+    required bool gallery,
+    required int remaining,
+    List<XFile>? recovered,
+  }) async {
+    if (_preparing || _submitting || remaining <= 0) {
+      if (recovered != null) await releasePhotoSources(recovered);
+      return;
+    }
     final slot = _controller.capturePhotoSlot(widget.mealType);
     final selection = ++_selection;
     setState(() {
@@ -154,14 +186,14 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       _error = null;
       _quotaNote = null;
       _preparing = true;
-      _picking = gallery;
+      _picking = gallery && recovered == null;
     });
+    var pictures = recovered ?? <XFile>[];
     try {
       final drafts = <MealPhotoDraft>[];
-      final demoSource = _demo && gallery
-          ? await _selectDemoSource(context)
-          : null;
-      if (_demo && gallery && demoSource == null) return;
+      final demoPicker = _demo && gallery && recovered == null;
+      final demoSource = demoPicker ? await _selectDemoSource(context) : null;
+      if (demoPicker && demoSource == null) return;
       final example = _demo && (!gallery || demoSource == true);
       if (!_isCurrent(selection, slot)) return;
       if (example) {
@@ -177,9 +209,12 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
           ),
         );
       } else {
-        final pictures = gallery
-            ? await widget.pickGallery()
-            : [await _camera!.takePicture()];
+        if (recovered == null) {
+          pictures = gallery
+              ? await (widget.pickGallery?.call() ??
+                    ref.read(mealGalleryProvider).pick(slot))
+              : [await _camera!.takePicture()];
+        }
         if (!_isCurrent(selection, slot)) return;
         setState(() {
           _picking = false;
@@ -218,7 +253,16 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
         setState(() => _error = '无法读取餐照，请检查权限，或重新选择 JPEG、PNG 照片。');
       }
     } finally {
-      if (_isCurrent(selection, slot)) setState(() => _preparing = false);
+      if (_isCurrent(selection, slot)) {
+        setState(() => _preparing = false);
+        if (recovered != null &&
+            _drafts.isEmpty &&
+            _usesCamera &&
+            _camera == null) {
+          _startCamera();
+        }
+      }
+      await releasePhotoSources(pictures);
     }
   }
 
@@ -481,7 +525,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     FilledButton.tonal(
-                      onPressed: _submitting ? null : () => setState(_reset),
+                      onPressed: _submitting ? null : _retake,
                       child: const Text('重拍'),
                     ),
                     FilledButton(
