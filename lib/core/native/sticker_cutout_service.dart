@@ -77,6 +77,11 @@ class StickerCutoutService {
       return const StickerCutoutResult(status: 'error', message: '抠图超时，已保留原图。');
     } on PlatformException catch (error) {
       return StickerCutoutResult(status: 'error', message: error.message);
+    } on TypeError {
+      return const StickerCutoutResult(
+        status: 'error',
+        message: '无法读取贴纸，已保留原图。',
+      );
     }
   }
 }
