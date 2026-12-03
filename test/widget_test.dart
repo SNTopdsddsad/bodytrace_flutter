@@ -1,0 +1,75 @@
+import 'package:bodytrace_flutter/core/network/secure_store.dart';
+import 'package:bodytrace_flutter/core/state/app_state.dart';
+import 'package:bodytrace_flutter/main.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  testWidgets('enters demo mode and navigates all sticker-journal flows', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          secureStoreProvider.overrideWithValue(MemoryKeyValueStore()),
+        ],
+        child: const BodyTraceApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Login screen renders cleanly with demo preview entry.
+    expect(find.text('BodyTrace'), findsOneWidget);
+    expect(find.text('先用贴纸演示数据逛逛'), findsOneWidget);
+
+    await tester.tap(find.text('先用贴纸演示数据逛逛'));
+    await tester.pumpAndSettle();
+
+    // 2. Journal screen renders today's pocket and food stickers.
+    expect(find.text('今日食光'), findsOneWidget);
+    expect(find.text('鲜肉生煎包'), findsOneWidget);
+
+    // 3. Open meal sticker detail (Screen 04) and return.
+    await tester.tap(find.text('鲜肉生煎包'));
+    await tester.pumpAndSettle();
+    expect(find.text('tips'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+
+    // 4. Switch across FloatingDock tabs: 补剂 -> 身体 -> 我的.
+    await tester.tap(find.text('补剂'));
+    await tester.pumpAndSettle();
+    expect(find.text('每日补剂'), findsWidgets);
+
+    await tester.tap(find.text('身体'));
+    await tester.pumpAndSettle();
+    expect(find.text('身体变化'), findsOneWidget);
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('每日热量目标（基础目标）'), findsOneWidget);
+
+    // 5. Open center '+' Quick Capture modal (Screens 02 & 03).
+    await tester.tap(find.byIcon(Icons.add_rounded).last);
+    await tester.pumpAndSettle();
+    expect(find.text('相机'), findsOneWidget);
+    expect(find.text('输入'), findsOneWidget);
+
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(BodyTraceApp)),
+      listen: false,
+    );
+    await scope.read(bodyTraceControllerProvider.notifier).signOut();
+    await tester.pumpAndSettle();
+    expect(find.text('先用贴纸演示数据逛逛'), findsOneWidget);
+    expect(find.text('相机'), findsNothing);
+  });
+}
