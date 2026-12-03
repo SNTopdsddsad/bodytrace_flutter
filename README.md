@@ -40,12 +40,14 @@ flutter pub get
 # 2. 在浏览器预览（自动按手机宽度居中，适合在 Windows 快速看效果）
 flutter run -d chrome
 
-# 3. 连接主力 Android 真机（默认直连线上 https://www.aigcwe.com）
+# 3. 在 Android 模拟器或尚未安装 BodyTrace 的开发机上启动
 flutter run
 
 # 如需改连本地开发机，可通过 dart-define 覆盖地址
 flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
 ```
+
+手机已有 BodyTrace 时，按下方流程保留登录态并安装。[Android 真机安装与恢复](#android-真机安装与恢复)
 
 > 也可以直接点登录页底部的 **「先用贴纸演示数据逛逛」**，无需启动后端即可交互体验全部页面；在登录页或「档案与设置」中随时可修改服务端地址并切换真实账号。
 
@@ -79,19 +81,52 @@ flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
 
 切片 B 的真机脚本默认只用本地样图，记录十轮抠图耗时、动画帧、进程内存和贴纸白边。专用测试账号已登录时，在构建命令上添加 `--dart-define=BODYTRACE_E2E_WRITE=true` 会额外上传一张咖啡样图，模拟回包丢失，再核对并删除该图。大图实测可将 PNG 放入 Android 应用专用外部文件目录，命名为 `slice-b-large-input.png`，添加 `--dart-define=BODYTRACE_E2E_LARGE_FIXTURE=true` 即可记录输出像素和字节数。[切片 B 验收记录](docs/phase2_slice_b_meal_photos_and_sticker_cutout.md#7-本次验收记录)
 
-Android 单架构发布包有独立的 `versionCode`。若测试包版本较低或签名不同，`flutter drive` 可能在覆盖失败后自动卸载应用，清除手机登录态与本地缓存。已有数据的设备先查版本，构建同版本同签名的测试包，并通过 `adb install -r` 确认可以覆盖安装。以下以 PowerShell 为例。
+### Android 真机安装与恢复
+
+单架构 APK 的实际 `versionCode` 可能是 2001，而项目默认值是 1。`flutter run` 和 `flutter drive` 可能在覆盖安装失败后卸载原应用。以下 PowerShell 命令从仓库根目录运行。测试包和恢复用的日常包都使用查到的版本号，以同一开发签名构建通用 APK。遇到签名不匹配或版本被拒，`adb install -r` 会报错，手机保留原应用和数据。
 
 ```powershell
 $device = '<设备ID>'
-$installed = adb -s $device shell dumpsys package com.bodytrace.bodytrace_flutter | Select-String 'versionCode=(\d+)' | Select-Object -First 1
-$version = if ($installed) { $installed.Matches[0].Groups[1].Value } else { '1' }
+$package = 'com.bodytrace.bodytrace_flutter'
+$packages = adb -s $device shell pm list packages $package
+if ($LASTEXITCODE -ne 0) { throw '无法读取手机应用列表' }
+$alreadyInstalled = $packages -contains "package:$package"
+$version = '1'
+if ($alreadyInstalled) {
+    $details = adb -s $device shell dumpsys package $package
+    $match = $details | Select-String 'versionCode=(\d+)' | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0 -or -not $match) { throw '无法读取已安装版本号' }
+    $version = $match.Matches[0].Groups[1].Value
+}
+$dailyApk = 'build/app/outputs/flutter-apk/app-release.apk'
+flutter build apk --release --build-number=$version --target=lib/main.dart
+if ($LASTEXITCODE -ne 0) { throw '日常版本构建失败' }
+```
+
+如只需安装日常版本，执行下面两行即可。首次安装并准备执行线上验收时，也先执行这两行，在手机打开 BodyTrace，登录专用测试账号。
+
+```powershell
+adb -s $device install -r $dailyApk
+if ($LASTEXITCODE -ne 0) { throw '日常版本安装失败，请核对签名与版本号' }
+```
+
+测试使用同一个 PowerShell 会话。默认运行切片 B 本地抠图。按需要设置 `$target` 和 `$defines` 再执行构建。测试完成或报错后，`finally` 会覆盖安装前面构建的日常包，保留手机上的应用数据。
+
+```powershell
 $target = 'integration_test/slice_b_device_test.dart'
-$apk = 'build/app/outputs/flutter-apk/app-profile.apk'
-flutter build apk --profile --build-number=$version --target=$target
+$defines = @()
+$testApk = 'build/app/outputs/flutter-apk/app-profile.apk'
+flutter build apk --profile --build-number=$version --target=$target @defines
 if ($LASTEXITCODE -ne 0) { throw '测试包构建失败' }
-adb -s $device install -r $apk
+adb -s $device install -r $testApk
 if ($LASTEXITCODE -ne 0) { throw '无法保留本机数据覆盖安装，请检查版本号与签名' }
-flutter drive --profile -d $device --keep-app-running --use-application-binary=$apk --driver=test_driver/slice_a_driver.dart --target=$target
+try {
+    flutter drive --profile -d $device --keep-app-running --use-application-binary=$testApk --driver=test_driver/slice_a_driver.dart --target=$target
+    if ($LASTEXITCODE -ne 0) { throw '真机验收失败' }
+} finally {
+    adb -s $device install -r $dailyApk
+    if ($LASTEXITCODE -ne 0) { throw '日常版本恢复失败，请核对签名与版本号' }
+}
 ```
 
 本机 Web 验收使用 Chrome 和 Node.js 22+。测试服务主动断开首次上传连接，记录重试前后的编号与 JPEG 摘要。结果写入 `build/slice_b_web_result.json`。
@@ -113,18 +148,20 @@ flutter analyze
 flutter test
 ```
 
-PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入切片 A 的测试数据。手机已有单架构包时，使用上面的同版本覆盖安装流程，将目标文件替换为 `integration_test/slice_a_device_test.dart`，并把本次所需的 `--dart-define` 传给构建命令。
+切片 A 使用相同的安装和恢复步骤。先在 PYB110 上登录指向 `https://www.aigcwe.com` 的专用测试账号，再将测试代码块开头的两项替换如下。此配置会写入切片 A 的测试数据。[Android 真机安装与恢复](#android-真机安装与恢复)
 
-```bash
-flutter drive -d <设备ID> --keep-app-running --driver=test_driver/slice_a_driver.dart --target=integration_test/slice_a_device_test.dart --dart-define=BODYTRACE_E2E_WRITE=true
+```powershell
+$target = 'integration_test/slice_a_device_test.dart'
+$defines = @('--dart-define=BODYTRACE_E2E_WRITE=true')
 ```
 
-执行 AC-18 会清空专用测试账号的全部历史记录。请先从该测试账号已确认的会话中获取 `GET /api/auth/get-session` 返回的 `user.id`，将下面两个参数一并追加到上述命令，并将示例值替换为实际 ID。脚本在写入测试数据前和清空前都会核对手机当前账号。
+执行 AC-18 会清空专用测试账号的全部历史记录。先从该测试账号已确认的会话中获取 `GET /api/auth/get-session` 返回的 `user.id`，用实际 ID 替换示例值，在构建前追加下面两项。脚本在写入测试数据前和清空前都会核对手机当前账号。
 
-```bash
---dart-define=BODYTRACE_E2E_CLEAR=true --dart-define=BODYTRACE_E2E_EXPECTED_USER_ID=专用测试账号ID
+```powershell
+$defines += '--dart-define=BODYTRACE_E2E_CLEAR=true'
+$defines += '--dart-define=BODYTRACE_E2E_EXPECTED_USER_ID=专用测试账号ID'
 ```
 
-验收结果写入 `build/integration_response_data.json`。结束后运行 `flutter run -d <设备ID> -t lib/main.dart` 覆盖安装日常版本，保留手机登录态。
+验收结果写入 `build/integration_response_data.json`。
 
 2026-12-03 在 PYB110 对线上专用账号完成验收。125.5g 记餐的预览与实际入账一致。模拟丢失首次餐次复制响应后，原编号重试依次收到 HTTP 201 和 200，目标只有一份条目且没有复制照片。清空历史前后，个人食物 ID 集合一致，最近食物和历史餐次列表均已清空。
