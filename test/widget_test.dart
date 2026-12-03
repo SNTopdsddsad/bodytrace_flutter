@@ -1,3 +1,4 @@
+import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/main.dart';
@@ -19,7 +20,12 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          secureStoreProvider.overrideWithValue(MemoryKeyValueStore()),
+          bodyTraceControllerProvider.overrideWith(
+            (_) => BodyTraceController(
+              secureStore: MemoryKeyValueStore(),
+              stickerCache: StickerCacheStore.memory(),
+            ),
+          ),
         ],
         child: const BodyTraceApp(),
       ),
@@ -58,8 +64,9 @@ void main() {
     expect(find.text('每日热量目标（基础目标）'), findsOneWidget);
 
     // A save confirmation stays above the dock while the next capture opens.
-    ScaffoldMessenger.of(tester.element(find.text('每日热量目标（基础目标）')))
-        .showSnackBar(const SnackBar(content: Text('餐食已保存')));
+    ScaffoldMessenger.of(
+      tester.element(find.text('每日热量目标（基础目标）')),
+    ).showSnackBar(const SnackBar(content: Text('餐食已保存')));
     await tester.pumpAndSettle();
     final capture = find.byIcon(Icons.add_rounded).last;
     expect(find.text('餐食已保存'), findsOneWidget);

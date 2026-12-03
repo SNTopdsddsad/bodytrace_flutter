@@ -231,6 +231,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   final SecureKeyValueStore _secureStore;
   final StickerCacheStore _stickerCache;
+  final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
   Future<void> _photoCacheQueue = Future.value();
   int _photoGeneration = 0;
@@ -260,6 +261,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   @override
   void dispose() {
     _invalidatePhotoWork();
+    unawaited(_stickerWrites.close());
     super.dispose();
   }
 
@@ -337,8 +339,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
         return;
       }
-      state = state.copyWith(mode: AppSessionMode.live, user: user);
-      _removeAbandonedPhotoFiles();
+      final pending = await _recoverPendingMealPhotos(baseUrl, user.id);
+      if (!_currentSession(session)) return;
+      state = state.copyWith(mode: AppSessionMode.live, user: user, pendingPhotos: pending);
       await refreshAll();
     } catch (_) {
       // Keep token on transient network failure and let user reconnect or preview.
@@ -438,6 +441,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (!_currentSession(epoch)) return;
     _endPhotoSession();
     _clearingRecords = false;
+    final pending = await _recoverPendingMealPhotos(url, session.user.id);
+    if (!_currentSession(epoch)) return;
     _api.setBearerToken(session.token);
     final today = BizDate.today();
     state = BodyTraceState(
@@ -448,8 +453,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       selectedDate: today,
       deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       user: session.user,
+      pendingPhotos: pending,
     );
-    _removeAbandonedPhotoFiles();
     await refreshAll();
   }
 
@@ -500,8 +505,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final live = state.mode == AppSessionMode.live;
     final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
     _resetSession();
+    final cacheCleanup = _photoCacheQueue;
     if (live) await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
     await revoke;
+    await cacheCleanup;
   }
 
   Future<void> refreshAll() async {
@@ -1179,7 +1186,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
     final epoch = _sessionEpoch;
-    final owner = _photoOwner;
+    final owner = photoOwner;
     _clearingRecords = true;
     _invalidatePhotoWork();
     state = state.copyWith(

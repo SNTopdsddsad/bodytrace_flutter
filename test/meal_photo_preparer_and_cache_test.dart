@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:bodytrace_flutter/core/media/meal_photo_preparer.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_io.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
+import 'package:bodytrace_flutter/core/models/meal_models.dart';
 import 'package:bodytrace_flutter/core/native/sticker_cutout_service.dart';
 import 'package:bodytrace_flutter/core/network/debug_log_store.dart';
 import 'package:flutter/services.dart';
@@ -41,9 +42,13 @@ void main() {
     );
     await expectLater(
       stillTooLarge.prepare(source),
-      throwsA(isA<FormatException>().having(
-        (e) => e.message, '错误提示', contains('仍超过 8 MiB'),
-      )),
+      throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          '错误提示',
+          contains('仍超过 8 MiB'),
+        ),
+      ),
     );
     expect(qualities, [85, 72]);
   });
@@ -83,8 +88,13 @@ void main() {
           : StickerCacheStore.memory();
       final bytes = Uint8List.fromList([4, 7]);
       const user = 'https://example.test/user';
-      await store.writePending(user, 'r', bytes);
-      await store.writePending('another', 'r', bytes);
+      const key = (
+        date: '2026-12-03',
+        mealType: MealType.lunch,
+        requestId: '5167444b-7960-4f96-8d09-fea82ba51908',
+      );
+      await store.writePending(user, key, bytes, sticker: bytes);
+      await store.writePending('another', key, bytes);
       await store.writeSticker(user, 'old', bytes);
       // Give disk files distinct timestamps even on a coarse filesystem.
       if (disk) {
@@ -102,14 +112,17 @@ void main() {
       expect(await store.readSticker(user, 'old'), isNull);
       expect(await store.readSticker(user, 's0'), bytes);
       expect(await store.readSticker('another', 's0'), isNull);
-      expect(await store.readPending(user, 'r'), bytes);
-      final read = (await store.readPending(user, 'r'))!;
+      expect(await store.listPending(user), [key]);
+      expect(await store.readPending(user, key), bytes);
+      expect(await store.readPendingSticker(user, key), bytes);
+      final read = (await store.readPending(user, key))!;
       read[0] = 99;
-      expect(await store.readPending(user, 'r'), bytes);
+      expect(await store.readPending(user, key), bytes);
       await store.clearUser(user);
-      expect(await store.readPending(user, 'r'), isNull);
+      expect(await store.readPending(user, key), isNull);
+      expect(await store.listPending(user), isEmpty);
       expect(await store.readSticker(user, 's0'), isNull);
-      expect(await store.readPending('another', 'r'), bytes);
+      expect(await store.readPending('another', key), bytes);
     });
   }
 

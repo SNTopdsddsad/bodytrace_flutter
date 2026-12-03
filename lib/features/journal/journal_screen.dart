@@ -83,6 +83,12 @@ class JournalScreen extends ConsumerWidget {
     final weekDates = [
       for (var delta = -5; delta <= 1; delta++) BizDate.shift(today, delta),
     ];
+    final olderPendingDates = state.pendingPhotos
+        .map((item) => item.slot.date)
+        .where(
+          (date) => date.compareTo(weekDates.first) < 0 && date != selectedDate,
+        )
+        .toSet();
 
     return RefreshIndicator(
       color: tokens.charcoal,
@@ -186,6 +192,18 @@ class JournalScreen extends ConsumerWidget {
                 ),
             ],
           ),
+          if (olderPendingDates.isNotEmpty)
+            Wrap(
+              children: [
+                for (final date in olderPendingDates)
+                  TextButton(
+                    onPressed: () => ref
+                        .read(bodyTraceControllerProvider.notifier)
+                        .selectDate(date),
+                    child: Text('查看 ${BizDate.displayMonthDay(date)} 待核对餐照'),
+                  ),
+              ],
+            ),
           const SizedBox(height: 16),
 
           if (state.errorMessage != null)

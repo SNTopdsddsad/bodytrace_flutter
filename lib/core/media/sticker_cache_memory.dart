@@ -5,28 +5,46 @@ import 'sticker_cache_store.dart';
 StickerCacheStore createStickerCacheStore() => MemoryStickerCacheStore();
 
 class MemoryStickerCacheStore implements StickerCacheStore {
-  final _pending = <String, Map<String, Uint8List>>{};
+  final _pending =
+      <String, Map<PendingPhotoKey, ({Uint8List jpeg, Uint8List? sticker})>>{};
   final _stickers = <String, Map<String, Uint8List>>{};
+
+  @override
+  Future<List<PendingPhotoKey>> listPending(String user) async =>
+      _pending[user]?.keys.toList() ?? [];
 
   @override
   Future<void> writePending(
     String user,
-    String requestId,
-    Uint8List jpeg,
-  ) async {
-    (_pending[user] ??= {})[requestId] = Uint8List.fromList(jpeg);
+    PendingPhotoKey key,
+    Uint8List jpeg, {
+    Uint8List? sticker,
+  }) async {
+    (_pending[user] ??= {})[key] = (
+      jpeg: Uint8List.fromList(jpeg),
+      sticker: sticker == null ? null : Uint8List.fromList(sticker),
+    );
   }
 
   @override
-  Future<Uint8List?> readPending(String user, String requestId) async {
-    final jpeg = _pending[user]?[requestId];
+  Future<Uint8List?> readPending(String user, PendingPhotoKey key) async {
+    final jpeg = _pending[user]?[key]?.jpeg;
     // Flutter Web's image codecs require native typed arrays.
     return jpeg == null ? null : Uint8List.fromList(jpeg);
   }
 
   @override
-  Future<void> deletePending(String user, String requestId) async {
-    _pending[user]?.remove(requestId);
+  Future<Uint8List?> readPendingSticker(
+    String user,
+    PendingPhotoKey key,
+  ) async {
+    final sticker = _pending[user]?[key]?.sticker;
+    return sticker == null ? null : Uint8List.fromList(sticker);
+  }
+
+  @override
+  Future<void> deletePending(String user, PendingPhotoKey key) async {
+    _pending[user]?.remove(key);
   }
 
   @override

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/media/meal_sticker_regeneration.dart';
 import '../../core/models/meal_models.dart';
+import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
@@ -184,18 +185,6 @@ class MealPhotoCard extends ConsumerWidget {
   }
 }
 
-final _cachedSticker = FutureProvider.autoDispose.family<Uint8List?, String>((
-  ref,
-  id,
-) {
-  ref.watch(
-    bodyTraceControllerProvider.select(
-      (state) => (state.baseUrl, state.user?.id, state.photoGeneration),
-    ),
-  );
-  return ref.read(bodyTraceControllerProvider.notifier).readMealSticker(id);
-});
-
 class _StoredPhoto extends ConsumerWidget {
   const _StoredPhoto({
     super.key,
@@ -222,7 +211,7 @@ class _StoredPhoto extends ConsumerWidget {
     if (viewerSticker == null) {
       return MealPhotoImage(
         original: original,
-        sticker: ref.watch(_cachedSticker(photo.id)).valueOrNull,
+        sticker: ref.watch(mealStickerProvider(photo.id)).valueOrNull,
         thumbnail: thumbnail,
       );
     }
@@ -262,14 +251,12 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
             !controller.isPhotoSlotCurrent(slot)) {
           return cached;
         }
-        final png = await controller.regenerateMealSticker(
+        return controller.regenerateMealSticker(
           photo,
           localJpeg: ref
               .read(bodyTraceControllerProvider)
               .demoPhotoBytes[photo.id],
         );
-        if (png != null && mounted) ref.invalidate(_cachedSticker(photo.id));
-        return png;
       });
   List<MealPhoto> _photos(BodyTraceState state) =>
       state.summary?.date != widget.photo.date
@@ -332,9 +319,13 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
       messenger.showSnackBar(const SnackBar(content: Text('餐照已删除')));
     } catch (error) {
       if (mounted && controller.isPhotoSlotCurrent(slot)) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('删除失败：$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is ApiException ? error.message : '餐照删除失败，请稍后重试。',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _deleting = false);
