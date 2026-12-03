@@ -1,0 +1,335 @@
+import '../theme/bodytrace_tokens.dart';
+
+enum MealType {
+  breakfast('breakfast', '早餐', AmbientWash.yellow),
+  lunch('lunch', '午餐', AmbientWash.green),
+  dinner('dinner', '晚餐', AmbientWash.peach),
+  snack('snack', '加餐', AmbientWash.lavender);
+
+  const MealType(this.apiValue, this.label, this.wash);
+
+  final String apiValue;
+  final String label;
+  final AmbientWash wash;
+
+  static MealType fromApi(String raw) {
+    return MealType.values.firstWhere(
+      (value) => value.apiValue == raw,
+      orElse: () => MealType.snack,
+    );
+  }
+}
+
+class MacroTotals {
+  const MacroTotals({
+    required this.calories,
+    required this.protein,
+    required this.carbs,
+    required this.fat,
+  });
+
+  final double calories;
+  final double protein;
+  final double carbs;
+  final double fat;
+
+  static const MacroTotals zero = MacroTotals(
+    calories: 0,
+    protein: 0,
+    carbs: 0,
+    fat: 0,
+  );
+
+  factory MacroTotals.fromJson(Map<String, dynamic> json) {
+    return MacroTotals(
+      calories: _num(json['calories']),
+      protein: _num(json['protein']),
+      carbs: _num(json['carbs']),
+      fat: _num(json['fat']),
+    );
+  }
+}
+
+class MealEntry {
+  const MealEntry({
+    required this.id,
+    required this.date,
+    required this.mealType,
+    required this.name,
+    required this.grams,
+    required this.calories,
+    required this.protein,
+    required this.carbs,
+    required this.fat,
+    this.foodId,
+    this.createdAt,
+  });
+
+  final String id;
+  final String date;
+  final MealType mealType;
+  final String? foodId;
+  final String name;
+  final double grams;
+  final double calories;
+  final double protein;
+  final double carbs;
+  final double fat;
+  final String? createdAt;
+
+  MealEntry copyWith({
+    double? grams,
+    double? calories,
+    double? protein,
+    double? carbs,
+    double? fat,
+  }) {
+    return MealEntry(
+      id: id,
+      date: date,
+      mealType: mealType,
+      foodId: foodId,
+      name: name,
+      grams: grams ?? this.grams,
+      calories: calories ?? this.calories,
+      protein: protein ?? this.protein,
+      carbs: carbs ?? this.carbs,
+      fat: fat ?? this.fat,
+      createdAt: createdAt,
+    );
+  }
+
+  factory MealEntry.fromJson(Map<String, dynamic> json) {
+    return MealEntry(
+      id: (json['id'] ?? '').toString(),
+      date: (json['date'] ?? '').toString(),
+      mealType: MealType.fromApi((json['mealType'] ?? 'snack').toString()),
+      foodId: json['foodId'] as String?,
+      name: (json['name'] ?? '').toString(),
+      grams: _num(json['grams']),
+      calories: _num(json['calories']),
+      protein: _num(json['protein']),
+      carbs: _num(json['carbs']),
+      fat: _num(json['fat']),
+      createdAt: json['createdAt'] as String?,
+    );
+  }
+}
+
+class MealPhoto {
+  const MealPhoto({
+    required this.id,
+    required this.date,
+    required this.mealType,
+    required this.url,
+    required this.thumbUrl,
+    required this.width,
+    required this.height,
+    required this.position,
+  });
+
+  final String id;
+  final String date;
+  final MealType mealType;
+  final String url;
+  final String thumbUrl;
+  final int width;
+  final int height;
+  final int position;
+
+  factory MealPhoto.fromJson(Map<String, dynamic> json) {
+    return MealPhoto(
+      id: (json['id'] ?? '').toString(),
+      date: (json['date'] ?? '').toString(),
+      mealType: MealType.fromApi((json['mealType'] ?? 'snack').toString()),
+      url: (json['url'] ?? '').toString(),
+      thumbUrl: (json['thumbUrl'] ?? '').toString(),
+      width: (json['width'] as num?)?.toInt() ?? 0,
+      height: (json['height'] as num?)?.toInt() ?? 0,
+      position: (json['position'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class MealGroup {
+  const MealGroup({
+    required this.mealType,
+    required this.label,
+    required this.entries,
+    required this.photos,
+  });
+
+  final MealType mealType;
+  final String label;
+  final List<MealEntry> entries;
+  final List<MealPhoto> photos;
+
+  double get totalCalories =>
+      entries.fold(0, (sum, entry) => sum + entry.calories);
+
+  factory MealGroup.fromJson(Map<String, dynamic> json) {
+    final mealType = MealType.fromApi((json['mealType'] ?? 'snack').toString());
+    return MealGroup(
+      mealType: mealType,
+      label: (json['label'] ?? mealType.label).toString(),
+      entries: ((json['entries'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MealEntry.fromJson)
+          .toList(),
+      photos: ((json['photos'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MealPhoto.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class DailySummary {
+  const DailySummary({
+    required this.date,
+    required this.byMeal,
+    required this.totals,
+    required this.goals,
+    this.goalSource = 'base',
+  });
+
+  final String date;
+  final List<MealGroup> byMeal;
+  final MacroTotals totals;
+  final MacroTotals goals;
+  final String goalSource;
+
+  List<MealEntry> get allEntries => [
+        for (final group in byMeal) ...group.entries,
+      ];
+
+  factory DailySummary.fromJson(Map<String, dynamic> json) {
+    return DailySummary(
+      date: (json['date'] ?? '').toString(),
+      byMeal: ((json['byMeal'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(MealGroup.fromJson)
+          .toList(),
+      totals: MacroTotals.fromJson(
+        (json['totals'] as Map<String, dynamic>?) ?? const {},
+      ),
+      goals: MacroTotals.fromJson(
+        (json['goals'] as Map<String, dynamic>?) ?? const {},
+      ),
+      goalSource: (json['goalSource'] ?? 'base').toString(),
+    );
+  }
+}
+
+class FoodItem {
+  const FoodItem({
+    required this.id,
+    required this.name,
+    required this.calories,
+    required this.protein,
+    required this.carbs,
+    required this.fat,
+    this.brand,
+    this.servingGrams,
+    this.isFavorite = false,
+  });
+
+  final String id;
+  final String name;
+  final String? brand;
+  final double calories;
+  final double protein;
+  final double carbs;
+  final double fat;
+  final double? servingGrams;
+  final bool isFavorite;
+
+  factory FoodItem.fromJson(Map<String, dynamic> json) {
+    return FoodItem(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      brand: json['brand'] as String?,
+      calories: _num(json['calories']),
+      protein: _num(json['protein']),
+      carbs: _num(json['carbs']),
+      fat: _num(json['fat']),
+      servingGrams:
+          json['servingGrams'] == null ? null : _num(json['servingGrams']),
+      isFavorite: json['isFavorite'] == true,
+    );
+  }
+}
+
+class ReferenceFoodItem {
+  const ReferenceFoodItem({
+    required this.id,
+    required this.foodCode,
+    required this.name,
+    required this.category,
+    this.calories,
+    this.protein,
+    this.carbs,
+    this.fat,
+  });
+
+  final int id;
+  final String foodCode;
+  final String name;
+  final String category;
+  final double? calories;
+  final double? protein;
+  final double? carbs;
+  final double? fat;
+
+  factory ReferenceFoodItem.fromJson(Map<String, dynamic> json) {
+    return ReferenceFoodItem(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      foodCode: (json['foodCode'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      category: (json['category'] ?? '').toString(),
+      calories: json['calories'] == null ? null : _num(json['calories']),
+      protein: json['protein'] == null ? null : _num(json['protein']),
+      carbs: json['carbs'] == null ? null : _num(json['carbs']),
+      fat: json['fat'] == null ? null : _num(json['fat']),
+    );
+  }
+}
+
+class RecentMealSummary {
+  const RecentMealSummary({
+    required this.date,
+    required this.mealType,
+    required this.label,
+    required this.itemCount,
+    required this.totals,
+    required this.itemNames,
+  });
+
+  final String date;
+  final MealType mealType;
+  final String label;
+  final int itemCount;
+  final MacroTotals totals;
+  final List<String> itemNames;
+
+  factory RecentMealSummary.fromJson(Map<String, dynamic> json) {
+    final mealType = MealType.fromApi((json['mealType'] ?? 'snack').toString());
+    final rawItems = (json['items'] as List?) ?? const [];
+    return RecentMealSummary(
+      date: (json['date'] ?? '').toString(),
+      mealType: mealType,
+      label: (json['label'] ?? mealType.label).toString(),
+      itemCount: (json['itemCount'] as num?)?.toInt() ?? rawItems.length,
+      totals: MacroTotals.fromJson(
+        (json['totals'] as Map<String, dynamic>?) ?? const {},
+      ),
+      itemNames: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map((item) => (item['name'] ?? '').toString())
+          .where((name) => name.isNotEmpty)
+          .toList(),
+    );
+  }
+}
+
+double _num(dynamic value) => (value as num?)?.toDouble() ?? 0;

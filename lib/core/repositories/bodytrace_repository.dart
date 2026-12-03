@@ -1,0 +1,411 @@
+import 'package:dio/dio.dart';
+import 'package:uuid/uuid.dart';
+
+import '../models/meal_models.dart';
+import '../models/measurement_models.dart';
+import '../models/profile_models.dart';
+import '../models/supplement_models.dart';
+import '../network/api_client.dart';
+
+/// Complete HTTP repository strictly aligned with `docs/BodyTrace_API_Reference.md`.
+class BodyTraceRepository {
+  BodyTraceRepository(this._api, {Uuid? uuid}) : _uuid = uuid ?? const Uuid();
+
+  final BodyTraceApiClient _api;
+  final Uuid _uuid;
+
+  static const int supplementBatchChunkSize = 30;
+
+  String newRequestId() => _uuid.v4();
+
+  // ---------------------------------------------------------------------------
+  // Summary, Meals & Photos
+  // ---------------------------------------------------------------------------
+
+  Future<DailySummary> getSummary(String date) async {
+    final data = await _api.get(
+      '/api/v1/summary',
+      queryParameters: {'date': date},
+    );
+    return DailySummary.fromJson(_asMap(data));
+  }
+
+  Future<MealEntry> createMealFromFood({
+    required String date,
+    required MealType mealType,
+    required String foodId,
+    required double grams,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/meals',
+      data: {
+        'date': date,
+        'mealType': mealType.apiValue,
+        'foodId': foodId,
+        'grams': grams,
+      },
+    );
+    return MealEntry.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  /// Mode 2 one-off snapshot logging (e.g., eating out / AI draft) using per-100g values.
+  Future<MealEntry> createMealSnapshot({
+    required String date,
+    required MealType mealType,
+    required String name,
+    required double grams,
+    required double caloriesPer100g,
+    double proteinPer100g = 0,
+    double carbsPer100g = 0,
+    double fatPer100g = 0,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/meals',
+      data: {
+        'date': date,
+        'mealType': mealType.apiValue,
+        'foodId': null,
+        'name': name.trim(),
+        'grams': grams,
+        'calories': caloriesPer100g,
+        'protein': proteinPer100g,
+        'carbs': carbsPer100g,
+        'fat': fatPer100g,
+      },
+    );
+    return MealEntry.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  Future<MealEntry> updateMealGrams({
+    required String entryId,
+    required double grams,
+  }) async {
+    final data = await _api.patch(
+      '/api/v1/meals/$entryId',
+      data: {'grams': grams},
+    );
+    return MealEntry.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  Future<void> deleteMeal(String entryId) async {
+    await _api.delete('/api/v1/meals/$entryId');
+  }
+
+  Future<List<RecentMealSummary>> getRecentMeals({
+    required String date,
+    int days = 14,
+    MealType? mealType,
+  }) async {
+    final data = await _api.get(
+      '/api/v1/meals/recent',
+      queryParameters: {
+        'date': date,
+        'days': days,
+        if (mealType != null) 'mealType': mealType.apiValue,
+      },
+    );
+    final raw = (_asMap(data)['meals'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(RecentMealSummary.fromJson)
+        .toList();
+  }
+
+  Future<List<MealEntry>> copyMeal({
+    required String date,
+    required MealType mealType,
+    required String sourceDate,
+    required MealType sourceMealType,
+    String? requestId,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/meals/copy',
+      data: {
+        'requestId': requestId ?? newRequestId(),
+        'date': date,
+        'mealType': mealType.apiValue,
+        'sourceDate': sourceDate,
+        'sourceMealType': sourceMealType.apiValue,
+      },
+    );
+    final raw = (_asMap(data)['entries'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(MealEntry.fromJson)
+        .toList();
+  }
+
+  /// Uploads a single meal photo (`1 B - 8 MiB`).
+  ///
+  /// Strictly omits any top-level `type` field and attaches a stable UUID
+  /// `requestId` for idempotent retry.
+  Future<MealPhoto> uploadMealPhoto({
+    required String date,
+    required MealType mealType,
+    required String requestId,
+    required List<int> bytes,
+    required String filename,
+    String mimeSubtype = 'jpeg',
+  }) async {
+    final form = FormData.fromMap({
+      'date': date,
+      'mealType': mealType.apiValue,
+      'requestId': requestId,
+      'file': MultipartFile.fromBytes(
+        bytes,
+        filename: filename,
+        contentType: DioMediaType('image', mimeSubtype),
+      ),
+    });
+    final data = await _api.post('/api/v1/meal-photos', data: form);
+    return MealPhoto.fromJson(_asMap(_asMap(data)['photo']));
+  }
+
+  /// Reconciles an uncertain upload before deciding whether to re-POST.
+  Future<MealPhoto?> checkMealPhotoByRequestId(String requestId) async {
+    final data = await _api.get(
+      '/api/v1/meal-photos',
+      queryParameters: {'requestId': requestId},
+    );
+    final photo = _asMap(data)['photo'];
+    if (photo == null) return null;
+    return MealPhoto.fromJson(_asMap(photo));
+  }
+
+  Future<void> deleteMealPhoto(String photoId) async {
+    await _api.delete('/api/v1/meal-photos/$photoId');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Foods
+  // ---------------------------------------------------------------------------
+
+  Future<List<FoodItem>> searchFoods({String? query, bool favoriteOnly = false}) async {
+    final data = await _api.get(
+      '/api/v1/foods',
+      queryParameters: {
+        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+        if (favoriteOnly) 'favorite': 'true',
+      },
+    );
+    final raw = (_asMap(data)['foods'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FoodItem.fromJson)
+        .toList();
+  }
+
+  Future<List<FoodItem>> getRecentFoods() async {
+    final data = await _api.get('/api/v1/foods/recents');
+    final raw = (_asMap(data)['foods'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(FoodItem.fromJson)
+        .toList();
+  }
+
+  Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {
+    if (query.trim().isEmpty) return const [];
+    final data = await _api.get(
+      '/api/v1/foods/reference',
+      queryParameters: {'q': query.trim()},
+    );
+    final raw = (_asMap(data)['foods'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ReferenceFoodItem.fromJson)
+        .toList();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Measurements
+  // ---------------------------------------------------------------------------
+
+  Future<MeasurementDashboard> getMeasurements({String range = '30'}) async {
+    final data = await _api.get(
+      '/api/v1/measurements',
+      queryParameters: {'range': range},
+    );
+    return MeasurementDashboard.fromJson(_asMap(data));
+  }
+
+  Future<MeasurementEntry> createMeasurement({
+    required MeasurementWritePayload payload,
+    String? requestId,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/measurements',
+      data: {
+        'requestId': requestId ?? newRequestId(),
+        'measurement': payload.toMeasurementJson(),
+      },
+    );
+    return MeasurementEntry.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  Future<MeasurementEntry> updateMeasurement({
+    required String id,
+    required int version,
+    required MeasurementWritePayload payload,
+  }) async {
+    final data = await _api.patch(
+      '/api/v1/measurements/$id',
+      data: {
+        'version': version,
+        'measurement': payload.toMeasurementJson(),
+      },
+    );
+    return MeasurementEntry.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  Future<void> deleteMeasurement({
+    required String id,
+    required int version,
+  }) async {
+    await _api.delete(
+      '/api/v1/measurements/$id',
+      data: {'version': version},
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Supplements
+  // ---------------------------------------------------------------------------
+
+  Future<SupplementDashboard> getSupplements(String date) async {
+    final data = await _api.get(
+      '/api/v1/supplements',
+      queryParameters: {'date': date},
+    );
+    return SupplementDashboard.fromJson(_asMap(data));
+  }
+
+  Future<SupplementIntake> recordSupplementIntake({
+    required String supplementId,
+    required String date,
+    required SupplementSlot slot,
+    double? quantity,
+    String? takenTime,
+    String? note,
+    String? requestId,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/supplements/intakes',
+      data: {
+        'requestId': requestId ?? newRequestId(),
+        'intake': {
+          'supplementId': supplementId,
+          'date': date,
+          'slot': slot.apiValue,
+          'quantity': ?quantity,
+          'takenTime': takenTime,
+          'note': note,
+        },
+      },
+    );
+    return SupplementIntake.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  Future<SupplementIntake> recordAdhocSupplementIntake({
+    required String date,
+    required SupplementSlot slot,
+    required String name,
+    required double quantity,
+    required String unit,
+    String? spec,
+    String? takenTime,
+    String? note,
+    String? requestId,
+  }) async {
+    final data = await _api.post(
+      '/api/v1/supplements/intakes',
+      data: {
+        'requestId': requestId ?? newRequestId(),
+        'intake': {
+          'supplementId': null,
+          'date': date,
+          'slot': slot.apiValue,
+          'name': name.trim(),
+          'quantity': quantity,
+          'unit': unit.trim(),
+          'spec': spec?.trim().isEmpty == true ? null : spec?.trim(),
+          'takenTime': takenTime,
+          'note': note,
+        },
+      },
+    );
+    return SupplementIntake.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
+  /// Sends supplement check-ins in idempotent chunks of <= 30 items per API spec.
+  Future<List<SupplementIntake>> recordSupplementBatch(
+    List<Map<String, dynamic>> items,
+  ) async {
+    final results = <SupplementIntake>[];
+    for (final chunk in chunkItems(items, supplementBatchChunkSize)) {
+      final data = await _api.post(
+        '/api/v1/supplements/intakes/batch',
+        data: {'items': chunk},
+      );
+      final raw = (_asMap(data)['entries'] as List?) ?? const [];
+      results.addAll(
+        raw.whereType<Map<String, dynamic>>().map(SupplementIntake.fromJson),
+      );
+    }
+    return results;
+  }
+
+  Future<void> deleteSupplementIntake({
+    required String id,
+    required int version,
+  }) async {
+    await _api.delete(
+      '/api/v1/supplements/intakes/$id',
+      data: {'version': version},
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Goals, Profile & Records
+  // ---------------------------------------------------------------------------
+
+  Future<DailyGoals> getGoals() async {
+    final data = await _api.get('/api/v1/goals');
+    return DailyGoals.fromJson(_asMap(_asMap(data)['goals']));
+  }
+
+  Future<DailyGoals> saveGoals(DailyGoals goals) async {
+    final data = await _api.put('/api/v1/goals', data: goals.toPutJson());
+    return DailyGoals.fromJson(_asMap(_asMap(data)['goals']));
+  }
+
+  Future<UserProfile> getProfile() async {
+    final data = await _api.get('/api/v1/profile');
+    return UserProfile.fromJson(_asMap(_asMap(data)['profile']));
+  }
+
+  Future<UserProfile> saveProfile(UserProfile profile) async {
+    final data = await _api.put('/api/v1/profile', data: profile.toPutJson());
+    return UserProfile.fromJson(_asMap(_asMap(data)['profile']));
+  }
+
+  Future<ClearRecordsResult> clearAllRecords() async {
+    final data = await _api.delete('/api/v1/records');
+    return ClearRecordsResult.fromJson(_asMap(data));
+  }
+
+  static List<List<T>> chunkItems<T>(List<T> items, int maxChunkSize) {
+    if (items.isEmpty) return const [];
+    final chunks = <List<T>>[];
+    for (var i = 0; i < items.length; i += maxChunkSize) {
+      final end = (i + maxChunkSize).clamp(0, items.length);
+      chunks.add(items.sublist(i, end));
+    }
+    return chunks;
+  }
+
+  Map<String, dynamic> _asMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    throw const ApiException(message: '服务端返回了意外的数据结构。');
+  }
+}
