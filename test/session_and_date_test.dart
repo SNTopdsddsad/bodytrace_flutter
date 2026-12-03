@@ -37,6 +37,7 @@ void main() {
           'goals': {'calories': 2100},
         },
         '/api/v1/measurements' => {'today': today},
+        '/api/v1/meals/recent' => {'meals': []},
         _ => throw StateError('Unexpected request: ${request.path}'),
       };
     };

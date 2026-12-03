@@ -41,6 +41,7 @@ void main() {
     test('scales per-100g and existing snapshots with 1-decimal rounding', () {
       expect(NutritionMath.scaleFromPer100g(118, 200), 236.0);
       expect(NutritionMath.scaleFromPer100g(24.6, 150), 36.9);
+      expect(NutritionMath.scaleFromPer100g(10, 125.5), 12.5);
       expect(
         NutritionMath.scaleSnapshotValue(
           previousValue: 236,

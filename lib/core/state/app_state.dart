@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/app_config.dart';
+import '../domain/reference_food_helper.dart';
 import '../models/auth_models.dart';
 import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
@@ -12,6 +13,10 @@ import '../network/debug_log_store.dart';
 import '../network/secure_store.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/bodytrace_repository.dart';
+
+part 'food_library_actions.dart';
+part 'meal_copy_actions.dart';
+part 'demo_food_library.dart';
 
 enum AppSessionMode {
   booting,
@@ -37,6 +42,15 @@ class BodyTraceState {
     this.deepSeekKeyConfigured = false,
     this.busy = false,
     this.supplementWriteBusy = false,
+    this.foods = const [],
+    this.recentFoods = const [],
+    this.foodsLoaded = false,
+    this.foodWriteBusy = false,
+    this.recentMeals = const [],
+    this.recentMealsDate,
+    this.recentMealsError,
+    this.mealCopyBusy = false,
+    this.uncertainMealCopy,
     this.errorMessage,
   });
 
@@ -53,6 +67,15 @@ class BodyTraceState {
   final bool deepSeekKeyConfigured;
   final bool busy;
   final bool supplementWriteBusy;
+  final List<FoodItem> foods;
+  final List<FoodItem> recentFoods;
+  final bool foodsLoaded;
+  final bool foodWriteBusy;
+  final List<RecentMealSummary> recentMeals;
+  final String? recentMealsDate;
+  final String? recentMealsError;
+  final bool mealCopyBusy;
+  final UncertainMealCopy? uncertainMealCopy;
   final String? errorMessage;
 
   bool get isDemo => mode == AppSessionMode.demo;
@@ -73,6 +96,15 @@ class BodyTraceState {
     bool? deepSeekKeyConfigured,
     bool? busy,
     bool? supplementWriteBusy,
+    List<FoodItem>? foods,
+    List<FoodItem>? recentFoods,
+    bool? foodsLoaded,
+    bool? foodWriteBusy,
+    List<RecentMealSummary>? recentMeals,
+    Object? recentMealsDate = _unset,
+    Object? recentMealsError = _unset,
+    bool? mealCopyBusy,
+    Object? uncertainMealCopy = _unset,
     Object? errorMessage = _unset,
   }) {
     return BodyTraceState(
@@ -95,6 +127,18 @@ class BodyTraceState {
           deepSeekKeyConfigured ?? this.deepSeekKeyConfigured,
       busy: busy ?? this.busy,
       supplementWriteBusy: supplementWriteBusy ?? this.supplementWriteBusy,
+      foods: foods ?? this.foods,
+      recentFoods: recentFoods ?? this.recentFoods,
+      foodsLoaded: foodsLoaded ?? this.foodsLoaded,
+      foodWriteBusy: foodWriteBusy ?? this.foodWriteBusy,
+      recentMeals: recentMeals ?? this.recentMeals,
+      recentMealsDate: identical(recentMealsDate, _unset)
+          ? this.recentMealsDate : recentMealsDate as String?,
+      recentMealsError: identical(recentMealsError, _unset)
+          ? this.recentMealsError : recentMealsError as String?,
+      mealCopyBusy: mealCopyBusy ?? this.mealCopyBusy,
+      uncertainMealCopy: identical(uncertainMealCopy, _unset)
+          ? this.uncertainMealCopy : uncertainMealCopy as UncertainMealCopy?,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,
@@ -152,6 +196,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   int _dateEpoch = 0;
   int _dayLoad = 0;
   int _fullLoad = 0;
+  int _historyLoad = 0;
+  int _catalogLoad = 0;
+  int _recentsLoad = 0;
+  bool _clearingRecords = false;
+  final _demoDays = <String, DailySummary>{};
+  // Only the controller's library (including its food and reuse actions) writes state.
+  BodyTraceState get _data => state;
+  set _data(BodyTraceState value) => state = value;
   Future<void> _authStorage = Future.value();
 
   bool _currentSession(int epoch) => mounted && _sessionEpoch == epoch;
@@ -167,6 +219,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   void _resetSession({String? baseUrl, String? message}) {
     _sessionEpoch++;
+    _demoDays.clear();
+    _clearingRecords = false;
     _resetSupplementWrites();
     _api.setBearerToken(null);
     DebugLogStore.instance.clear();
@@ -346,7 +400,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _api.setBearerToken(null);
     final today = BizDate.today();
     final fixtures = _DemoFixtures.build(today);
-    state = state.copyWith(
+    _demoDays.clear();
+    for (final offset in [0, -1, -2, -7]) {
+      final date = BizDate.shift(today, offset);
+      _demoDays[date] = _DemoFixtures._summaryFor(date, fixtures.goals, isToday: offset == 0);
+    }
+    state = BodyTraceState(
+      baseUrl: state.baseUrl,
+      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       mode: AppSessionMode.demo,
       today: today,
       selectedDate: today,
@@ -357,6 +418,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         phoneNumberVerified: true,
       ),
       summary: fixtures.summary,
+      foods: _demoFoods,
+      recentFoods: [for (final id in ['salmon', 'salad', 'bun'])
+        _demoFoods.firstWhere((food) => food.id == id)],
+      foodsLoaded: true,
+      recentMeals: _demoMealHistory(today, _demoDays, _demoFoods),
+      recentMealsDate: today,
       measurements: fixtures.measurements,
       supplements: fixtures.supplements,
       goals: fixtures.goals,
@@ -383,6 +450,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final mealRevision = _mealWriteRevision;
     final priorSupplements = state.supplements;
     state = state.copyWith(busy: true, errorMessage: null);
+    final history = loadRecentMeals();
     try {
       final date = state.selectedDate;
       final results = await Future.wait<dynamic>([
@@ -408,6 +476,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     } catch (error) {
       if (!_currentSession(session) || load != _dayLoad) return;
       state = state.copyWith(busy: false, errorMessage: _err(error));
+    } finally {
+      await history;
     }
   }
 
@@ -417,16 +487,15 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final changed = state.selectedDate != ymd;
     if (changed) _dateEpoch++;
     if (state.mode == AppSessionMode.demo) {
-      final fixtures = _DemoFixtures.buildForDate(
-        selectedDate: ymd,
-        today: state.today,
-        goals: state.goals,
-        existingSupplements: state.supplements,
-      );
       state = state.copyWith(
         selectedDate: ymd,
-        summary: fixtures.summary,
-        supplements: fixtures.supplements,
+        summary: _demoDays[ymd] ?? _emptyMealSummary(ymd, state.goals),
+        supplements: state.supplements?.date == ymd
+            ? state.supplements
+            : _DemoFixtures._supplementsFor(ymd, state.today),
+        recentMeals: _demoMealHistory(ymd, _demoDays, state.foods),
+        recentMealsDate: ymd,
+        recentMealsError: null,
       );
       return;
     }
@@ -436,11 +505,15 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       selectedDate: ymd,
       summary: changed ? null : state.summary,
       supplements: changed ? null : state.supplements,
+      recentMeals: changed ? const [] : state.recentMeals,
+      recentMealsDate: changed ? null : state.recentMealsDate,
+      recentMealsError: null,
       busy: true,
       errorMessage: null,
     );
     final mealRevision = _mealWriteRevision;
     final priorSupplements = state.supplements;
+    final history = loadRecentMeals();
     try {
       final results = await Future.wait<dynamic>([
         _repo.getSummary(ymd),
@@ -456,6 +529,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     } catch (error) {
       if (!_currentSession(session) || load != _dayLoad) return;
       state = state.copyWith(busy: false, errorMessage: _err(error));
+    } finally {
+      await history;
     }
   }
 
@@ -509,7 +584,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
     _applyMealChange(entry.id, entry);
     if (!state.isDemo) {
-      await _refreshAfterMealWrite(date, session, day, '餐食已保存');
+      await Future.wait([_refreshAfterMealWrite(date, session, day, '餐食已保存'), loadRecentMeals()]);
     }
   }
 
@@ -555,7 +630,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
     _applyMealChange(updated.id, updated);
     if (!state.isDemo) {
-      await _refreshAfterMealWrite(entry.date, session, day, '份量已更新');
+      await Future.wait([_refreshAfterMealWrite(entry.date, session, day, '份量已更新'), loadRecentMeals()]);
     }
     return updated;
   }
@@ -570,7 +645,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
     _applyMealChange(entryId, null);
     if (!state.isDemo) {
-      await _refreshAfterMealWrite(date, session, day, '餐食已删除');
+      await Future.wait([_refreshAfterMealWrite(date, session, day, '餐食已删除'), loadRecentMeals(),
+        if (state.foodsLoaded) _readRecentFoods(session).catchError((Object _) {})]);
     }
   }
 
@@ -645,6 +721,16 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         goalSource: current.goalSource,
       ),
     );
+    if (state.isDemo) {
+      _demoDays[current.date] = state.summary!;
+      final loggedFood = state.foods.where((item) => item.id == saved?.foodId).firstOrNull;
+      state = state.copyWith(
+        recentMeals: _demoMealHistory(current.date, _demoDays, state.foods),
+        recentMealsDate: current.date,
+        recentFoods: loggedFood == null ? state.recentFoods :
+            [loggedFood, ...state.recentFoods.where((food) => food.id != loggedFood.id)].take(12).toList(),
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -997,47 +1083,37 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
+    if (_clearingRecords || state.foodWriteBusy || state.mealCopyBusy) {
+      throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
+    }
+    final epoch = _sessionEpoch;
+    _clearingRecords = true;
+    try {
+      return await _clearRecords();
+    } finally {
+      if (_currentSession(epoch)) _clearingRecords = false;
+    }
+  }
+
+  Future<ClearRecordsResult> _clearRecords() async {
     if (state.mode == AppSessionMode.demo) {
-      final emptySummary = DailySummary(
-        date: state.selectedDate,
-        byMeal: const [
-          MealGroup(
-            mealType: MealType.breakfast,
-            label: '早餐',
-            entries: [],
-            photos: [],
-          ),
-          MealGroup(
-            mealType: MealType.lunch,
-            label: '午餐',
-            entries: [],
-            photos: [],
-          ),
-          MealGroup(
-            mealType: MealType.dinner,
-            label: '晚餐',
-            entries: [],
-            photos: [],
-          ),
-          MealGroup(
-            mealType: MealType.snack,
-            label: '加餐',
-            entries: [],
-            photos: [],
-          ),
-        ],
-        totals: MacroTotals.zero,
-        goals: MacroTotals(
-          calories: state.goals.calories.toDouble(),
-          protein: state.goals.protein.toDouble(),
-          carbs: state.goals.carbs.toDouble(),
-          fat: state.goals.fat.toDouble(),
-        ),
+      final meals = _demoDays.values.expand((day) => day.byMeal);
+      final result = ClearRecordsResult(
+        mealEntries: meals.expand((meal) => meal.entries).length,
+        mealPhotos: meals.expand((meal) => meal.photos).length,
+        measurements: state.measurements?.entries.length ?? 0,
+        supplementIntakes: state.supplements?.intakes.length ?? 0,
+        workoutLogs: 0,
       );
+      _demoDays.clear();
       final dash = state.supplements;
       final meas = state.measurements;
       state = state.copyWith(
-        summary: emptySummary,
+        summary: _emptyMealSummary(state.selectedDate, state.goals),
+        recentFoods: const [],
+        recentMeals: const [],
+        recentMealsDate: state.selectedDate,
+        uncertainMealCopy: null,
         measurements: meas == null
             ? null
             : _rebuildDemoMeasurements(
@@ -1047,20 +1123,20 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
               ),
         supplements: dash == null ? null : _withSupplementIntakes(dash, const []),
       );
-      return const ClearRecordsResult(
-        mealEntries: 3,
-        measurements: 9,
-        mealPhotos: 0,
-        supplementIntakes: 3,
-        workoutLogs: 0,
-      );
+      return result;
     }
 
     final session = _sessionEpoch;
     final result = await _repo.clearAllRecords();
     if (_currentSession(session)) {
+      _catalogLoad++;
+      _recentsLoad++;
+      _historyLoad++;
+      _mealWriteRevision++;
+      state = state.copyWith(summary: null, recentFoods: const [], recentMeals: const [],
+          recentMealsDate: null, recentMealsError: null, uncertainMealCopy: null);
       _resetSupplementWrites();
-      await refreshAll();
+      await Future.wait([refreshAll(), _readRecentFoods(session).catchError((Object _) {})]);
     }
     return result;
   }
@@ -1319,21 +1395,6 @@ class _DemoFixtures {
     );
   }
 
-  static ({DailySummary summary, SupplementDashboard supplements}) buildForDate({
-    required String selectedDate,
-    required String today,
-    required DailyGoals goals,
-    SupplementDashboard? existingSupplements,
-  }) {
-    final isToday = selectedDate == today;
-    return (
-      summary: _summaryFor(selectedDate, goals, isToday: isToday),
-      supplements: existingSupplements != null && existingSupplements.date == selectedDate
-          ? existingSupplements
-          : _supplementsFor(selectedDate, today),
-    );
-  }
-
   static DailySummary _summaryFor(
     String date,
     DailyGoals goals, {
@@ -1341,6 +1402,7 @@ class _DemoFixtures {
   }) {
     final breakfast = MealEntry(
       id: 'demo-b-$date',
+      foodId: 'bun',
       date: date,
       mealType: MealType.breakfast,
       name: '鲜肉生煎包',
@@ -1352,6 +1414,7 @@ class _DemoFixtures {
     );
     final lunch = MealEntry(
       id: 'demo-l-$date',
+      foodId: 'salad',
       date: date,
       mealType: MealType.lunch,
       name: '鸡胸肉蔬菜沙拉',
@@ -1363,6 +1426,7 @@ class _DemoFixtures {
     );
     final dinner = MealEntry(
       id: 'demo-d-$date',
+      foodId: 'salmon',
       date: date,
       mealType: MealType.dinner,
       name: '炙烤三文鱼配青柠',
@@ -1374,7 +1438,12 @@ class _DemoFixtures {
     );
 
     final dinnerEntries = isToday ? [dinner] : <MealEntry>[];
-    final all = [breakfast, lunch, ...dinnerEntries];
+    final snacks = [
+      if (!isToday)
+        MealEntry(id: 'demo-snack-$date', date: date, mealType: MealType.snack,
+            name: '原味酸奶', grams: 100, calories: 72, protein: 3, carbs: 9.3, fat: 2.7),
+    ];
+    final all = [breakfast, lunch, ...dinnerEntries, ...snacks];
     final totals = MacroTotals(
       calories: NutritionMath.round1(all.fold(0, (s, e) => s + e.calories)),
       protein: NutritionMath.round1(all.fold(0, (s, e) => s + e.protein)),
@@ -1403,11 +1472,11 @@ class _DemoFixtures {
           entries: dinnerEntries,
           photos: const [],
         ),
-        const MealGroup(
+        MealGroup(
           mealType: MealType.snack,
           label: '加餐',
-          entries: [],
-          photos: [],
+          entries: snacks,
+          photos: const [],
         ),
       ],
       totals: totals,

@@ -120,7 +120,8 @@ class NutritionMath {
   static double round1(double value) => (value * 10).round() / 10;
 
   static double scaleFromPer100g(double per100g, double grams) {
-    return round1(per100g * grams / 100.0);
+    // Match the API's scaleMacro operation order at decimal rounding boundaries.
+    return round1(per100g * (grams / 100.0));
   }
 
   static double scaleSnapshotValue({
