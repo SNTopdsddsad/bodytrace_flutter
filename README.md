@@ -23,7 +23,8 @@ bodytrace_flutter/
 │       ├── auth/                    # 手机号验证码 + 邮箱密码登录 + 一键演示预览
 │       ├── shell/                   # 4 Tab 壳体与中央炭黑 + 悬浮底栏
 │       ├── journal/                 # 01 今日口袋 & 04 餐食贴纸详情（含 Hero 转场与克数重算）
-│       ├── capture/                 # 02 一拍即贴相机 & 03 AI / 快照补记
+│       ├── capture/                 # 相机预览、查库记餐、历史复用与手动快照
+│       ├── foods/                   # 个人食物管理、参考库搜索与份量确认
 │       ├── body/                    # 05 身体变化（体重/体脂率/血压，缺失日折线断开不补零）
 │       ├── supplements/             # 06 每日补剂（今日打卡/一键批次打完/14 天点阵月历/临时服用）
 │       └── profile/                 # 07 我的与目标 & 08 档案与设置（本机 DeepSeek Key / 清空记录）
@@ -59,10 +60,19 @@ flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
    - `POST /api/v1/supplements/intakes/batch` 自动按每批 ≤ 30 条切片幂等提交。
 4. **业务日期**：统一按 `Asia/Shanghai`（UTC+8）计算 `YYYY-MM-DD`，禁止记录未来日期。
 
+## 食物库与历史餐次复用
+
+- 点底部中央 **＋ → 输入 → 查库记餐**，可从最近吃过的 12 种食物、收藏或全部食物中选择。克数默认取常用份量，可输入小数并预览营养。输入关键词也会搜索《中国食物成分表》，同一参考条目再次记餐时会复用个人库中匹配的副本。
+- 从查库页的 **管理** 或 **我的 → 档案与设置 → 我的食物库** 新建、编辑、收藏或删除食物。历史饮食保留入账时的名称和营养快照。
+- 今日食光中的空餐次可直接复用最近一次同餐次。“复用历史”还能选近 14 天其他餐次，包括同日的其他餐次。复制只包含饮食条目，照片保留在原餐次。
+- 复用时如果网络中断，可点 **刷新核对** 检查原目标日期的餐卡，或点 **用原编号重试**。即使第一次操作已在服务端生效，重试也只会保留一份记录。
+
+验收范围与接口规则见[阶段 2 切片 A 开发文档](docs/phase2_slice_a_food_library_and_meal_reuse.md)。
+
 ## 后续阶段规划
 
 - **阶段 2（一拍即贴 & 拍照上传）**：接入 `image_picker` / `camera` 与真实餐照 multipart 上传，并在 iOS（Vision `VNGenerateForegroundInstanceMaskRequest`）与 Android（ML Kit Subject Segmentation）原生层实现 `com.bodytrace/sticker_cutout` 通道。
-- **阶段 2（AI 营养草稿 & 食物库搜索）**：直连本机保存的 DeepSeek Key（`https://api.deepseek.com`）生成可核对营养草稿，并接入个人食物库与《中国食物成分表》搜索。
+- **阶段 2（AI 营养草稿）**：直连本机保存的 DeepSeek Key（`https://api.deepseek.com`）生成可核对营养草稿。
 - **阶段 3（iOS 付费体验打磨）**：接入 `health`（Apple HealthKit / Android Health Connect）、`home_widget`（iOS WidgetKit 桌面与锁屏小组件）和 `purchases_flutter`（RevenueCat Apple IAP 订阅）。
 
 ## 验证命令
@@ -71,3 +81,13 @@ flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
 flutter analyze
 flutter test
 ```
+
+PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入测试数据。只有显式追加 `--dart-define=BODYTRACE_E2E_CLEAR=true` 才会执行 AC-18，清空该账号的全部历史记录。
+
+```bash
+flutter drive -d <设备ID> --keep-app-running --driver=test_driver/slice_a_driver.dart --target=integration_test/slice_a_device_test.dart --dart-define=BODYTRACE_E2E_WRITE=true
+```
+
+验收结果写入 `build/integration_response_data.json`。结束后运行 `flutter run -d <设备ID> -t lib/main.dart` 覆盖安装日常版本，保留手机登录态。
+
+2026-12-03 在 PYB110 对线上专用账号完成验收。125.5g 记餐的预览与实际入账一致。模拟丢失首次餐次复制响应后，原编号重试依次收到 HTTP 201 和 200，目标只有一份条目且没有复制照片。清空历史前后，个人食物 ID 集合一致，最近食物和历史餐次列表均已清空。

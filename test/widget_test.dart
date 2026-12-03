@@ -57,11 +57,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('每日热量目标（基础目标）'), findsOneWidget);
 
-    // 5. Open center '+' Quick Capture modal (Screens 02 & 03).
-    await tester.tap(find.byIcon(Icons.add_rounded).last);
+    // A save confirmation stays above the dock while the next capture opens.
+    ScaffoldMessenger.of(tester.element(find.text('每日热量目标（基础目标）')))
+        .showSnackBar(const SnackBar(content: Text('餐食已保存')));
+    await tester.pumpAndSettle();
+    final capture = find.byIcon(Icons.add_rounded).last;
+    expect(find.text('餐食已保存'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThan(tester.getTopLeft(capture).dy),
+    );
+    expect(capture.hitTestable(), findsOneWidget);
+    await tester.tap(capture);
     await tester.pumpAndSettle();
     expect(find.text('相机'), findsOneWidget);
     expect(find.text('输入'), findsOneWidget);
+    await tester.tap(find.text('输入'));
+    await tester.pumpAndSettle();
+    expect(find.text('查库记餐'), findsOneWidget);
+    expect(find.text('复用历史'), findsOneWidget);
+    expect(find.text('手动快照'), findsOneWidget);
+    expect(find.text('管理'), findsOneWidget);
 
     final scope = ProviderScope.containerOf(
       tester.element(find.byType(BodyTraceApp)),

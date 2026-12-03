@@ -23,6 +23,14 @@ class AmbientScaffold extends StatelessWidget {
     final tokens = context.tokens;
     return Scaffold(
       backgroundColor: tokens.canvas,
+      extendBody: bottomOverlay != null,
+      bottomNavigationBar: bottomOverlay == null
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [bottomOverlay!],
+            ),
       body: Stack(
         children: [
           Positioned.fill(
@@ -38,13 +46,6 @@ class AmbientScaffold extends StatelessWidget {
             bottom: safeBottom,
             child: body,
           ),
-          if (bottomOverlay != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: bottomOverlay!,
-            ),
         ],
       ),
     );
