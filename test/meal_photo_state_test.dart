@@ -1,0 +1,466 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
+import 'package:bodytrace_flutter/core/models/auth_models.dart';
+import 'package:bodytrace_flutter/core/models/meal_models.dart';
+import 'package:bodytrace_flutter/core/network/api_client.dart';
+import 'package:bodytrace_flutter/core/network/secure_store.dart';
+import 'package:bodytrace_flutter/core/state/app_state.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:uuid/uuid.dart';
+
+const _date = '2026-12-03';
+final _jpeg = Uint8List.fromList([255, 216, 255, 217]);
+final _png = Uint8List.fromList([137, 80, 78, 71]);
+
+class _Api extends BodyTraceApiClient {
+  _Api() : super(baseUrl: 'https://test.example');
+  final verbs = <String>[];
+  final requestIds = <String>[];
+  final files = <List<int>>[];
+  final photos = <String, Map<String, dynamic>>{};
+  final List<dynamic> lookups = [];
+  int? uploadError;
+  bool commitBeforeError = false;
+  bool malformedPost = false;
+  int? deleteError;
+  bool failSummary = false;
+  Completer<void>? lookupGate;
+  Completer<void>? postGate;
+  Completer<void>? clearGate;
+  int? clearError;
+  bool malformedClear = false;
+  final clearStarted = Completer<void>();
+  final lookupStarted = Completer<void>();
+  final postStarted = Completer<void>();
+
+  Map<String, dynamic> summary(String date) => {
+    'date': date,
+    'totals': {'calories': 80},
+    'byMeal': [
+      for (final meal in MealType.values)
+        {
+          'mealType': meal.apiValue,
+          'entries': [
+            if (meal == MealType.lunch)
+              {
+                'id': 'existing-entry',
+                'name': '米饭',
+                'calories': 80,
+                'date': date,
+                'mealType': 'lunch',
+              },
+          ],
+          'photos': photos.values
+              .where((p) => p['date'] == date && p['mealType'] == meal.apiValue)
+              .toList(),
+        },
+    ],
+  };
+
+  Map<String, dynamic> photo({String date = _date, String meal = 'lunch'}) => {
+    'id': const Uuid().v4(),
+    'date': date,
+    'mealType': meal,
+    'url': 'https://example.test/img',
+    'thumbUrl': 'https://example.test/thumb',
+    'width': 320,
+    'height': 280,
+    'position': photos.length,
+  };
+
+  @override
+  Future<Response<dynamic>> photoRequest(
+    String method,
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    required Duration timeout,
+  }) async {
+    verbs.add(method);
+    expect(cancelToken, isNotNull);
+    dynamic response;
+    int status = 200;
+    switch (method) {
+      case 'GET':
+        expect(timeout, const Duration(seconds: 15));
+        if (!lookupStarted.isCompleted) lookupStarted.complete();
+        if (lookupGate != null) await lookupGate!.future;
+        final id = queryParameters!['requestId'] as String;
+        response = lookups.isEmpty
+            ? {'photo': photos[id]}
+            : lookups.removeAt(0);
+        if (response is Exception) throw response;
+      case 'POST':
+        expect(timeout, const Duration(seconds: 60));
+        final form = data as FormData;
+        final fields = Map.fromEntries(form.fields);
+        expect(fields.keys.toSet(), {'date', 'mealType', 'requestId'});
+        final id = fields['requestId']!;
+        requestIds.add(id);
+        final multipart = form.files.single;
+        expect(multipart.key, 'file');
+        expect(multipart.value.contentType.toString(), 'image/jpeg');
+        files.add(
+          await multipart.value.finalize().expand((chunk) => chunk).toList(),
+        );
+        if (!postStarted.isCompleted) postStarted.complete();
+        if (postGate != null) await postGate!.future;
+        if (uploadError == null || commitBeforeError) {
+          status = photos.containsKey(id) ? 200 : 201;
+          photos.putIfAbsent(
+            id,
+            () => photo(date: fields['date']!, meal: fields['mealType']!),
+          );
+        }
+        if (uploadError case final code?) {
+          throw ApiException(
+            statusCode: code,
+            message: code == 503 ? '照片功能尚未配置' : '上游错误',
+          );
+        }
+        response = malformedPost ? {} : {'photo': photos[id]};
+      case 'DELETE':
+        if (deleteError case final code?) {
+          throw ApiException(statusCode: code, message: '删除失败');
+        }
+        photos.removeWhere((_, p) => path.endsWith('/${p['id']}'));
+        response = {'ok': true};
+    }
+    return Response(
+      data: response,
+      statusCode: status,
+      requestOptions: RequestOptions(path: path),
+    );
+  }
+
+  @override
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    final date = queryParameters?['date'] as String? ?? _date;
+    return switch (path) {
+      '/api/v1/summary' =>
+        failSummary ? throw const ApiException(message: '刷新失败') : summary(date),
+      '/api/v1/supplements' => {'date': date, 'today': _date},
+      '/api/v1/measurements' => {'today': _date},
+      '/api/v1/profile' => {'profile': <String, dynamic>{}},
+      '/api/v1/goals' => {'goals': <String, dynamic>{}},
+      '/api/v1/meals/recent' => {'meals': []},
+      '/api/v1/foods/recents' => {'foods': []},
+      _ => throw StateError(path),
+    };
+  }
+
+  @override
+  Future<dynamic> delete(String path, {Object? data}) async {
+    expect(path, '/api/v1/records');
+    if (!clearStarted.isCompleted) clearStarted.complete();
+    if (clearGate != null) await clearGate!.future;
+    if (clearError case final code?) {
+      throw ApiException(statusCode: code, message: '清空被拒绝');
+    }
+    if (malformedClear) return {};
+    photos.clear();
+    return {'ok': true, 'cleared': <String, dynamic>{}};
+  }
+
+  @override
+  Future<dynamic> post(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    expect(path, '/api/auth/sign-out');
+    return {'ok': true};
+  }
+}
+
+class _Controller extends BodyTraceController {
+  _Controller(_Api api)
+    : super(
+        secureStore: MemoryKeyValueStore(),
+        apiClient: api,
+        stickerCache: StickerCacheStore.memory(),
+        autoBootstrap: false,
+      ) {
+    state = state.copyWith(
+      mode: AppSessionMode.live,
+      user: const AuthUser(id: 'tester', name: '测试'),
+      selectedDate: _date,
+      today: _date,
+      summary: DailySummary.fromJson(api.summary(_date)),
+    );
+  }
+  BodyTraceState get current => state;
+  void fill(_Api api) => state = state.copyWith(
+    summary: DailySummary.fromJson(api.summary(_date)),
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _Api api;
+  late _Controller ctrl;
+  late MealPhotoSlot slot;
+  setUp(() {
+    api = _Api();
+    ctrl = _Controller(api);
+    slot = ctrl.capturePhotoSlot(MealType.lunch);
+    addTearDown(ctrl.dispose);
+  });
+  MealPhotoDraft draft() =>
+      MealPhotoDraft(jpeg: Uint8List.fromList(_jpeg), stickerPng: _png);
+  Future<MealPhotoBatchResult> upload() =>
+      ctrl.uploadMealPhotos(slot, [draft()]);
+  List<MealPhoto> visible() =>
+      ctrl.current.summary!.byMeal.expand((g) => g.photos).toList();
+
+  test('每张请求真实 multipart 原字节，成功按 ID 合并且保留食物与总营养', () async {
+    expect((await upload()).saved, 1);
+    expect(api.verbs, ['GET', 'POST']);
+    expect(api.files.single, _jpeg);
+    expect(Uuid.isValidUUID(fromString: api.requestIds.single), isTrue);
+    final photo = visible().single;
+    expect(await ctrl.readMealSticker(photo.id), _png);
+    expect(ctrl.current.summary!.allEntries.single.name, '米饭');
+    expect(ctrl.current.summary!.totals.calories, 80);
+    expect(ctrl.current.pendingPhotos, isEmpty);
+  });
+
+  test('首次 GET 缺字段或 DTO 无效均保留原项，本轮零 POST', () async {
+    api.lookups.addAll([
+      {},
+      {
+        'photo': {'id': 'bad'},
+      },
+      '<html>502</html>',
+    ]);
+    expect((await upload()).saved, 0);
+    final id = ctrl.current.pendingPhotos.single.requestId;
+    for (var i = 0; i < 2; i++) {
+      expect((await ctrl.retryMealPhotos(slot)).saved, 0);
+      expect(ctrl.current.pendingPhotos.single.requestId, id);
+    }
+    expect(api.verbs, ['GET', 'GET', 'GET']);
+  });
+
+  for (final malformed in [false, true]) {
+    test('POST 结果未知，事后 GET 命中只绑定一次贴纸，无效成功回包 $malformed', () async {
+      api.malformedPost = malformed;
+      if (!malformed) {
+        api.uploadError = 502;
+        api.commitBeforeError = true;
+      }
+      expect((await upload()).saved, 1);
+      expect(api.verbs, ['GET', 'POST', 'GET']);
+      expect(await ctrl.readMealSticker(visible().single.id), _png);
+      expect(ctrl.current.pendingPhotos, isEmpty);
+    });
+  }
+  test('明确未查到后手动重试沿用原 UUID 和固定字节，新图受待核对项保护', () async {
+    api.uploadError = 502;
+    final first = draft();
+    expect((await ctrl.uploadMealPhotos(slot, [first])).saved, 0);
+    first.jpeg.fillRange(0, first.jpeg.length, 0);
+    expect((await upload()).saved, 0);
+    expect(api.verbs, ['GET', 'POST', 'GET']);
+    api.uploadError = null;
+    expect((await ctrl.retryMealPhotos(slot)).saved, 1);
+    expect(api.requestIds, [first.requestId, first.requestId]);
+    expect(api.files, [_jpeg, _jpeg]);
+  });
+  test('明确的业务 503 不补 GET；事后 GET 冲突或已删不会保留重传项', () async {
+    api.uploadError = 503;
+    expect((await upload()).message, contains('尚未配置'));
+    expect(api.verbs, ['GET', 'POST']);
+    api.uploadError = 502;
+    api.lookups.addAll([
+      {'photo': null},
+      const ApiException(statusCode: 409, message: '已删除'),
+    ]);
+    expect((await ctrl.retryMealPhotos(slot)).message, contains('已删除'));
+    expect(ctrl.current.pendingPhotos, isEmpty);
+    expect(api.requestIds.toSet(), hasLength(1));
+    api.lookups.add({'photo': api.photo(meal: 'breakfast')});
+    expect((await upload()).message, contains('其他餐次'));
+    expect(api.requestIds, hasLength(2));
+  });
+  test('满额时禁止新图，原编号仍先核对；显式 null 也不会向已满槽位 POST', () async {
+    api.lookups.add(const ApiException(statusCode: 502, message: '核对失败'));
+    await upload();
+    final id = ctrl.current.pendingPhotos.single.requestId;
+    for (var i = 0; i < 6; i++) {
+      api.photos['other-$i'] = api.photo();
+    }
+    ctrl.fill(api);
+    await ctrl.retryMealPhotos(slot);
+    expect(api.verbs, ['GET', 'GET']);
+    expect(ctrl.current.pendingPhotos.single.requestId, id);
+    api.photos[id] = api.photos.remove('other-0')!;
+    expect((await ctrl.retryMealPhotos(slot)).saved, 1);
+    expect(api.verbs, ['GET', 'GET', 'GET']);
+    expect(visible(), hasLength(6));
+    await upload();
+    expect(api.verbs, hasLength(3));
+  });
+  test('同餐并发只执行一批，取消已送达的 POST 后可凭原编号恢复', () async {
+    api.postGate = Completer<void>();
+    final batch = ctrl.uploadMealPhotos(slot, [draft(), draft()]);
+    await api.postStarted.future;
+    expect(ctrl.current.photosBusyFor(slot.date, slot.mealType), isTrue);
+    expect((await upload()).saved, 0);
+    ctrl.cancelMealPhotoUploads(slot);
+    api.postGate!.complete();
+    expect((await batch).saved, 0);
+    expect(api.verbs, ['GET', 'POST']);
+    expect(ctrl.current.pendingPhotos, hasLength(1));
+    expect((await ctrl.retryMealPhotos(slot)).saved, 1);
+    expect(api.verbs, ['GET', 'POST', 'GET']);
+  });
+  test('关闭首次核对中的拍记不会上传或留下未送出的照片', () async {
+    api.lookupGate = Completer<void>();
+    final batch = ctrl.uploadMealPhotos(slot, [draft(), draft()]);
+    await api.lookupStarted.future;
+    ctrl.cancelMealPhotoUploads(slot);
+    api.lookupGate!.complete();
+    expect((await batch).saved, 0);
+    expect(ctrl.current.pendingPhotos, isEmpty);
+    expect(api.verbs, ['GET']);
+  });
+  test('批量逐张处理，只核对未确认的一张，明确拒绝的项不会重传', () async {
+    final first = draft(), second = draft(), rejected = draft();
+    api.lookups.addAll([
+      {'photo': null},
+      const ApiException(message: '核对超时'),
+      const ApiException(statusCode: 413, message: '文件过大'),
+    ]);
+    final result = await ctrl.uploadMealPhotos(slot, [first, second, rejected]);
+    expect(result.saved, 1);
+    expect(ctrl.current.pendingPhotos.single.requestId, second.requestId);
+    expect(api.requestIds, [first.requestId]);
+    expect((await ctrl.retryMealPhotos(slot)).saved, 1);
+    expect(api.requestIds, [first.requestId, second.requestId]);
+    expect(visible(), hasLength(2));
+  });
+  for (final logout in [false, true]) {
+    test('GET 晚于清空或切账号，不发后续 POST、不恢复旧缓存，换账号 $logout', () async {
+      api.lookupGate = Completer<void>();
+      final batch = upload();
+      await api.lookupStarted.future;
+      if (logout) {
+        await ctrl.signOut();
+        ctrl.enterDemoMode();
+      } else {
+        await ctrl.clearAllRecords();
+      }
+      api.lookupGate!.complete();
+      expect((await batch).saved, 0);
+      expect(api.verbs, ['GET']);
+      expect(ctrl.current.pendingPhotos, isEmpty);
+      expect(ctrl.isPhotoSlotCurrent(slot), isFalse);
+    });
+  }
+  test('确认上传但刷新失败不重排；同一照片重复删除 404 清本地卡片与缓存', () async {
+    api.failSummary = true;
+    expect((await upload()).saved, 1);
+    final photo = visible().single;
+    expect(ctrl.current.pendingPhotos, isEmpty);
+    api.photos.clear();
+    api.deleteError = 404;
+    await ctrl.deleteMealPhoto(photo);
+    expect(visible(), isEmpty);
+    expect(await ctrl.readMealSticker(photo.id), isNull);
+    expect(ctrl.current.summary!.allEntries.single.name, '米饭');
+    expect(api.verbs, ['GET', 'POST', 'DELETE']);
+  });
+  test('日期 A→B→A 作废原选图；已送出的原编号仍能在 A 手动核对', () async {
+    api.uploadError = 502;
+    await upload();
+    final id = ctrl.current.pendingPhotos.single.requestId;
+    await ctrl.selectDate('2026-12-02');
+    await ctrl.selectDate(slot.date);
+    expect(ctrl.isPhotoSlotCurrent(slot), isFalse);
+    final stale = await ctrl.uploadMealPhotos(slot, [draft()]);
+    expect(stale.saved, 0);
+    api.uploadError = null;
+    final fresh = ctrl.capturePhotoSlot(slot.mealType);
+    expect((await ctrl.retryMealPhotos(fresh)).saved, 1);
+    expect(api.requestIds, [id, id]);
+    expect(api.verbs, ['GET', 'POST', 'GET', 'GET', 'POST']);
+  });
+  for (final malformed in [false, true]) {
+    test('清空阻挡新旧上传，清空失败保留已绑定贴纸，不复活待传项，回包异常 $malformed', () async {
+      expect((await upload()).saved, 1);
+      final photo = visible().single;
+      api.uploadError = 503;
+      await upload();
+      expect(ctrl.current.pendingPhotos, hasLength(1));
+      api.clearGate = Completer<void>();
+      if (malformed) {
+        api.malformedClear = true;
+      } else {
+        api.clearError = 403;
+      }
+      final clearing = ctrl.clearAllRecords();
+      await api.clearStarted.future;
+      expect(ctrl.current.photoClearing, isTrue);
+      expect(ctrl.current.pendingPhotos, isEmpty);
+      final newSlot = ctrl.capturePhotoSlot(slot.mealType);
+      expect((await ctrl.uploadMealPhotos(newSlot, [draft()])).saved, 0);
+      expect((await ctrl.retryMealPhotos(slot)).saved, 0);
+      api.clearGate!.complete();
+      await expectLater(
+        clearing,
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.message,
+            '清空说明',
+            contains(malformed ? '待核对' : '被拒绝'),
+          ),
+        ),
+      );
+      expect(ctrl.current.photoClearing, isFalse);
+      expect(ctrl.current.pendingPhotos, isEmpty);
+      expect(await ctrl.readMealSticker(photo.id), _png);
+      expect(visible().single.id, photo.id);
+      expect(api.verbs, ['GET', 'POST', 'GET', 'POST']);
+    });
+  }
+  test('重生成仅能写入仍在日记里的照片，已删除照片的晚回调无效', () async {
+    await upload();
+    final photo = visible().single;
+    final png = Uint8List.fromList([1, 2, 3]);
+    expect(await ctrl.saveRegeneratedSticker(photo, slot, png), isTrue);
+    expect(await ctrl.readMealSticker(photo.id), png);
+    await ctrl.deleteMealPhoto(photo);
+    expect(await ctrl.saveRegeneratedSticker(photo, slot, png), isFalse);
+    expect(await ctrl.readMealSticker(photo.id), isNull);
+  });
+  test('Demo 离线预览原图，切日期后仍保留，可以独立删除照片', () async {
+    ctrl.enterDemoMode();
+    final demo = ctrl.capturePhotoSlot(MealType.lunch);
+    final image = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2NfwAAAABJRU5ErkJggg==',
+    );
+    expect(
+      (await ctrl.uploadMealPhotos(demo, [MealPhotoDraft(jpeg: image)])).saved,
+      1,
+    );
+    final photo = visible().single;
+    expect(photo.width, 1);
+    expect(ctrl.current.demoPhotoBytes[photo.id], image);
+    await ctrl.selectDate('2026-01-01');
+    await ctrl.selectDate(demo.date);
+    expect(visible().single.id, photo.id);
+    await ctrl.deleteMealPhoto(photo);
+    expect(visible(), isEmpty);
+    expect(ctrl.current.demoPhotoBytes, isEmpty);
+    expect(api.verbs, isEmpty);
+  });
+}

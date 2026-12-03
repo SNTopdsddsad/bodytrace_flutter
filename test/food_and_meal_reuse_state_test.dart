@@ -102,7 +102,7 @@ class _Api extends BodyTraceApiClient {
   Future<dynamic> delete(String path, {Object? data}) async {
     expect(path, '/api/v1/records');
     meals.clear();
-    return {'cleared': <String, dynamic>{}};
+    return {'ok': true, 'cleared': <String, dynamic>{}};
   }
 }
 

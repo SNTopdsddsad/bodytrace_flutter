@@ -1,3 +1,4 @@
+import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/measurement_models.dart';
 import 'package:bodytrace_flutter/core/models/profile_models.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
@@ -50,6 +51,7 @@ void main() {
     testWidgets('${kind.label}首次微调要求输入，之后基于实测值调整', (tester) async {
       final controller = BodyTraceController(
         secureStore: MemoryKeyValueStore(),
+        stickerCache: StickerCacheStore.memory(),
         autoBootstrap: false,
       )..enterDemoMode();
       await controller.clearAllRecords();
@@ -85,6 +87,7 @@ void main() {
   testWidgets('空白血压不能保存，填写实测值后再记录', (tester) async {
     final controller = BodyTraceController(
       secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
       autoBootstrap: false,
     )..enterDemoMode();
     await controller.clearAllRecords();

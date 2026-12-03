@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
+import '../config/app_config.dart';
 import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
 import '../models/profile_models.dart';
@@ -146,6 +147,7 @@ class BodyTraceRepository {
     required List<int> bytes,
     required String filename,
     String mimeSubtype = 'jpeg',
+    CancelToken? cancelToken,
   }) async {
     final form = FormData.fromMap({
       'date': date,
@@ -157,23 +159,52 @@ class BodyTraceRepository {
         contentType: DioMediaType('image', mimeSubtype),
       ),
     });
-    final data = await _api.post('/api/v1/meal-photos', data: form);
-    return MealPhoto.fromJson(_asMap(_asMap(data)['photo']));
+    final response = await _api.photoRequest('POST', '/api/v1/meal-photos',
+      data: form, cancelToken: cancelToken, timeout: const Duration(seconds: 60));
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      throw const ApiException(message: '餐照上传结果待核对。');
+    }
+    return _checkedPhoto(_asMap(response.data)['photo']);
   }
 
   /// Reconciles an uncertain upload before deciding whether to re-POST.
-  Future<MealPhoto?> checkMealPhotoByRequestId(String requestId) async {
-    final data = await _api.get(
-      '/api/v1/meal-photos',
-      queryParameters: {'requestId': requestId},
-    );
-    final photo = _asMap(data)['photo'];
+  Future<MealPhoto?> checkMealPhotoByRequestId(String requestId, {CancelToken? cancelToken}) async {
+    final response = await _api.photoRequest('GET', '/api/v1/meal-photos',
+      queryParameters: {'requestId': requestId}, cancelToken: cancelToken, timeout: const Duration(seconds: 15));
+    final data = _asMap(response.data);
+    if (response.statusCode != 200 || !data.containsKey('photo')) {
+      throw const ApiException(message: '无法核对餐照，请稍后重试。');
+    }
+    final photo = data['photo'];
     if (photo == null) return null;
-    return MealPhoto.fromJson(_asMap(photo));
+    return _checkedPhoto(photo);
   }
 
-  Future<void> deleteMealPhoto(String photoId) async {
-    await _api.delete('/api/v1/meal-photos/$photoId');
+  MealPhoto _checkedPhoto(dynamic value) {
+    final json = _asMap(value);
+    final id = json['id'], date = json['date'];
+    if (id is! String || !Uuid.isValidUUID(fromString: id) ||
+        date is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date) ||
+        !MealType.values.any((m) => m.apiValue == json['mealType']) ||
+        [json['url'], json['thumbUrl']].any((url) => url is! String || url.isEmpty) ||
+        [json['width'], json['height']].any((n) => n is! int || n <= 0) ||
+        json['position'] is! int || (json['position'] as int) < 0) {
+      throw const ApiException(message: '餐照数据不完整，请重新核对。');
+    }
+    try {
+      BizDate.parse(date);
+    } on FormatException {
+      throw const ApiException(message: '餐照日期无效，请重新核对。');
+    }
+    return MealPhoto.fromJson(json);
+  }
+
+  Future<void> deleteMealPhoto(String photoId, {CancelToken? cancelToken}) async {
+    final response = await _api.photoRequest('DELETE', '/api/v1/meal-photos/$photoId',
+      cancelToken: cancelToken, timeout: const Duration(seconds: 15));
+    if (response.statusCode != 200 || _asMap(response.data)['ok'] != true) {
+      throw const ApiException(message: '餐照删除结果待核对。');
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -404,8 +435,11 @@ class BodyTraceRepository {
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
-    final data = await _api.delete('/api/v1/records');
-    return ClearRecordsResult.fromJson(_asMap(data));
+    final data = _asMap(await _api.delete('/api/v1/records'));
+    if (data['ok'] != true || data['cleared'] is! Map) {
+      throw const ApiException(message: '清空结果待核对。');
+    }
+    return ClearRecordsResult.fromJson(data);
   }
 
   static List<List<T>> chunkItems<T>(List<T> items, int maxChunkSize) {

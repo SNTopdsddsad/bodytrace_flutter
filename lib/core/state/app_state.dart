@@ -1,8 +1,14 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/app_config.dart';
 import '../domain/reference_food_helper.dart';
+import '../media/sticker_cache_store.dart';
 import '../models/auth_models.dart';
 import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
@@ -16,6 +22,7 @@ import '../repositories/bodytrace_repository.dart';
 
 part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
+part 'meal_photo_actions.dart';
 part 'demo_food_library.dart';
 
 class MealSaveUnconfirmed extends ApiException {
@@ -56,6 +63,11 @@ class BodyTraceState {
     this.recentMealsError,
     this.mealCopyBusy = false,
     this.uncertainMealCopy,
+    this.pendingPhotos = const [],
+    this.activePhotoSlots = const {},
+    this.photoGeneration = 0,
+    this.photoClearing = false,
+    this.demoPhotoBytes = const {},
     this.errorMessage,
   });
 
@@ -81,6 +93,20 @@ class BodyTraceState {
   final String? recentMealsError;
   final bool mealCopyBusy;
   final UncertainMealCopy? uncertainMealCopy;
+  final List<PendingMealPhoto> pendingPhotos;
+  final Set<(String, MealType)> activePhotoSlots;
+  final int photoGeneration;
+  final bool photoClearing;
+  final Map<String, Uint8List> demoPhotoBytes;
+
+  List<PendingMealPhoto> pendingPhotosFor(String date, MealType type) =>
+      pendingPhotos.where((p) => p.slot.date == date && p.slot.mealType == type).toList();
+  bool photosBusyFor(String date, MealType type) => activePhotoSlots.contains((date, type));
+  int remainingPhotoCapacity(String date, MealType type) {
+    if (summary == null || summary!.date != date) return 0;
+    final group = summary!.byMeal.where((g) => g.mealType == type).firstOrNull;
+    return (6 - (group?.photos.length ?? 0)).clamp(0, 6);
+  }
   final String? errorMessage;
 
   bool get isDemo => mode == AppSessionMode.demo;
@@ -110,6 +136,11 @@ class BodyTraceState {
     Object? recentMealsError = _unset,
     bool? mealCopyBusy,
     Object? uncertainMealCopy = _unset,
+    List<PendingMealPhoto>? pendingPhotos,
+    Set<(String, MealType)>? activePhotoSlots,
+    int? photoGeneration,
+    bool? photoClearing,
+    Map<String, Uint8List>? demoPhotoBytes,
     Object? errorMessage = _unset,
   }) {
     return BodyTraceState(
@@ -144,6 +175,11 @@ class BodyTraceState {
       mealCopyBusy: mealCopyBusy ?? this.mealCopyBusy,
       uncertainMealCopy: identical(uncertainMealCopy, _unset)
           ? this.uncertainMealCopy : uncertainMealCopy as UncertainMealCopy?,
+      pendingPhotos: pendingPhotos ?? this.pendingPhotos,
+      activePhotoSlots: activePhotoSlots ?? this.activePhotoSlots,
+      photoGeneration: photoGeneration ?? this.photoGeneration,
+      photoClearing: photoClearing ?? this.photoClearing,
+      demoPhotoBytes: demoPhotoBytes ?? this.demoPhotoBytes,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,
@@ -168,8 +204,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     required SecureKeyValueStore secureStore,
     AppPreferences? prefs,
     BodyTraceApiClient? apiClient,
+    StickerCacheStore? stickerCache,
     bool autoBootstrap = true,
   })  : _secureStore = secureStore,
+        _stickerCache = stickerCache ?? StickerCacheStore(),
         _prefs = prefs,
         _uuid = const Uuid(),
         super(
@@ -192,6 +230,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   final SecureKeyValueStore _secureStore;
+  final StickerCacheStore _stickerCache;
+  final _photoRuns = <(String, MealType), CancelToken>{};
+  Future<void> _photoCacheQueue = Future.value();
+  int _photoGeneration = 0;
   AppPreferences? _prefs;
   final Uuid _uuid;
   late final BodyTraceApiClient _api;
@@ -215,6 +257,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   bool _currentDay(int session, int day) =>
       _currentSession(session) && _dateEpoch == day;
 
+  @override
+  void dispose() {
+    _invalidatePhotoWork();
+    super.dispose();
+  }
+
   // An old logout must finish deleting the token before a new login saves one.
   Future<void> _changeAuthStorage(Future<void> Function() change) {
     final result = _authStorage.then((_) => change());
@@ -223,6 +271,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   void _resetSession({String? baseUrl, String? message}) {
+    _endPhotoSession();
     _sessionEpoch++;
     _demoDays.clear();
     _clearingRecords = false;
@@ -232,6 +281,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final today = BizDate.today();
     state = BodyTraceState(
       mode: AppSessionMode.signedOut,
+      photoGeneration: _photoGeneration,
       baseUrl: baseUrl ?? state.baseUrl,
       today: today,
       selectedDate: today,
@@ -288,6 +338,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         return;
       }
       state = state.copyWith(mode: AppSessionMode.live, user: user);
+      _removeAbandonedPhotoFiles();
       await refreshAll();
     } catch (_) {
       // Keep token on transient network failure and let user reconnect or preview.
@@ -385,22 +436,28 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await _secureStore.write(StorageKeys.authToken, session.token);
     });
     if (!_currentSession(epoch)) return;
+    _endPhotoSession();
+    _clearingRecords = false;
     _api.setBearerToken(session.token);
     final today = BizDate.today();
     state = BodyTraceState(
       mode: AppSessionMode.live,
+      photoGeneration: _photoGeneration,
       baseUrl: url,
       today: today,
       selectedDate: today,
       deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       user: session.user,
     );
+    _removeAbandonedPhotoFiles();
     await refreshAll();
   }
 
   /// Launches rich interactive demo preview matching `docs/design.md`.
   void enterDemoMode() {
+    _endPhotoSession();
     _sessionEpoch++;
+    _clearingRecords = false;
     _resetSupplementWrites();
     _api.setBearerToken(null);
     final today = BizDate.today();
@@ -414,6 +471,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       baseUrl: state.baseUrl,
       deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       mode: AppSessionMode.demo,
+      photoGeneration: _photoGeneration,
       today: today,
       selectedDate: today,
       user: const AuthUser(
@@ -490,7 +548,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (!state.isAuthenticated) return;
     if (BizDate.isFuture(ymd, referenceToday: state.today)) return;
     final changed = state.selectedDate != ymd;
-    if (changed) _dateEpoch++;
+    if (changed) {
+      for (final token in _photoRuns.values) { token.cancel(); }
+      _dateEpoch++;
+    }
     if (state.mode == AppSessionMode.demo) {
       state = state.copyWith(
         selectedDate: ymd,
@@ -1118,11 +1179,30 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
     final epoch = _sessionEpoch;
+    final owner = _photoOwner;
     _clearingRecords = true;
+    _invalidatePhotoWork();
+    state = state.copyWith(photoClearing: true, photoGeneration: _photoGeneration,
+        pendingPhotos: const [], activePhotoSlots: const {});
     try {
-      return await _clearRecords();
+      if (owner != null) {
+        await _queuePhotoCache(() => _stickerCache.clearPending(owner)).catchError((Object _) {});
+      }
+      if (!_currentSession(epoch)) throw const ApiException(message: '会话已变更。');
+      final result = await _clearRecords();
+      if (owner != null && _currentSession(epoch)) {
+        try {
+          await _queuePhotoCache(() => _stickerCache.clearUser(owner));
+        } catch (_) {
+          if (_currentSession(epoch)) state = state.copyWith(errorMessage: '记录已清空，本地贴纸缓存清理失败。');
+        }
+      }
+      return result;
     } finally {
-      if (_currentSession(epoch)) _clearingRecords = false;
+      if (_currentSession(epoch)) {
+        _clearingRecords = false;
+        state = state.copyWith(photoClearing: false);
+      }
     }
   }
 
@@ -1141,6 +1221,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       final meas = state.measurements;
       state = state.copyWith(
         summary: _emptyMealSummary(state.selectedDate, state.goals),
+        demoPhotoBytes: const {},
         recentFoods: const [],
         recentMeals: const [],
         recentMealsDate: state.selectedDate,
@@ -1158,7 +1239,17 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
 
     final session = _sessionEpoch;
-    final result = await _repo.clearAllRecords();
+    final ClearRecordsResult result;
+    try {
+      result = await _repo.clearAllRecords();
+    } catch (error) {
+      if (!_currentSession(session) || error is ApiException && error.statusCode != null &&
+          error.statusCode! < 500 && error.statusCode != 408) {
+        rethrow;
+      }
+      await refreshAll();
+      throw const ApiException(message: '清空结果待核对，请查看最新记录。');
+    }
     if (_currentSession(session)) {
       _catalogLoad++;
       _recentsLoad++;

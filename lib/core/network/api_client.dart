@@ -161,6 +161,37 @@ class BodyTraceApiClient {
     return _guard(() => _dio.delete<dynamic>(path, data: data));
   }
 
+  /// Each photo request has its own deadline, so a timed-out POST can still
+  /// be reconciled with a fresh GET using the original upload's cancellation.
+  Future<Response<dynamic>> photoRequest(
+    String method,
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    required Duration timeout,
+  }) async {
+    final token = CancelToken();
+    if (cancelToken?.isCancelled == true) token.cancel();
+    unawaited(cancelToken?.whenCancel.then((_) => token.cancel()));
+    var expired = false;
+    final timer = Timer(timeout, () {
+      expired = true;
+      token.cancel();
+    });
+    try {
+      return await _guardResponse(() => _dio.request<dynamic>(
+        path, data: data, queryParameters: queryParameters, cancelToken: token,
+        options: Options(method: method, sendTimeout: timeout, receiveTimeout: timeout),
+      ));
+    } on ApiException {
+      if (expired) throw const ApiException(message: '餐照请求超时。', code: 'TIMEOUT');
+      rethrow;
+    } finally {
+      timer.cancel();
+    }
+  }
+
   Future<dynamic> _guard(Future<Response<dynamic>> Function() call) async {
     final response = await _guardResponse(call);
     return response.data;
