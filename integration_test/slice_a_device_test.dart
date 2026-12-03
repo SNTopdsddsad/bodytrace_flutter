@@ -20,6 +20,9 @@ import 'package:integration_test/integration_test.dart';
 
 const _write = bool.fromEnvironment('BODYTRACE_E2E_WRITE');
 const _clear = bool.fromEnvironment('BODYTRACE_E2E_CLEAR');
+const _expectedUserId = String.fromEnvironment(
+  'BODYTRACE_E2E_EXPECTED_USER_ID',
+);
 const _server = 'https://www.aigcwe.com';
 
 void main() {
@@ -28,6 +31,10 @@ void main() {
   testWidgets(
     '切片 A · 专用账号真机验收',
     (tester) async {
+      final expectedUserId = _expectedUserId.trim();
+      if (_clear && expectedUserId.isEmpty) {
+        fail('清空历史需传入专用测试账号的 BODYTRACE_E2E_EXPECTED_USER_ID。');
+      }
       final printNormally = debugPrint;
       debugPrint = (String? message, {int? wrapWidth}) {
         if (message?.startsWith('[BodyTrace-API]') == true) return;
@@ -69,6 +76,16 @@ void main() {
       expect(snapshot().mode, AppSessionMode.live, reason: '请先在此设备登录专用验收账号。');
       expect(snapshot().baseUrl, _server);
       final userId = snapshot().user!.id;
+      void verifyClearSession() {
+        final state = snapshot();
+        if (state.mode != AppSessionMode.live ||
+            state.baseUrl != _server ||
+            state.user?.id != expectedUserId) {
+          fail('当前会话与指定清空的专用测试账号不一致。');
+        }
+      }
+
+      if (_clear) verifyClearSession();
       final probe = _DeviceRequests();
       // Only HTTP responses from this run contribute IDs to cleanup.
       dio.interceptors.add(probe);
@@ -462,10 +479,8 @@ void main() {
         completed('缓存外转存官方食物，手机记餐复查服务器并使用同一 foodId');
 
         if (_clear) {
-          expect(snapshot().user?.id, userId);
-          expect(snapshot().baseUrl, _server);
-          expect(snapshot().mode, AppSessionMode.live);
           final foodIds = (await repo.searchFoods()).map((e) => e.id).toSet();
+          verifyClearSession();
           await controller.clearAllRecords();
           expect(snapshot().recentFoods, isEmpty);
           expect(snapshot().recentMeals, isEmpty);

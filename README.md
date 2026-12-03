@@ -82,10 +82,16 @@ flutter analyze
 flutter test
 ```
 
-PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入测试数据。只有显式追加 `--dart-define=BODYTRACE_E2E_CLEAR=true` 才会执行 AC-18，清空该账号的全部历史记录。
+PYB110 真机验收需先在手机登录指向 `https://www.aigcwe.com` 的专用测试账号。以下命令会写入测试数据。
 
 ```bash
 flutter drive -d <设备ID> --keep-app-running --driver=test_driver/slice_a_driver.dart --target=integration_test/slice_a_device_test.dart --dart-define=BODYTRACE_E2E_WRITE=true
+```
+
+执行 AC-18 会清空专用测试账号的全部历史记录。请先从该测试账号已确认的会话中获取 `GET /api/auth/get-session` 返回的 `user.id`，将下面两个参数一并追加到上述命令，并将示例值替换为实际 ID。脚本在写入测试数据前和清空前都会核对手机当前账号。
+
+```bash
+--dart-define=BODYTRACE_E2E_CLEAR=true --dart-define=BODYTRACE_E2E_EXPECTED_USER_ID=专用测试账号ID
 ```
 
 验收结果写入 `build/integration_response_data.json`。结束后运行 `flutter run -d <设备ID> -t lib/main.dart` 覆盖安装日常版本，保留手机登录态。
