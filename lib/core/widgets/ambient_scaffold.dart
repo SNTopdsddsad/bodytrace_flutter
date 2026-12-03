@@ -1,0 +1,93 @@
+import 'package:flutter/material.dart';
+
+import '../theme/bodytrace_tokens.dart';
+
+/// Base screen canvas with the signature v2 top pastel ambient wash fading
+/// smoothly into the `#F9F8F6` milk-paper background.
+class AmbientScaffold extends StatelessWidget {
+  const AmbientScaffold({
+    super.key,
+    required this.wash,
+    required this.body,
+    this.bottomOverlay,
+    this.safeBottom = true,
+  });
+
+  final AmbientWash wash;
+  final Widget body;
+  final Widget? bottomOverlay;
+  final bool safeBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Scaffold(
+      backgroundColor: tokens.canvas,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: tokens.ambientGradient(wash),
+              ),
+            ),
+          ),
+          SafeArea(
+            bottom: safeBottom,
+            child: body,
+          ),
+          if (bottomOverlay != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: bottomOverlay!,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Borderless pure-white floating card (`24pt` radius + diffused warm shadow).
+class AiryCard extends StatelessWidget {
+  const AiryCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(18),
+    this.radius = BodyTraceTokens.cardRadius,
+    this.gradient,
+    this.onTap,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final Gradient? gradient;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final box = Container(
+      decoration: BoxDecoration(
+        color: gradient == null ? tokens.card : null,
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: BodyTraceTokens.airyCardShadow,
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+    if (onTap == null) return box;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: box,
+      ),
+    );
+  }
+}
