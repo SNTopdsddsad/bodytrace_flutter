@@ -1,0 +1,1539 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../config/app_config.dart';
+import '../models/auth_models.dart';
+import '../models/meal_models.dart';
+import '../models/measurement_models.dart';
+import '../models/profile_models.dart';
+import '../models/supplement_models.dart';
+import '../network/api_client.dart';
+import '../network/debug_log_store.dart';
+import '../network/secure_store.dart';
+import '../repositories/auth_repository.dart';
+import '../repositories/bodytrace_repository.dart';
+
+enum AppSessionMode {
+  booting,
+  signedOut,
+  demo,
+  live,
+}
+
+/// Unified client state across all 4 tabs, supporting both Live BodyTrace API
+/// mode and rich interactive offline Demo Preview mode.
+class BodyTraceState {
+  const BodyTraceState({
+    required this.mode,
+    required this.baseUrl,
+    required this.selectedDate,
+    required this.today,
+    this.user,
+    this.summary,
+    this.measurements,
+    this.supplements,
+    this.goals = DailyGoals.defaults,
+    this.profile = const UserProfile(),
+    this.deepSeekKeyConfigured = false,
+    this.busy = false,
+    this.supplementWriteBusy = false,
+    this.errorMessage,
+  });
+
+  final AppSessionMode mode;
+  final String baseUrl;
+  final String selectedDate;
+  final String today;
+  final AuthUser? user;
+  final DailySummary? summary;
+  final MeasurementDashboard? measurements;
+  final SupplementDashboard? supplements;
+  final DailyGoals goals;
+  final UserProfile profile;
+  final bool deepSeekKeyConfigured;
+  final bool busy;
+  final bool supplementWriteBusy;
+  final String? errorMessage;
+
+  bool get isDemo => mode == AppSessionMode.demo;
+  bool get isAuthenticated =>
+      mode == AppSessionMode.demo || mode == AppSessionMode.live;
+
+  BodyTraceState copyWith({
+    AppSessionMode? mode,
+    String? baseUrl,
+    String? selectedDate,
+    String? today,
+    Object? user = _unset,
+    Object? summary = _unset,
+    Object? measurements = _unset,
+    Object? supplements = _unset,
+    DailyGoals? goals,
+    UserProfile? profile,
+    bool? deepSeekKeyConfigured,
+    bool? busy,
+    bool? supplementWriteBusy,
+    Object? errorMessage = _unset,
+  }) {
+    return BodyTraceState(
+      mode: mode ?? this.mode,
+      baseUrl: baseUrl ?? this.baseUrl,
+      selectedDate: selectedDate ?? this.selectedDate,
+      today: today ?? this.today,
+      user: identical(user, _unset) ? this.user : user as AuthUser?,
+      summary:
+          identical(summary, _unset) ? this.summary : summary as DailySummary?,
+      measurements: identical(measurements, _unset)
+          ? this.measurements
+          : measurements as MeasurementDashboard?,
+      supplements: identical(supplements, _unset)
+          ? this.supplements
+          : supplements as SupplementDashboard?,
+      goals: goals ?? this.goals,
+      profile: profile ?? this.profile,
+      deepSeekKeyConfigured:
+          deepSeekKeyConfigured ?? this.deepSeekKeyConfigured,
+      busy: busy ?? this.busy,
+      supplementWriteBusy: supplementWriteBusy ?? this.supplementWriteBusy,
+      errorMessage: identical(errorMessage, _unset)
+          ? this.errorMessage
+          : errorMessage as String?,
+    );
+  }
+}
+
+const Object _unset = Object();
+
+final secureStoreProvider = Provider<SecureKeyValueStore>(
+  (ref) => FlutterSecureKeyValueStore(),
+);
+
+final bodyTraceControllerProvider =
+    StateNotifierProvider<BodyTraceController, BodyTraceState>((ref) {
+  final store = ref.watch(secureStoreProvider);
+  return BodyTraceController(secureStore: store);
+});
+
+class BodyTraceController extends StateNotifier<BodyTraceState> {
+  BodyTraceController({
+    required SecureKeyValueStore secureStore,
+    AppPreferences? prefs,
+    BodyTraceApiClient? apiClient,
+    bool autoBootstrap = true,
+  })  : _secureStore = secureStore,
+        _prefs = prefs,
+        _uuid = const Uuid(),
+        super(
+          BodyTraceState(
+            mode: autoBootstrap
+                ? AppSessionMode.booting
+                : AppSessionMode.signedOut,
+            baseUrl: AppConfig.defaultBaseUrl(),
+            selectedDate: BizDate.today(),
+            today: BizDate.today(),
+          ),
+        ) {
+    _api = apiClient ?? BodyTraceApiClient(baseUrl: state.baseUrl);
+    _api.onUnauthorized = _handleUnauthorized;
+    _authRepo = AuthRepository(_api);
+    _repo = BodyTraceRepository(_api, uuid: _uuid);
+    if (autoBootstrap) {
+      Future<void>.microtask(bootstrap);
+    }
+  }
+
+  final SecureKeyValueStore _secureStore;
+  AppPreferences? _prefs;
+  final Uuid _uuid;
+  late final BodyTraceApiClient _api;
+  late final AuthRepository _authRepo;
+  late final BodyTraceRepository _repo;
+  int _sessionEpoch = 0;
+  int _dateEpoch = 0;
+  int _dayLoad = 0;
+  int _fullLoad = 0;
+  Future<void> _authStorage = Future.value();
+
+  bool _currentSession(int epoch) => mounted && _sessionEpoch == epoch;
+  bool _currentDay(int session, int day) =>
+      _currentSession(session) && _dateEpoch == day;
+
+  // An old logout must finish deleting the token before a new login saves one.
+  Future<void> _changeAuthStorage(Future<void> Function() change) {
+    final result = _authStorage.then((_) => change());
+    _authStorage = result.catchError((Object _) {});
+    return result;
+  }
+
+  void _resetSession({String? baseUrl, String? message}) {
+    _sessionEpoch++;
+    _resetSupplementWrites();
+    _api.setBearerToken(null);
+    DebugLogStore.instance.clear();
+    final today = BizDate.today();
+    state = BodyTraceState(
+      mode: AppSessionMode.signedOut,
+      baseUrl: baseUrl ?? state.baseUrl,
+      today: today,
+      selectedDate: today,
+      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
+      errorMessage: message,
+    );
+  }
+
+  Future<void> bootstrap() async {
+    final session = _sessionEpoch;
+    _prefs ??= await AppPreferences.create();
+    if (!_currentSession(session)) return;
+    final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
+    final invalidSavedUrl =
+        savedUrl != null && AppConfig.serverUri(savedUrl) == null;
+    final baseUrl = (savedUrl != null && !invalidSavedUrl)
+        ? AppConfig.normalizeBaseUrl(savedUrl)
+        : AppConfig.defaultBaseUrl();
+    _api.setBaseUrl(baseUrl);
+
+    final deepSeekKey = await _secureStore.read(StorageKeys.deepSeekApiKey);
+    final token = await _secureStore.read(StorageKeys.authToken);
+    if (!_currentSession(session)) return;
+    final today = BizDate.today();
+
+    state = state.copyWith(
+      baseUrl: baseUrl,
+      today: today,
+      selectedDate: today,
+      deepSeekKeyConfigured:
+          deepSeekKey != null && deepSeekKey.trim().isNotEmpty,
+    );
+
+    if (invalidSavedUrl) {
+      _resetSession(message: '之前保存的服务端地址无效，请确认地址后重新登录。');
+      await _changeAuthStorage(() async {
+        await _secureStore.delete(StorageKeys.authToken);
+        await _prefs!.remove(StorageKeys.apiBaseUrl);
+      });
+      return;
+    }
+    if (token == null || token.trim().isEmpty) {
+      state = state.copyWith(mode: AppSessionMode.signedOut);
+      return;
+    }
+
+    _api.setBearerToken(token);
+    try {
+      final user = await _authRepo.getSession();
+      if (!_currentSession(session)) return;
+      if (user == null) {
+        _resetSession();
+        await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+        return;
+      }
+      state = state.copyWith(mode: AppSessionMode.live, user: user);
+      await refreshAll();
+    } catch (_) {
+      // Keep token on transient network failure and let user reconnect or preview.
+      if (_currentSession(session)) {
+        _resetSession(message: '暂未连上服务器，可重新登录或先进入本地演示预览。');
+      }
+    }
+  }
+
+  Future<void> _handleUnauthorized() async {
+    if (state.mode != AppSessionMode.live) return;
+    _resetSession(message: '会话已过期，请重新登录。');
+    await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+  }
+
+  Future<void> updateBaseUrl(String rawUrl) async {
+    final normalized = AppConfig.normalizeBaseUrl(rawUrl);
+    final uri = AppConfig.serverUri(normalized);
+    if (uri == null) {
+      throw const ApiException(message: '请输入完整的 HTTP 或 HTTPS 服务端地址。');
+    }
+    if (normalized == state.baseUrl) return;
+    final changedOrigin = uri.origin != Uri.parse(state.baseUrl).origin;
+    if (changedOrigin) {
+      _resetSession(baseUrl: normalized);
+    }
+    _api.setBaseUrl(normalized);
+    if (!changedOrigin) state = state.copyWith(baseUrl: normalized);
+    await _changeAuthStorage(() async {
+      if (changedOrigin) await _secureStore.delete(StorageKeys.authToken);
+      _prefs ??= await AppPreferences.create();
+      await _prefs!.setString(StorageKeys.apiBaseUrl, normalized);
+    });
+  }
+
+  Future<void> saveDeepSeekApiKey(String rawKey) async {
+    final trimmed = rawKey.trim();
+    if (trimmed.isEmpty) {
+      await _secureStore.delete(StorageKeys.deepSeekApiKey);
+      state = state.copyWith(deepSeekKeyConfigured: false);
+    } else {
+      await _secureStore.write(StorageKeys.deepSeekApiKey, trimmed);
+      state = state.copyWith(deepSeekKeyConfigured: true);
+    }
+  }
+
+  Future<void> sendPhoneOtp(String phone) async {
+    await _authRepo.sendPhoneOtp(phone);
+  }
+
+  Future<void> signInWithPhoneOtp({
+    required String phone,
+    required String code,
+  }) async {
+    final epoch = ++_sessionEpoch;
+    state = state.copyWith(busy: true, errorMessage: null);
+    try {
+      final session = await _authRepo.verifyPhoneOtp(
+        phoneNumber: phone,
+        code: code,
+      );
+      await _activateLiveSession(session, epoch);
+    } catch (error) {
+      if (!_currentSession(epoch)) return;
+      state = state.copyWith(busy: false, errorMessage: _err(error));
+      rethrow;
+    }
+  }
+
+  Future<void> signInWithEmail({
+    required String email,
+    required String password,
+  }) async {
+    final epoch = ++_sessionEpoch;
+    state = state.copyWith(busy: true, errorMessage: null);
+    try {
+      final session = await _authRepo.signInWithEmail(
+        email: email,
+        password: password,
+      );
+      await _activateLiveSession(session, epoch);
+    } catch (error) {
+      if (!_currentSession(epoch)) return;
+      state = state.copyWith(busy: false, errorMessage: _err(error));
+      rethrow;
+    }
+  }
+
+  Future<void> _activateLiveSession(AuthSession session, int epoch) async {
+    if (!_currentSession(epoch)) return;
+    final url = state.baseUrl;
+    await _changeAuthStorage(() async {
+      _prefs ??= await AppPreferences.create();
+      await _prefs!.setString(StorageKeys.apiBaseUrl, url);
+      await _secureStore.write(StorageKeys.authToken, session.token);
+    });
+    if (!_currentSession(epoch)) return;
+    _api.setBearerToken(session.token);
+    final today = BizDate.today();
+    state = BodyTraceState(
+      mode: AppSessionMode.live,
+      baseUrl: url,
+      today: today,
+      selectedDate: today,
+      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
+      user: session.user,
+    );
+    await refreshAll();
+  }
+
+  /// Launches rich interactive demo preview matching `docs/design.md`.
+  void enterDemoMode() {
+    _sessionEpoch++;
+    _resetSupplementWrites();
+    _api.setBearerToken(null);
+    final today = BizDate.today();
+    final fixtures = _DemoFixtures.build(today);
+    state = state.copyWith(
+      mode: AppSessionMode.demo,
+      today: today,
+      selectedDate: today,
+      user: const AuthUser(
+        id: 'demo-user',
+        name: '林小禾',
+        phoneNumber: '+8613800138042',
+        phoneNumberVerified: true,
+      ),
+      summary: fixtures.summary,
+      measurements: fixtures.measurements,
+      supplements: fixtures.supplements,
+      goals: fixtures.goals,
+      profile: fixtures.profile,
+      busy: false,
+      errorMessage: null,
+    );
+  }
+
+  Future<void> signOut() async {
+    final live = state.mode == AppSessionMode.live;
+    final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
+    _resetSession();
+    if (live) await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+    await revoke;
+  }
+
+  Future<void> refreshAll() async {
+    if (state.mode != AppSessionMode.live) return;
+
+    final session = _sessionEpoch;
+    final load = ++_dayLoad;
+    final fullLoad = ++_fullLoad;
+    final mealRevision = _mealWriteRevision;
+    final priorSupplements = state.supplements;
+    state = state.copyWith(busy: true, errorMessage: null);
+    try {
+      final date = state.selectedDate;
+      final results = await Future.wait<dynamic>([
+        _repo.getSummary(date),
+        _repo.getMeasurements(range: '30'),
+        _repo.getSupplements(date),
+        _repo.getGoals(),
+        _repo.getProfile(),
+      ]);
+      if (!_currentSession(session) || fullLoad != _fullLoad) return;
+      final measurements = results[1] as MeasurementDashboard;
+      state = state.copyWith(
+        summary: load == _dayLoad && mealRevision == _mealWriteRevision
+            ? results[0] : state.summary,
+        measurements: measurements,
+        supplements: load == _dayLoad && identical(state.supplements, priorSupplements)
+            ? results[2] : state.supplements,
+        goals: results[3] as DailyGoals,
+        profile: results[4] as UserProfile,
+        today: measurements.today.isNotEmpty ? measurements.today : state.today,
+        busy: load == _dayLoad ? false : state.busy,
+      );
+    } catch (error) {
+      if (!_currentSession(session) || load != _dayLoad) return;
+      state = state.copyWith(busy: false, errorMessage: _err(error));
+    }
+  }
+
+  Future<void> selectDate(String ymd) async {
+    if (!state.isAuthenticated) return;
+    if (BizDate.isFuture(ymd, referenceToday: state.today)) return;
+    final changed = state.selectedDate != ymd;
+    if (changed) _dateEpoch++;
+    if (state.mode == AppSessionMode.demo) {
+      final fixtures = _DemoFixtures.buildForDate(
+        selectedDate: ymd,
+        today: state.today,
+        goals: state.goals,
+        existingSupplements: state.supplements,
+      );
+      state = state.copyWith(
+        selectedDate: ymd,
+        summary: fixtures.summary,
+        supplements: fixtures.supplements,
+      );
+      return;
+    }
+    final session = _sessionEpoch;
+    final load = ++_dayLoad;
+    state = state.copyWith(
+      selectedDate: ymd,
+      summary: changed ? null : state.summary,
+      supplements: changed ? null : state.supplements,
+      busy: true,
+      errorMessage: null,
+    );
+    final mealRevision = _mealWriteRevision;
+    final priorSupplements = state.supplements;
+    try {
+      final results = await Future.wait<dynamic>([
+        _repo.getSummary(ymd),
+        _repo.getSupplements(ymd),
+      ]);
+      if (!_currentSession(session) || load != _dayLoad) return;
+      state = state.copyWith(
+        summary: mealRevision == _mealWriteRevision ? results[0] : state.summary,
+        supplements: identical(state.supplements, priorSupplements)
+            ? results[1] : state.supplements,
+        busy: false,
+      );
+    } catch (error) {
+      if (!_currentSession(session) || load != _dayLoad) return;
+      state = state.copyWith(busy: false, errorMessage: _err(error));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Meal Actions
+  // ---------------------------------------------------------------------------
+
+  int _mealWriteRevision = 0;
+
+  Future<void> logQuickSnapshotMeal({
+    required MealType mealType,
+    required String name,
+    required double grams,
+    required double caloriesPer100g,
+    required double proteinPer100g,
+    required double carbsPer100g,
+    required double fatPer100g,
+  }) async {
+    if (BizDate.isFuture(state.selectedDate, referenceToday: state.today)) {
+      throw const ApiException(message: '不能记录未来日期的饮食。');
+    }
+
+    final date = state.selectedDate;
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    final MealEntry entry;
+    if (state.isDemo) {
+      entry = MealEntry(
+        id: _uuid.v4(),
+        date: date,
+        mealType: mealType,
+        name: name.trim(),
+        grams: grams,
+        calories: NutritionMath.scaleFromPer100g(caloriesPer100g, grams),
+        protein: NutritionMath.scaleFromPer100g(proteinPer100g, grams),
+        carbs: NutritionMath.scaleFromPer100g(carbsPer100g, grams),
+        fat: NutritionMath.scaleFromPer100g(fatPer100g, grams),
+      );
+    } else {
+      entry = await _repo.createMealSnapshot(
+        date: date,
+        mealType: mealType,
+        name: name,
+        grams: grams,
+        caloriesPer100g: caloriesPer100g,
+        proteinPer100g: proteinPer100g,
+        carbsPer100g: carbsPer100g,
+        fatPer100g: fatPer100g,
+      );
+      if (!_currentDay(session, day)) return;
+    }
+    _applyMealChange(entry.id, entry);
+    if (!state.isDemo) {
+      await _refreshAfterMealWrite(date, session, day, '餐食已保存');
+    }
+  }
+
+  Future<MealEntry> updateMealGrams({
+    required MealEntry entry,
+    required double nextGrams,
+  }) async {
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    final MealEntry updated;
+    if (state.isDemo) {
+      updated = entry.copyWith(
+        grams: nextGrams,
+        calories: NutritionMath.scaleSnapshotValue(
+          previousValue: entry.calories,
+          previousGrams: entry.grams,
+          nextGrams: nextGrams,
+        ),
+        protein: NutritionMath.scaleSnapshotValue(
+          previousValue: entry.protein,
+          previousGrams: entry.grams,
+          nextGrams: nextGrams,
+        ),
+        carbs: NutritionMath.scaleSnapshotValue(
+          previousValue: entry.carbs,
+          previousGrams: entry.grams,
+          nextGrams: nextGrams,
+        ),
+        fat: NutritionMath.scaleSnapshotValue(
+          previousValue: entry.fat,
+          previousGrams: entry.grams,
+          nextGrams: nextGrams,
+        ),
+      );
+    } else {
+      updated = await _repo.updateMealGrams(
+        entryId: entry.id,
+        grams: nextGrams,
+      );
+      if (!_currentDay(session, day) || entry.date != state.selectedDate) {
+        return updated;
+      }
+    }
+    _applyMealChange(updated.id, updated);
+    if (!state.isDemo) {
+      await _refreshAfterMealWrite(entry.date, session, day, '份量已更新');
+    }
+    return updated;
+  }
+
+  Future<void> deleteMealEntry(String entryId) async {
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    final date = state.selectedDate;
+    if (!state.isDemo) {
+      await _repo.deleteMeal(entryId);
+      if (!_currentDay(session, day)) return;
+    }
+    _applyMealChange(entryId, null);
+    if (!state.isDemo) {
+      await _refreshAfterMealWrite(date, session, day, '餐食已删除');
+    }
+  }
+
+  Future<void> _refreshAfterMealWrite(
+    String date,
+    int session,
+    int day,
+    String confirmation,
+  ) async {
+    final cached = state.summary;
+    final revision = _mealWriteRevision;
+    bool stillCurrent() =>
+        _currentDay(session, day) &&
+        _mealWriteRevision == revision &&
+        identical(state.summary, cached);
+    try {
+      final fresh = await _repo.getSummary(date);
+      if (stillCurrent()) {
+        state = state.copyWith(summary: fresh);
+      }
+    } catch (_) {
+      if (stillCurrent()) {
+        state = state.copyWith(errorMessage: '$confirmation，日记刷新失败，请重试刷新。');
+      }
+    }
+  }
+
+  void _applyMealChange(String id, MealEntry? saved) {
+    _mealWriteRevision++;
+    final current = state.summary;
+    if (current == null || current.date != state.selectedDate) return;
+    final nextGroups = <MealGroup>[];
+    for (final group in current.byMeal) {
+      final entries = [...group.entries];
+      final index = entries.indexWhere((entry) => entry.id == id);
+      if (index >= 0) {
+        if (saved == null) {
+          entries.removeAt(index);
+        } else {
+          entries[index] = saved;
+        }
+      } else if (saved != null && saved.mealType == group.mealType) {
+        entries.add(saved);
+      }
+      nextGroups.add(MealGroup(
+        mealType: group.mealType,
+        label: group.label,
+        entries: entries,
+        photos: group.photos,
+      ));
+    }
+    double cal = 0, pro = 0, carb = 0, fat = 0;
+    for (final g in nextGroups) {
+      for (final e in g.entries) {
+        cal += e.calories;
+        pro += e.protein;
+        carb += e.carbs;
+        fat += e.fat;
+      }
+    }
+    state = state.copyWith(
+      summary: DailySummary(
+        date: current.date,
+        byMeal: nextGroups,
+        totals: MacroTotals(
+          calories: NutritionMath.round1(cal),
+          protein: NutritionMath.round1(pro),
+          carbs: NutritionMath.round1(carb),
+          fat: NutritionMath.round1(fat),
+        ),
+        goals: current.goals,
+        goalSource: current.goalSource,
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Measurement Actions
+  // ---------------------------------------------------------------------------
+
+  Future<void> recordMeasurement(MeasurementWritePayload payload) async {
+    if (state.mode == AppSessionMode.demo) {
+      final current = state.measurements;
+      if (current == null) return;
+      final newEntry = MeasurementEntry(
+        id: _uuid.v4(),
+        kind: payload.kind,
+        date: payload.date,
+        time: payload.time ?? '08:15',
+        value: payload.value,
+        systolic: payload.systolic,
+        diastolic: payload.diastolic,
+        period: payload.period,
+        note: payload.note,
+        version: 1,
+      );
+      final nextEntries = [newEntry, ...current.entries];
+      final nextProfile = payload.kind == MeasurementKind.weight &&
+              newEntry.numericValue != null
+          ? state.profile.copyWith(weightKg: newEntry.numericValue)
+          : state.profile;
+      state = state.copyWith(
+        measurements: _rebuildDemoMeasurements(
+          current,
+          nextEntries,
+          targetWeightKg: nextProfile.targetWeightKg,
+        ),
+        profile: nextProfile,
+      );
+      return;
+    }
+
+    final session = _sessionEpoch;
+    await _repo.createMeasurement(payload: payload);
+    if (!_currentSession(session)) return;
+    final fresh = await _repo.getMeasurements(range: '30');
+    if (!_currentSession(session)) return;
+    final nextProfile = await _repo.getProfile();
+    if (!_currentSession(session)) return;
+    state = state.copyWith(measurements: fresh, profile: nextProfile);
+  }
+
+  Future<void> deleteMeasurement(MeasurementEntry entry) async {
+    if (state.mode == AppSessionMode.demo) {
+      final current = state.measurements;
+      if (current == null) return;
+      final nextEntries =
+          current.entries.where((e) => e.id != entry.id).toList();
+      state = state.copyWith(
+        measurements: _rebuildDemoMeasurements(
+          current,
+          nextEntries,
+          targetWeightKg: state.profile.targetWeightKg,
+        ),
+      );
+      return;
+    }
+
+    final session = _sessionEpoch;
+    await _repo.deleteMeasurement(id: entry.id, version: entry.version);
+    if (!_currentSession(session)) return;
+    final fresh = await _repo.getMeasurements(range: '30');
+    if (!_currentSession(session)) return;
+    state = state.copyWith(measurements: fresh);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Supplement Actions
+  // ---------------------------------------------------------------------------
+
+  // Keep one ID per payload until its outcome is known. Individual and batch
+  // check-ins share the same key, so either control can retry a lost response.
+  final _supplementRequestIds = <Record, String>{};
+  Object? _activeSupplementWrite;
+
+  void _resetSupplementWrites() {
+    _activeSupplementWrite = null;
+    _supplementRequestIds.clear();
+    if (state.supplementWriteBusy) {
+      state = state.copyWith(supplementWriteBusy: false);
+    }
+  }
+
+  Future<void> _writeSupplementDay(
+    String date,
+    List<Record> keys,
+    Future<List<SupplementIntake>> Function(List<String> ids) send, {
+    SupplementIntake? removed,
+  }) async {
+    if (_activeSupplementWrite != null ||
+        !state.isAuthenticated ||
+        date != state.selectedDate ||
+        state.supplements?.date != date ||
+        BizDate.isFuture(date, referenceToday: state.today)) {
+      return;
+    }
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    final operation = Object();
+    _activeSupplementWrite = operation;
+    state = state.copyWith(supplementWriteBusy: true);
+    try {
+      final ids = [
+        for (final key in keys)
+          _supplementRequestIds.putIfAbsent(key, _repo.newRequestId),
+      ];
+      final added = await send(ids);
+      if (!_currentSession(session) || _activeSupplementWrite != operation) return;
+      for (final key in keys) {
+        _supplementRequestIds.remove(key);
+      }
+      if (removed != null) {
+        _supplementRequestIds.remove((date, removed.slot, removed.supplementId, removed.quantity));
+      }
+
+      if (!_currentDay(session, day)) return;
+      final current = state.supplements!;
+      final addedIds = added.map((entry) => entry.id).toSet();
+      final nextIntakes = [
+        for (final entry in current.intakes)
+          if (entry.id != removed?.id && !addedIds.contains(entry.id)) entry,
+        ...added,
+      ];
+      state = state.copyWith(supplements: _withSupplementIntakes(current, nextIntakes));
+      if (!state.isDemo) {
+        try {
+          final fresh = await _repo.getSupplements(date);
+          if (_currentDay(session, day) && _activeSupplementWrite == operation) {
+            state = state.copyWith(supplements: fresh);
+          }
+        } catch (_) {
+          if (_currentDay(session, day) && _activeSupplementWrite == operation) {
+            throw const ApiException(message: '打卡记录已更新，面板刷新失败，请下拉刷新。');
+          }
+        }
+      }
+    } catch (_) {
+      if (_currentDay(session, day) && _activeSupplementWrite == operation) rethrow;
+    } finally {
+      if (mounted && _activeSupplementWrite == operation) {
+        _activeSupplementWrite = null;
+        state = state.copyWith(supplementWriteBusy: false);
+      }
+    }
+  }
+
+  Future<void> toggleSupplementCheckIn({
+    String? date,
+    required SupplementItem supplement,
+    required SupplementSlot slot,
+    required double quantity,
+    SupplementIntake? existingIntake,
+  }) async {
+    final targetDate = date ?? state.selectedDate;
+    final intakes = state.supplements?.intakes ?? const <SupplementIntake>[];
+    if (existingIntake == null
+        ? intakes.any((entry) => entry.supplementId == supplement.id && entry.slot == slot)
+        : !intakes.any((entry) => entry.id == existingIntake.id)) {
+      return;
+    }
+    final keys = [
+      if (existingIntake == null) (targetDate, slot, supplement.id, quantity),
+    ];
+    await _writeSupplementDay(targetDate, keys, (ids) async {
+      if (existingIntake != null) {
+        if (!state.isDemo) {
+          await _repo.deleteSupplementIntake(id: existingIntake.id, version: existingIntake.version);
+        }
+        return [];
+      }
+      if (state.isDemo) {
+        return [_demoCheckIn(ids.single, targetDate, slot, supplement, quantity)];
+      }
+      return [
+        await _repo.recordSupplementIntake(
+          requestId: ids.single,
+          supplementId: supplement.id,
+          date: targetDate,
+          slot: slot,
+          quantity: quantity,
+        ),
+      ];
+    }, removed: existingIntake);
+  }
+
+  SupplementIntake _demoCheckIn(String id, String date, SupplementSlot slot,
+      SupplementItem supplement, double quantity) {
+    return SupplementIntake(
+      id: id,
+      supplementId: supplement.id,
+      date: date,
+      slot: slot,
+      takenTime: '12:30',
+      name: supplement.name,
+      quantity: quantity,
+      unit: supplement.unit,
+      spec: supplement.spec,
+      version: 1,
+    );
+  }
+
+  Future<void> completeSlotSupplements(
+    SupplementSlot slot,
+    List<(SupplementItem supplement, double quantity)> candidates, {
+    String? date,
+  }) async {
+    final targetDate = date ?? state.selectedDate;
+    final completed = {
+      for (final intake in state.supplements?.intakes ?? const <SupplementIntake>[])
+        if (intake.slot == slot) intake.supplementId,
+    };
+    final pendingItems = candidates.where((item) => !completed.contains(item.$1.id)).toList();
+    if (pendingItems.isEmpty) return;
+    final keys = [for (final (supp, qty) in pendingItems) (targetDate, slot, supp.id, qty)];
+    await _writeSupplementDay(targetDate, keys, (ids) async {
+      if (state.isDemo) {
+        return [
+          for (var i = 0; i < ids.length; i++)
+            _demoCheckIn(ids[i], targetDate, slot, pendingItems[i].$1, pendingItems[i].$2),
+        ];
+      }
+
+      final operation = _activeSupplementWrite;
+      final items = [
+        for (var i = 0; i < ids.length; i++)
+          <String, dynamic>{
+            'requestId': ids[i],
+            'intake': {
+              'supplementId': pendingItems[i].$1.id,
+              'date': targetDate,
+              'slot': slot.apiValue,
+              'quantity': pendingItems[i].$2,
+              'takenTime': null,
+              'note': null,
+            },
+          },
+      ];
+      final added = <SupplementIntake>[];
+      for (final chunk in BodyTraceRepository.chunkItems(items, BodyTraceRepository.supplementBatchChunkSize)) {
+        if (_activeSupplementWrite != operation) break;
+        added.addAll(await _repo.recordSupplementBatch(chunk));
+      }
+      return added;
+    });
+  }
+
+  Future<void> recordAdhocSupplement({
+    String? date,
+    required String name,
+    required double quantity,
+    required String unit,
+    String? spec,
+  }) {
+    final targetDate = date ?? state.selectedDate;
+    final key = (targetDate, name.trim(), quantity, unit.trim(), spec?.trim() ?? '');
+    return _writeSupplementDay(targetDate, [key], (ids) async {
+      if (state.isDemo) {
+        return [
+          SupplementIntake(
+            id: ids.single,
+            date: targetDate,
+            slot: SupplementSlot.anytime,
+            takenTime: '15:10',
+            name: name.trim(),
+            quantity: quantity,
+            unit: unit.trim(),
+            spec: spec?.trim().isEmpty == true ? null : spec?.trim(),
+            isAdhoc: true,
+            version: 1,
+          ),
+        ];
+      }
+      return [
+        await _repo.recordAdhocSupplementIntake(
+          requestId: ids.single,
+          date: targetDate,
+          slot: SupplementSlot.anytime,
+          name: name,
+          quantity: quantity,
+          unit: unit,
+          spec: spec,
+        ),
+      ];
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Goals, Profile & Clear Records
+  // ---------------------------------------------------------------------------
+
+  Future<void> saveGoals(DailyGoals nextGoals) async {
+    if (state.mode == AppSessionMode.demo) {
+      final summary = state.summary;
+      state = state.copyWith(
+        goals: nextGoals,
+        summary: summary == null
+            ? null
+            : DailySummary(
+                date: summary.date,
+                byMeal: summary.byMeal,
+                totals: summary.totals,
+                goals: MacroTotals(
+                  calories: nextGoals.calories.toDouble(),
+                  protein: nextGoals.protein.toDouble(),
+                  carbs: nextGoals.carbs.toDouble(),
+                  fat: nextGoals.fat.toDouble(),
+                ),
+              ),
+      );
+      return;
+    }
+
+    final session = _sessionEpoch;
+    final saved = await _repo.saveGoals(nextGoals);
+    if (!_currentSession(session)) return;
+    state = state.copyWith(goals: saved);
+    final day = _dateEpoch;
+    final summary = await _repo.getSummary(state.selectedDate);
+    if (_currentDay(session, day)) state = state.copyWith(summary: summary);
+  }
+
+  Future<void> saveProfile(UserProfile nextProfile) async {
+    if (state.mode == AppSessionMode.demo) {
+      final measurements = state.measurements;
+      state = state.copyWith(
+        profile: nextProfile,
+        measurements: measurements == null
+            ? null
+            : _rebuildDemoMeasurements(
+                measurements,
+                measurements.entries,
+                targetWeightKg: nextProfile.targetWeightKg,
+              ),
+      );
+      return;
+    }
+
+    final session = _sessionEpoch;
+    final saved = await _repo.saveProfile(nextProfile);
+    if (!_currentSession(session)) return;
+    final measurements = await _repo.getMeasurements(range: '30');
+    if (!_currentSession(session)) return;
+    state = state.copyWith(profile: saved, measurements: measurements);
+  }
+
+  Future<ClearRecordsResult> clearAllRecords() async {
+    if (state.mode == AppSessionMode.demo) {
+      final emptySummary = DailySummary(
+        date: state.selectedDate,
+        byMeal: const [
+          MealGroup(
+            mealType: MealType.breakfast,
+            label: '早餐',
+            entries: [],
+            photos: [],
+          ),
+          MealGroup(
+            mealType: MealType.lunch,
+            label: '午餐',
+            entries: [],
+            photos: [],
+          ),
+          MealGroup(
+            mealType: MealType.dinner,
+            label: '晚餐',
+            entries: [],
+            photos: [],
+          ),
+          MealGroup(
+            mealType: MealType.snack,
+            label: '加餐',
+            entries: [],
+            photos: [],
+          ),
+        ],
+        totals: MacroTotals.zero,
+        goals: MacroTotals(
+          calories: state.goals.calories.toDouble(),
+          protein: state.goals.protein.toDouble(),
+          carbs: state.goals.carbs.toDouble(),
+          fat: state.goals.fat.toDouble(),
+        ),
+      );
+      final dash = state.supplements;
+      final meas = state.measurements;
+      state = state.copyWith(
+        summary: emptySummary,
+        measurements: meas == null
+            ? null
+            : _rebuildDemoMeasurements(
+                meas,
+                const [],
+                targetWeightKg: state.profile.targetWeightKg,
+              ),
+        supplements: dash == null ? null : _withSupplementIntakes(dash, const []),
+      );
+      return const ClearRecordsResult(
+        mealEntries: 3,
+        measurements: 9,
+        mealPhotos: 0,
+        supplementIntakes: 3,
+        workoutLogs: 0,
+      );
+    }
+
+    final session = _sessionEpoch;
+    final result = await _repo.clearAllRecords();
+    if (_currentSession(session)) {
+      _resetSupplementWrites();
+      await refreshAll();
+    }
+    return result;
+  }
+
+  MeasurementDashboard _rebuildDemoMeasurements(
+    MeasurementDashboard current,
+    List<MeasurementEntry> entries, {
+    double? targetWeightKg,
+  }) {
+    final sorted = [...entries]..sort((a, b) => b.date.compareTo(a.date));
+    MeasurementEntry? latest(MeasurementKind k) {
+      for (final e in sorted) {
+        if (e.kind == k) return e;
+      }
+      return null;
+    }
+
+    MeasurementEntry? previous(MeasurementKind k) {
+      final first = latest(k);
+      if (first == null) return null;
+      for (final e in sorted) {
+        if (e.kind != k || e.id == first.id) continue;
+        if (k == MeasurementKind.bloodPressure && e.period != first.period) {
+          continue;
+        }
+        return e;
+      }
+      return null;
+    }
+
+    return MeasurementDashboard(
+      range: current.range,
+      entries: sorted,
+      latestWeight: latest(MeasurementKind.weight),
+      latestBodyFat: latest(MeasurementKind.bodyFat),
+      latestBloodPressure: latest(MeasurementKind.bloodPressure),
+      previousWeight: previous(MeasurementKind.weight),
+      previousBodyFat: previous(MeasurementKind.bodyFat),
+      previousBloodPressure: previous(MeasurementKind.bloodPressure),
+      targetWeightKg: targetWeightKg,
+      today: current.today,
+    );
+  }
+
+  SupplementDashboard _withSupplementIntakes(
+    SupplementDashboard current,
+    List<SupplementIntake> nextIntakes,
+  ) {
+    final weekday = BizDate.weekdayMonday0(current.date);
+    int planned = 0;
+    int completed = 0;
+    for (final s in current.supplements) {
+      if (s.startDate != null && current.date.compareTo(s.startDate!) < 0) continue;
+      if (!s.isScheduledOnWeekday(weekday)) continue;
+      for (final item in s.schedule) {
+        planned++;
+        final done = nextIntakes.any(
+          (i) => i.supplementId == s.id && i.slot == item.slot,
+        );
+        if (done) completed++;
+      }
+    }
+    final nextRecent = [
+      for (final day in current.recentDays)
+        if (day.date == current.date)
+          SupplementRecentDay(
+            date: day.date,
+            planned: planned,
+            completed: completed,
+            taken: nextIntakes.length,
+          )
+        else
+          day,
+    ];
+    return SupplementDashboard(
+      date: current.date,
+      today: current.today,
+      supplements: current.supplements,
+      timeZone: current.timeZone,
+      intakes: nextIntakes,
+      windowIntakes: [
+        ...current.windowIntakes.where((i) => i.date != current.date),
+        if (current.date.compareTo(BizDate.shift(current.today, -29)) >= 0)
+          ...nextIntakes,
+      ],
+      recentDays: nextRecent,
+    );
+  }
+
+  String _err(Object error) {
+    if (error is ApiException) return error.message;
+    return error.toString();
+  }
+}
+
+class _DemoFixtures {
+  const _DemoFixtures({
+    required this.summary,
+    required this.measurements,
+    required this.supplements,
+    required this.goals,
+    required this.profile,
+  });
+
+  final DailySummary summary;
+  final MeasurementDashboard measurements;
+  final SupplementDashboard supplements;
+  final DailyGoals goals;
+  final UserProfile profile;
+
+  static _DemoFixtures build(String today) {
+    const goals = DailyGoals(
+      calories: 1900,
+      protein: 130,
+      carbs: 185,
+      fat: 55,
+    );
+    const profile = UserProfile(
+      gender: 'female',
+      heightCm: 168,
+      weightKg: 68.4,
+      targetWeightKg: 65.0,
+    );
+
+    final summary = _summaryFor(today, goals, isToday: true);
+
+    final weightEntries = <MeasurementEntry>[
+      MeasurementEntry(
+        id: 'm-w-1',
+        kind: MeasurementKind.weight,
+        date: today,
+        time: '07:40',
+        value: '68.40',
+        note: '晨起空腹',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-w-2',
+        kind: MeasurementKind.weight,
+        date: BizDate.shift(today, -1),
+        time: '07:55',
+        value: '68.70',
+        note: '晨起',
+        version: 1,
+      ),
+      // Intentionally skip -2 to showcase real gap breaking (no zero-fill!).
+      MeasurementEntry(
+        id: 'm-w-3',
+        kind: MeasurementKind.weight,
+        date: BizDate.shift(today, -3),
+        time: '08:05',
+        value: '68.90',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-w-4',
+        kind: MeasurementKind.weight,
+        date: BizDate.shift(today, -5),
+        time: '07:50',
+        value: '69.15',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-w-5',
+        kind: MeasurementKind.weight,
+        date: BizDate.shift(today, -7),
+        time: '08:10',
+        value: '69.30',
+        version: 1,
+      ),
+    ];
+
+    final fatEntries = <MeasurementEntry>[
+      MeasurementEntry(
+        id: 'm-f-1',
+        kind: MeasurementKind.bodyFat,
+        date: today,
+        time: '07:42',
+        value: '21.40',
+        note: '体脂秤同步',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-f-2',
+        kind: MeasurementKind.bodyFat,
+        date: BizDate.shift(today, -3),
+        time: '08:06',
+        value: '21.80',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-f-3',
+        kind: MeasurementKind.bodyFat,
+        date: BizDate.shift(today, -6),
+        time: '07:58',
+        value: '22.10',
+        version: 1,
+      ),
+    ];
+
+    final bpEntries = <MeasurementEntry>[
+      MeasurementEntry(
+        id: 'm-bp-1',
+        kind: MeasurementKind.bloodPressure,
+        date: today,
+        time: '08:05',
+        systolic: 118,
+        diastolic: 76,
+        period: BpPeriod.morning,
+        note: '静坐 5 分钟',
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-bp-2',
+        kind: MeasurementKind.bloodPressure,
+        date: BizDate.shift(today, -1),
+        time: '22:15',
+        systolic: 122,
+        diastolic: 79,
+        period: BpPeriod.evening,
+        version: 1,
+      ),
+      MeasurementEntry(
+        id: 'm-bp-3',
+        kind: MeasurementKind.bloodPressure,
+        date: BizDate.shift(today, -2),
+        time: '08:12',
+        systolic: 120,
+        diastolic: 78,
+        period: BpPeriod.morning,
+        version: 1,
+      ),
+    ];
+
+    final measurements = MeasurementDashboard(
+      range: '30',
+      entries: [...weightEntries, ...fatEntries, ...bpEntries],
+      latestWeight: weightEntries.first,
+      previousWeight: weightEntries[1],
+      latestBodyFat: fatEntries.first,
+      previousBodyFat: fatEntries[1],
+      latestBloodPressure: bpEntries.first,
+      previousBloodPressure: bpEntries[2], // Same morning period!
+      targetWeightKg: 65.0,
+      today: today,
+    );
+
+    final supplements = _supplementsFor(today, today);
+
+    return _DemoFixtures(
+      summary: summary,
+      measurements: measurements,
+      supplements: supplements,
+      goals: goals,
+      profile: profile,
+    );
+  }
+
+  static ({DailySummary summary, SupplementDashboard supplements}) buildForDate({
+    required String selectedDate,
+    required String today,
+    required DailyGoals goals,
+    SupplementDashboard? existingSupplements,
+  }) {
+    final isToday = selectedDate == today;
+    return (
+      summary: _summaryFor(selectedDate, goals, isToday: isToday),
+      supplements: existingSupplements != null && existingSupplements.date == selectedDate
+          ? existingSupplements
+          : _supplementsFor(selectedDate, today),
+    );
+  }
+
+  static DailySummary _summaryFor(
+    String date,
+    DailyGoals goals, {
+    required bool isToday,
+  }) {
+    final breakfast = MealEntry(
+      id: 'demo-b-$date',
+      date: date,
+      mealType: MealType.breakfast,
+      name: '鲜肉生煎包',
+      grams: 120,
+      calories: 320,
+      protein: 15.2,
+      carbs: 38.4,
+      fat: 11.8,
+    );
+    final lunch = MealEntry(
+      id: 'demo-l-$date',
+      date: date,
+      mealType: MealType.lunch,
+      name: '鸡胸肉蔬菜沙拉',
+      grams: 280,
+      calories: 485,
+      protein: 42.0,
+      carbs: 28.5,
+      fat: 14.2,
+    );
+    final dinner = MealEntry(
+      id: 'demo-d-$date',
+      date: date,
+      mealType: MealType.dinner,
+      name: '炙烤三文鱼配青柠',
+      grams: 220,
+      calories: 615,
+      protein: 46.8,
+      carbs: 24.0,
+      fat: 26.5,
+    );
+
+    final dinnerEntries = isToday ? [dinner] : <MealEntry>[];
+    final all = [breakfast, lunch, ...dinnerEntries];
+    final totals = MacroTotals(
+      calories: NutritionMath.round1(all.fold(0, (s, e) => s + e.calories)),
+      protein: NutritionMath.round1(all.fold(0, (s, e) => s + e.protein)),
+      carbs: NutritionMath.round1(all.fold(0, (s, e) => s + e.carbs)),
+      fat: NutritionMath.round1(all.fold(0, (s, e) => s + e.fat)),
+    );
+
+    return DailySummary(
+      date: date,
+      byMeal: [
+        MealGroup(
+          mealType: MealType.breakfast,
+          label: '早餐',
+          entries: [breakfast],
+          photos: const [],
+        ),
+        MealGroup(
+          mealType: MealType.lunch,
+          label: '午餐',
+          entries: [lunch],
+          photos: const [],
+        ),
+        MealGroup(
+          mealType: MealType.dinner,
+          label: '晚餐',
+          entries: dinnerEntries,
+          photos: const [],
+        ),
+        const MealGroup(
+          mealType: MealType.snack,
+          label: '加餐',
+          entries: [],
+          photos: [],
+        ),
+      ],
+      totals: totals,
+      goals: MacroTotals(
+        calories: goals.calories.toDouble(),
+        protein: goals.protein.toDouble(),
+        carbs: goals.carbs.toDouble(),
+        fat: goals.fat.toDouble(),
+      ),
+    );
+  }
+
+  static SupplementDashboard _supplementsFor(String date, String today) {
+    const items = [
+      SupplementItem(
+        id: 's-vd',
+        name: '维生素 D3 + K2',
+        defaultQuantity: 1,
+        unit: '粒',
+        spec: '2000 IU',
+        mode: SupplementMode.scheduled,
+        status: 'active',
+        schedule: [
+          SupplementScheduleItem(slot: SupplementSlot.breakfast, quantity: 1),
+        ],
+      ),
+      SupplementItem(
+        id: 's-multi',
+        name: '综合复合维生素',
+        defaultQuantity: 1,
+        unit: '片',
+        spec: '每日基础',
+        mode: SupplementMode.scheduled,
+        status: 'active',
+        schedule: [
+          SupplementScheduleItem(slot: SupplementSlot.breakfast, quantity: 1),
+        ],
+      ),
+      SupplementItem(
+        id: 's-omega',
+        name: '高纯度鱼油 Omega-3',
+        defaultQuantity: 2,
+        unit: '粒',
+        spec: 'EPA 600mg',
+        mode: SupplementMode.scheduled,
+        status: 'active',
+        schedule: [
+          SupplementScheduleItem(slot: SupplementSlot.lunch, quantity: 2),
+        ],
+      ),
+      SupplementItem(
+        id: 's-probiotic',
+        name: '益生菌冻干粉',
+        defaultQuantity: 1,
+        unit: '袋',
+        spec: '300 亿 CFU',
+        mode: SupplementMode.scheduled,
+        status: 'active',
+        schedule: [
+          SupplementScheduleItem(slot: SupplementSlot.lunch, quantity: 1),
+        ],
+      ),
+      SupplementItem(
+        id: 's-mag',
+        name: '甘氨酸镁',
+        defaultQuantity: 2,
+        unit: '粒',
+        spec: '200 mg',
+        mode: SupplementMode.scheduled,
+        status: 'active',
+        schedule: [
+          SupplementScheduleItem(slot: SupplementSlot.bedtime, quantity: 2),
+        ],
+      ),
+    ];
+
+    final intakes = [
+      SupplementIntake(
+        id: 'i-vd-$date',
+        supplementId: 's-vd',
+        date: date,
+        slot: SupplementSlot.breakfast,
+        takenTime: '08:15',
+        name: '维生素 D3 + K2',
+        quantity: 1,
+        unit: '粒',
+        spec: '2000 IU',
+        version: 1,
+      ),
+      SupplementIntake(
+        id: 'i-multi-$date',
+        supplementId: 's-multi',
+        date: date,
+        slot: SupplementSlot.breakfast,
+        takenTime: '08:15',
+        name: '综合复合维生素',
+        quantity: 1,
+        unit: '片',
+        spec: '每日基础',
+        version: 1,
+      ),
+    ];
+
+    final recentDays = <SupplementRecentDay>[
+      for (var offset = -13; offset <= 0; offset++)
+        SupplementRecentDay(
+          date: BizDate.shift(today, offset),
+          planned: 5,
+          completed: offset == 0
+              ? 2
+              : (offset == -3 || offset == -8)
+                  ? 3
+                  : (offset == -5)
+                      ? 0
+                      : 5,
+          taken: offset == 0 ? 2 : 5,
+        ),
+    ];
+
+    return SupplementDashboard(
+      date: date,
+      today: today,
+      supplements: items,
+      intakes: intakes,
+      windowIntakes: intakes,
+      recentDays: recentDays,
+    );
+  }
+}
