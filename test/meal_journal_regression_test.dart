@@ -426,6 +426,71 @@ void main() {
     expect(find.text('已满 6/6 张'), findsOneWidget);
     expect(find.text('复用前天早餐'), findsOneWidget);
     expect(find.text('复用前天晚餐'), findsOneWidget);
+    expect(find.text('21%'), findsOneWidget);
+    expect(find.text('27%'), findsOneWidget);
+    expect(find.text('13%'), findsOneWidget);
+    expect(find.text('22%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('方案 2 摄入进度卡覆盖正常、刚好达标与超标三种状态', (tester) async {
+    final api = _MealApi();
+    final controller = _JournalController(api);
+    DailySummary buildSummary(double calories, double carbs, double fat) =>
+        DailySummary(
+          date: _date,
+          byMeal: const [],
+          totals: MacroTotals(
+            calories: calories,
+            protein: 100,
+            carbs: carbs,
+            fat: fat,
+          ),
+          goals: const MacroTotals(
+            calories: 2000,
+            protein: 120,
+            carbs: 220,
+            fat: 65,
+          ),
+        );
+
+    controller.seed((s) => s.copyWith(summary: buildSummary(421, 59, 14.1)));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bodyTraceControllerProvider.overrideWith((_) => controller),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: JournalScreen(
+              onOpenSupplements: () {},
+              onOpenBody: () {},
+              onOpenCapture: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('今日已摄入'), findsOneWidget);
+    expect(find.text('421'), findsOneWidget);
+    expect(find.text('21%'), findsOneWidget);
+    expect(find.text('进度'), findsOneWidget);
+    expect(find.textContaining('还可摄入 1579'), findsOneWidget);
+
+    controller.seed((s) => s.copyWith(summary: buildSummary(2000, 220, 65)));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsWidgets);
+    expect(find.text('达标'), findsOneWidget);
+    expect(find.textContaining('刚好达标'), findsOneWidget);
+
+    controller.seed((s) => s.copyWith(summary: buildSummary(2280, 260, 78)));
+    await tester.pumpAndSettle();
+    expect(find.text('114%'), findsOneWidget);
+    expect(find.text('超出'), findsOneWidget);
+    expect(find.textContaining('超出 280'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

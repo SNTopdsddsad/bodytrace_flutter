@@ -9,16 +9,20 @@ class StickerAssets {
   static const String bun = 'assets/stickers/bun.png';
   static const String salad = 'assets/stickers/salad.png';
   static const String salmon = 'assets/stickers/salmon.png';
+  static const String mealBreakfast = 'assets/stickers/meal_breakfast.png';
+  static const String mealLunch = 'assets/stickers/meal_lunch.png';
+  static const String mealDinner = 'assets/stickers/meal_dinner.png';
+  static const String mealSnack = 'assets/stickers/meal_snack.png';
   static const String supplements = 'assets/stickers/supplements.png';
   static const String scale = 'assets/stickers/scale.png';
   static const String profile = 'assets/stickers/profile.png';
 
   static String forMealType(String mealType) {
     return switch (mealType) {
-      'breakfast' => bun,
-      'lunch' => salad,
-      'dinner' => salmon,
-      _ => bun,
+      'breakfast' => mealBreakfast,
+      'lunch' => mealLunch,
+      'dinner' => mealDinner,
+      _ => mealSnack,
     };
   }
 }
