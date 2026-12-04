@@ -6,9 +6,11 @@ import '../../core/domain/meal_reuse_helper.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/segmented_pill.dart';
+import '../../core/widgets/sticker_hero.dart';
 
 Future<void> _runCopy(
   BuildContext context,
@@ -140,47 +142,160 @@ class MealReuseCard extends ConsumerWidget {
         state.uncertainMealCopy != null ||
         state.busy ||
         BizDate.isFuture(state.selectedDate, referenceToday: state.today);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: AiryCard(
+    final onCopy = disabled
+        ? null
+        : () => _runCopy(
+            context,
+            () => ref
+                .read(bodyTraceControllerProvider.notifier)
+                .copyMeal(source: source, targetMealType: target),
+            target,
+            onLogged,
+          );
+
+    if (quick) {
+      return AiryCard(
+        radius: 999,
+        padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+        gradient: tokens.mealStripGradient(target.apiValue),
         onTap: onOpenHistory,
         child: Row(
           children: [
+            StickerHero(
+              assetPath: StickerAssets.forMealType(target.apiValue),
+              size: 34,
+              showSparkles: false,
+            ),
+            const SizedBox(width: 9),
             Expanded(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    quick
-                        ? formatQuickReuseTitle(source, state.today)
-                        : '${formatRelativeMealDate(source.date, state.today)} · ${source.label}',
-                    style: Theme.of(context).textTheme.titleSmall,
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          formatQuickReuseTitle(source, state.today),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${NutritionMath.formatNumber(source.totals.calories)} kcal',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 1),
                   Text(
                     summarizeMealItems(source.items),
-                    style: TextStyle(color: tokens.inkSecondary),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${source.itemCount} 项 · ${NutritionMath.formatNumber(source.totals.calories)} kcal',
-                    style: TextStyle(color: tokens.inkMuted, fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: tokens.inkSecondary),
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 8),
             FilledButton(
-              onPressed: disabled
-                  ? null
-                  : () => _runCopy(
-                      context,
-                      () => ref
-                          .read(bodyTraceControllerProvider.notifier)
-                          .copyMeal(source: source, targetMealType: target),
-                      target,
-                      onLogged,
+              onPressed: onCopy,
+              style: FilledButton.styleFrom(
+                backgroundColor: tokens.pill,
+                foregroundColor: tokens.inkPrimary,
+                disabledBackgroundColor: tokens.pillMuted,
+                disabledForegroundColor: tokens.inkMuted,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 6,
+                ),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: Text(state.mealCopyBusy ? '请稍候' : '复用'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: AiryCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        gradient: tokens.mealStripGradient(source.mealType.apiValue),
+        onTap: onOpenHistory,
+        child: Row(
+          children: [
+            StickerHero(
+              assetPath: StickerAssets.forMealType(source.mealType.apiValue),
+              size: 42,
+              showSparkles: false,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${formatRelativeMealDate(source.date, state.today)} · ${source.label}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    summarizeMealItems(source.items),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, color: tokens.inkSecondary),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${source.itemCount} 项 · ${NutritionMath.formatNumber(source.totals.calories)} kcal',
+                    style: TextStyle(
+                      color: tokens.inkMuted,
+                      fontSize: 11.5,
+                      fontFeatures: AppTheme.tabularNums,
                     ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: onCopy,
+              style: FilledButton.styleFrom(
+                backgroundColor: tokens.charcoal,
+                foregroundColor: tokens.inkOnDark,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               child: Text(state.mealCopyBusy ? '请稍候' : '复用'),
             ),
           ],

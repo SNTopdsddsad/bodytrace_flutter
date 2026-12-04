@@ -115,18 +115,32 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     );
   }
 
+  Color _mealTint(String mealType) => switch (mealType) {
+    'breakfast' => const Color(0xFFFFF7E2),
+    'lunch' => const Color(0xFFEFF8E7),
+    'dinner' => const Color(0xFFFDEFE7),
+    _ => const Color(0xFFF3F0FA),
+  };
+
   LinearGradient mealStripGradient(String mealType) {
-    final Color left = switch (mealType) {
-      'breakfast' => const Color(0xFFFFF7E2),
-      'lunch' => const Color(0xFFEFF8E7),
-      'dinner' => const Color(0xFFFDEFE7),
-      _ => const Color(0xFFF3F0FA),
-    };
+    final left = _mealTint(mealType);
     return LinearGradient(
       begin: Alignment.centerLeft,
       end: Alignment.centerRight,
       stops: const [0.0, 0.62, 1.0],
       colors: [left, card, card],
+    );
+  }
+
+  /// Diagonal top-left pastel tint fading into pure white for unified meal
+  /// pouch cards on Screen 01.
+  LinearGradient mealPouchGradient(String mealType) {
+    final topLeft = _mealTint(mealType);
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0.0, 0.42, 0.78],
+      colors: [topLeft, Color.lerp(topLeft, card, 0.62)!, card],
     );
   }
 

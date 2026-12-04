@@ -206,11 +206,13 @@ void main() {
       autoBootstrap: false,
     )..enterDemoMode();
     final container = await _open(tester, controller);
-    final breakfast = find.ancestor(
-      of: find.text('早餐餐照'),
-      matching: find.byType(MealPhotoCard),
+    final capture = find.byWidgetPredicate(
+      (w) => w is MealPhotoCapturePill && w.group.mealType == MealType.breakfast,
     );
-    final capture = find.descendant(of: breakfast, matching: find.text('拍一张'));
+    expect(
+      find.descendant(of: capture, matching: find.text('拍餐照')),
+      findsOneWidget,
+    );
     await _tap(tester, capture);
     final date = container.read(bodyTraceControllerProvider).selectedDate;
     expect(find.text('$date · 早餐 · 已拍 0 / 6 张'), findsOneWidget);
@@ -434,11 +436,9 @@ void main() {
       autoBootstrap: false,
     )..enterDemoMode();
     final container = await _open(tester, controller);
-    final breakfast = find.ancestor(
-      of: find.text('早餐餐照'),
-      matching: find.byType(MealPhotoCard),
+    final open = find.byWidgetPredicate(
+      (w) => w is MealPhotoCapturePill && w.group.mealType == MealType.breakfast,
     );
-    final open = find.descendant(of: breakfast, matching: find.text('拍一张'));
     for (var count = 1; count <= 2; count++) {
       await _tap(tester, open);
       expect(find.text('顺手记营养'), findsNothing);
@@ -471,7 +471,8 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(find.text('口袋还是空的'), findsNothing);
-    expect(find.text('午餐餐照'), findsOneWidget);
+    expect(find.text('午餐'), findsOneWidget);
+    expect(find.text('餐照待核对'), findsOneWidget);
     expect(find.text('重试核对'), findsOneWidget);
     expect(find.text('放弃'), findsOneWidget);
     controller.setCount(6);

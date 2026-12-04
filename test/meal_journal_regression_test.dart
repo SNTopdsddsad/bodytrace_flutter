@@ -96,6 +96,9 @@ class _JournalController extends BodyTraceController {
   BodyTraceState get current => state;
 
   void startLoading() => state = state.copyWith(busy: true);
+
+  void seed(BodyTraceState Function(BodyTraceState) update) =>
+      state = update(state);
 }
 
 void main() {
@@ -189,10 +192,240 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.summaryReads, 2);
     expect(find.text('口袋还是空的'), findsNothing);
-    expect(find.text('午餐餐照'), findsOneWidget);
+    expect(find.text('午餐'), findsOneWidget);
+    expect(find.text('1 张餐照贴纸'), findsOneWidget);
     expect(
       find.byWidgetPredicate((w) => w is Image && w.image is NetworkImage),
       findsOneWidget,
     );
+  });
+
+  testWidgets('方案 A：同餐次多条食物收进一餐一袋，今日隐藏回今天按钮', (tester) async {
+    final api = _MealApi();
+    api.entries.addAll([
+      {
+        'id': 'm1',
+        'date': _date,
+        'mealType': 'lunch',
+        'name': '米饭（熟）',
+        'grams': 200,
+        'calories': 232,
+        'protein': 5.2,
+        'carbs': 51.8,
+        'fat': 0.6,
+      },
+      {
+        'id': 'm2',
+        'date': _date,
+        'mealType': 'lunch',
+        'name': '香煎滑蛋时蔬',
+        'grams': 150,
+        'calories': 189,
+        'protein': 10.8,
+        'carbs': 7.2,
+        'fat': 13.5,
+      },
+    ]);
+    final controller = _JournalController(api, cached: true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bodyTraceControllerProvider.overrideWith((_) => controller),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: JournalScreen(
+              onOpenSupplements: () {},
+              onOpenBody: () {},
+              onOpenCapture: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('趋势'), findsOneWidget);
+    expect(find.text('今天'), findsNothing);
+    expect(find.text('回今天'), findsNothing);
+    expect(find.text('午餐餐照'), findsNothing);
+    expect(find.text('午餐'), findsOneWidget);
+    expect(find.text('2 项'), findsOneWidget);
+    expect(find.text('拍餐照'), findsOneWidget);
+    expect(find.text('米饭（熟）'), findsOneWidget);
+    expect(find.text('香煎滑蛋时蔬'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏与 1.3x 大字号下演示模式、历史日、满额餐照与多餐快捷复用不溢出', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _MealApi();
+    final controller = _JournalController(api);
+    const pastDate = '2026-12-02';
+    const earlierDate = '2026-12-01';
+    controller.seed(
+      (s) => s.copyWith(
+        mode: AppSessionMode.demo,
+        today: _date,
+        selectedDate: pastDate,
+        recentMealsDate: pastDate,
+        recentMeals: const [
+          RecentMealSummary(
+            date: earlierDate,
+            mealType: MealType.breakfast,
+            label: '早餐',
+            itemCount: 2,
+            totals: MacroTotals(calories: 428, protein: 18, carbs: 45, fat: 17),
+            items: [
+              RecentMealItem(
+                id: 'r1',
+                name: '双层原味板烧鸡腿麦满分',
+                grams: 100,
+                calories: 290,
+                protein: 15,
+                carbs: 28,
+                fat: 11,
+              ),
+              RecentMealItem(
+                id: 'r2',
+                name: '脆薯饼',
+                grams: 50,
+                calories: 138,
+                protein: 3,
+                carbs: 17,
+                fat: 6,
+              ),
+            ],
+          ),
+          RecentMealSummary(
+            date: earlierDate,
+            mealType: MealType.dinner,
+            label: '晚餐',
+            itemCount: 1,
+            totals: MacroTotals(calories: 380, protein: 32, carbs: 14, fat: 18),
+            items: [
+              RecentMealItem(
+                id: 'r3',
+                name: '炙烤三文鱼配青柠',
+                grams: 160,
+                calories: 380,
+                protein: 32,
+                carbs: 14,
+                fat: 18,
+              ),
+            ],
+          ),
+        ],
+        summary: DailySummary(
+          date: pastDate,
+          totals: const MacroTotals(
+            calories: 421,
+            protein: 16,
+            carbs: 59,
+            fat: 14.1,
+          ),
+          goals: const MacroTotals(
+            calories: 2000,
+            protein: 120,
+            carbs: 220,
+            fat: 65,
+          ),
+          byMeal: [
+            const MealGroup(
+              mealType: MealType.breakfast,
+              label: '早餐',
+              entries: [],
+              photos: [],
+            ),
+            MealGroup(
+              mealType: MealType.lunch,
+              label: '午餐',
+              entries: const [
+                MealEntry(
+                  id: 'm1',
+                  date: pastDate,
+                  mealType: MealType.lunch,
+                  name: '米饭（熟）',
+                  grams: 200,
+                  calories: 232,
+                  protein: 5.2,
+                  carbs: 51.8,
+                  fat: 0.6,
+                ),
+                MealEntry(
+                  id: 'm2',
+                  date: pastDate,
+                  mealType: MealType.lunch,
+                  name: '香煎滑蛋时蔬',
+                  grams: 150,
+                  calories: 189,
+                  protein: 10.8,
+                  carbs: 7.2,
+                  fat: 13.5,
+                ),
+              ],
+              photos: [
+                for (var i = 0; i < 6; i++)
+                  MealPhoto(
+                    id: 'p$i',
+                    date: pastDate,
+                    mealType: MealType.lunch,
+                    url: 'https://example.test/p$i.webp',
+                    thumbUrl: 'https://example.test/p$i.webp',
+                    width: 512,
+                    height: 512,
+                    position: i,
+                  ),
+              ],
+            ),
+            const MealGroup(
+              mealType: MealType.dinner,
+              label: '晚餐',
+              entries: [],
+              photos: [],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bodyTraceControllerProvider.overrideWith((_) => controller),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: JournalScreen(
+              onOpenSupplements: () {},
+              onOpenBody: () {},
+              onOpenCapture: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('演示模式'), findsOneWidget);
+    expect(find.text('趋势'), findsOneWidget);
+    expect(find.text('回今天'), findsOneWidget);
+    expect(find.text('6张'), findsOneWidget);
+    expect(find.text('已满 6/6 张'), findsOneWidget);
+    expect(find.text('复用前天早餐'), findsOneWidget);
+    expect(find.text('复用前天晚餐'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

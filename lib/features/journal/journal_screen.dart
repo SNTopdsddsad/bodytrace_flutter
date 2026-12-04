@@ -101,84 +101,111 @@ class JournalScreen extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '今日食光',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      if (state.isDemo) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.card.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '演示模式',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.sage,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '今日食光',
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        if (state.isDemo)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.card.withValues(alpha: 0.85),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '演示模式',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.sage,
+                              ),
                             ),
                           ),
-                        ),
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    BizDate.displayHeader(selectedDate),
-                    style: TextStyle(fontSize: 12.5, color: tokens.inkMuted),
-                  ),
-                ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      BizDate.displayHeader(selectedDate),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: tokens.inkMuted),
+                    ),
+                  ],
+                ),
               ),
-              const Spacer(),
-              TextButton(
-                onPressed: () => Navigator.of(context).push(
+              const SizedBox(width: 8),
+              AiryCard(
+                radius: 999,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                onTap: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => const DietTrendsScreen(),
                   ),
                 ),
-                child: const Text('趋势'),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.trending_up_rounded,
+                      size: 15,
+                      color: tokens.sage,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '趋势',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              GestureDetector(
-                onTap: isToday
-                    ? null
-                    : () {
-                        HapticFeedback.selectionClick();
-                        ref
-                            .read(bodyTraceControllerProvider.notifier)
-                            .selectDate(today);
-                      },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isToday ? tokens.charcoal : tokens.card,
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: isToday ? null : BodyTraceTokens.airyCardShadow,
-                  ),
-                  child: Text(
-                    isToday ? '今天' : '回今天',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: isToday ? tokens.inkOnDark : tokens.inkPrimary,
+              if (!isToday) ...[
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    ref
+                        .read(bodyTraceControllerProvider.notifier)
+                        .selectDate(today);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.charcoal,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '回今天',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkOnDark,
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 16),
@@ -240,8 +267,20 @@ class JournalScreen extends ConsumerWidget {
             ),
           if (state.uncertainMealCopy != null) const UncertainCopyBanner(),
           if (summary == null)
-            for (final group in groups)
-              MealPhotoCard(date: selectedDate, group: group),
+            for (final group in groups) ...[
+              _MealPouchCard(
+                date: selectedDate,
+                group: group,
+                onTapEntry: (entry) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MealDetailScreen(initialEntry: entry),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
           if (summary != null) ...[
             // Airy calorie card + thin 4pt sage progress bar + 3-col open-air macros
             AiryCard(
@@ -385,14 +424,41 @@ class JournalScreen extends ConsumerWidget {
                   ),
                 ),
                 const Spacer(),
-                TextButton.icon(
-                  onPressed: () => openHistory(),
-                  icon: const Icon(Icons.history_rounded, size: 16),
-                  label: const Text('复用历史'),
+                InkWell(
+                  onTap: () => openHistory(),
+                  borderRadius: BorderRadius.circular(999),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 36),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '复用历史',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: tokens.inkMuted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
 
             if (state.recentMealsError != null)
               TextButton(
@@ -447,25 +513,26 @@ class JournalScreen extends ConsumerWidget {
                 ),
               )
             else ...[
-              for (final group in groups) ...[
-                if (shortcuts[group.mealType] case final source?)
-                  MealReuseCard(
-                    source: source,
-                    target: group.mealType,
-                    onOpenHistory: () => openHistory(group.mealType),
-                  ),
+              if (shortcuts.isNotEmpty) ...[
+                _QuickReuseStrip(
+                  shortcuts: [
+                    for (final type in MealType.values)
+                      if (shortcuts[type] case final source?) (type, source),
+                  ],
+                  onOpenHistory: openHistory,
+                ),
+                const SizedBox(height: 12),
+              ],
+              for (final group in groups)
                 if (group.entries.isNotEmpty ||
                     group.photos.isNotEmpty ||
                     state
                         .pendingPhotosFor(selectedDate, group.mealType)
                         .isNotEmpty) ...[
-                  MealPhotoCard(date: selectedDate, group: group),
-                  const SizedBox(height: 10),
-                ],
-                for (final entry in group.entries) ...[
-                  _MealStickerCard(
-                    entry: entry,
-                    onTap: () {
+                  _MealPouchCard(
+                    date: selectedDate,
+                    group: group,
+                    onTapEntry: (entry) {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => MealDetailScreen(initialEntry: entry),
@@ -473,9 +540,8 @@ class JournalScreen extends ConsumerWidget {
                       );
                     },
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                 ],
-              ],
             ],
           ],
 
@@ -651,109 +717,268 @@ class _DayStripCell extends StatelessWidget {
   }
 }
 
-class _MealStickerCard extends StatelessWidget {
-  const _MealStickerCard({required this.entry, required this.onTap});
+class _QuickReuseStrip extends StatelessWidget {
+  const _QuickReuseStrip({
+    required this.shortcuts,
+    required this.onOpenHistory,
+  });
 
-  final MealEntry entry;
-  final VoidCallback onTap;
+  final List<(MealType, RecentMealSummary)> shortcuts;
+  final void Function(MealType target) onOpenHistory;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final stickerAsset = StickerAssets.forMealType(entry.mealType.apiValue);
+    if (shortcuts.length == 1) {
+      final (type, source) = shortcuts.single;
+      return MealReuseCard(
+        source: source,
+        target: type,
+        onOpenHistory: () => onOpenHistory(type),
+      );
+    }
 
-    return AiryCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 16, 12),
-      gradient: tokens.mealStripGradient(entry.mealType.apiValue),
-      onTap: onTap,
+    final cardWidth = (MediaQuery.sizeOf(context).width - 68).clamp(
+      260.0,
+      324.0,
+    );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
       child: Row(
         children: [
-          StickerHero(
-            assetPath: stickerAsset,
-            size: 62,
-            heroTag: 'meal-sticker-${entry.id}',
-            showSparkles: false,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          for (var i = 0; i < shortcuts.length; i++) ...[
+            if (i > 0) const SizedBox(width: 10),
+            SizedBox(
+              width: cardWidth,
+              child: MealReuseCard(
+                source: shortcuts[i].$2,
+                target: shortcuts[i].$1,
+                onOpenHistory: () => onOpenHistory(shortcuts[i].$1),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Unified meal pouch card ("一餐一袋"): merges meal photos, default sticker,
+/// capture pill, pending upload notice, and hairline-separated food entries.
+class _MealPouchCard extends ConsumerWidget {
+  const _MealPouchCard({
+    required this.date,
+    required this.group,
+    required this.onTapEntry,
+  });
+
+  final String date;
+  final MealGroup group;
+  final void Function(MealEntry entry) onTapEntry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final hasPending = ref.watch(
+      bodyTraceControllerProvider.select(
+        (state) => state.pendingPhotos.any(
+          (p) => p.slot.date == date && p.slot.mealType == group.mealType,
+        ),
+      ),
+    );
+    final entries = group.entries;
+    final hasEntries = entries.isNotEmpty;
+    final totalCarbs = entries.fold<double>(0, (sum, e) => sum + e.carbs);
+    final totalProtein = entries.fold<double>(0, (sum, e) => sum + e.protein);
+    final totalFat = entries.fold<double>(0, (sum, e) => sum + e.fat);
+
+    return AiryCard(
+      padding: EdgeInsets.fromLTRB(16, 14, 16, hasEntries ? 6 : 14),
+      gradient: tokens.mealPouchGradient(group.mealType.apiValue),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              MealPhotoHeroSlot(
+                group: group,
+                heroTag: entries.length == 1
+                    ? 'meal-sticker-${entries.single.id}'
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.card.withValues(alpha: 0.86),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        entry.mealType.label,
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          group.label,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.card.withValues(alpha: 0.86),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            hasEntries ? '${entries.length} 项' : '餐照',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.inkSecondary,
+                              fontFeatures: AppTheme.tabularNums,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    if (hasEntries)
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: NutritionMath.formatNumber(
+                                group.totalCalories,
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                            TextSpan(
+                              text:
+                                  ' kcal · 碳${NutritionMath.formatNumber(totalCarbs)} 蛋${NutritionMath.formatNumber(totalProtein)} 脂${NutritionMath.formatNumber(totalFat)}',
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w500,
-                          color: tokens.inkSecondary,
+                          fontSize: 12,
+                          color: tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      )
+                    else
+                      Text(
+                        group.photos.isNotEmpty
+                            ? '${group.photos.length} 张餐照贴纸'
+                            : '餐照待核对',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '${NutritionMath.formatNumber(entry.grams)}g',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: tokens.inkMuted,
-                        fontFeatures: AppTheme.tabularNums,
-                      ),
-                    ),
                   ],
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  entry.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.inkPrimary,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '蛋白 ${NutritionMath.formatNumber(entry.protein)}g · 碳水 ${NutritionMath.formatNumber(entry.carbs)}g · 脂肪 ${NutritionMath.formatNumber(entry.fat)}g',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: tokens.inkMuted,
-                    fontFeatures: AppTheme.tabularNums,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                NutritionMath.formatNumber(entry.calories),
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.inkPrimary,
-                  fontFeatures: AppTheme.tabularNums,
-                ),
               ),
-              Text(
-                'kcal',
-                style: TextStyle(fontSize: 10.5, color: tokens.inkMuted),
-              ),
+              const SizedBox(width: 8),
+              MealPhotoCapturePill(date: date, group: group),
             ],
           ),
+          if (hasPending) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, thickness: 1, color: tokens.hairline),
+            const SizedBox(height: 8),
+            MealPendingPhotosNotice(date: date, group: group),
+          ],
+          if (hasEntries) ...[
+            const SizedBox(height: 12),
+            for (final entry in entries) ...[
+              Divider(height: 1, thickness: 1, color: tokens.hairline),
+              InkWell(
+                onTap: () => onTapEntry(entry),
+                borderRadius: BorderRadius.circular(14),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    entry.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${NutritionMath.formatNumber(entry.grams)}g',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: tokens.inkMuted,
+                                    fontFeatures: AppTheme.tabularNums,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '蛋白 ${NutritionMath.formatNumber(entry.protein)}g · 碳水 ${NutritionMath.formatNumber(entry.carbs)}g · 脂肪 ${NutritionMath.formatNumber(entry.fat)}g',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: tokens.inkMuted,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            NutritionMath.formatNumber(entry.calories),
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.inkPrimary,
+                              fontFeatures: AppTheme.tabularNums,
+                            ),
+                          ),
+                          Text(
+                            'kcal',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
