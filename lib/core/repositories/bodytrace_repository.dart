@@ -7,6 +7,8 @@ import '../models/measurement_models.dart';
 import '../models/profile_models.dart';
 import '../models/supplement_models.dart';
 import '../models/trend_models.dart';
+import '../models/workout_models.dart';
+import '../domain/workout_helper.dart';
 import '../network/api_client.dart';
 
 /// Complete HTTP repository strictly aligned with `docs/BodyTrace_API_Reference.md`.
@@ -484,6 +486,101 @@ class BodyTraceRepository {
   Future<UserProfile> saveProfile(UserProfile profile) async {
     final data = await _api.put('/api/v1/profile', data: profile.toPutJson());
     return UserProfile.fromJson(_asMap(_asMap(data)['profile']));
+  }
+
+  Future<WorkoutDashboard> getWorkoutDashboard(
+    String date,
+    String weekStart,
+  ) async {
+    if (BizDate.isFuture(date) ||
+        getWeekRange(
+              weekStart,
+            ).start.compareTo(getWeekRange(BizDate.today()).start) >
+            0) {
+      throw const FormatException('请选择可查看的日期和自然周。');
+    }
+    return WorkoutDashboard.fromJson(
+      _asMap(
+        await _api.get(
+          '/api/v1/workouts',
+          queryParameters: {'date': date, 'weekStart': weekStart},
+        ),
+      ),
+    );
+  }
+
+  Future<List<WorkoutExercise>> getWorkoutExercises() async {
+    final data = _asMap(await _api.get('/api/v1/workouts/exercises'));
+    return (data['exercises'] as List)
+        .cast<WorkoutJson>()
+        .map(WorkoutExercise.fromJson)
+        .toList();
+  }
+
+  Future<WorkoutExercise> createWorkoutExercise(
+    WorkoutExerciseCreatePayload payload,
+    String id,
+  ) async {
+    final data = _asMap(
+      await _api.post('/api/v1/workouts/exercises', data: payload.toJson(id)),
+    );
+    return WorkoutExercise.fromJson(_asMap(data['exercise']));
+  }
+
+  Future<WorkoutExerciseDetail> getWorkoutDetail(String id) async =>
+      WorkoutExerciseDetail.fromJson(
+        _asMap(await _api.get('/api/v1/workouts/exercises/$id')),
+      );
+  Future<WorkoutExercise> patchWorkoutExercise(
+    String id,
+    WorkoutExercisePatchPayload patch,
+  ) async {
+    final data = _asMap(
+      await _api.patch('/api/v1/workouts/exercises/$id', data: patch.fields),
+    );
+    return WorkoutExercise.fromJson(_asMap(data['exercise']));
+  }
+
+  Future<void> deleteWorkoutExercise(String id) async {
+    await _api.delete('/api/v1/workouts/exercises/$id');
+  }
+
+  Future<void> reorderWorkoutExercises(List<String> ids) async {
+    if (ids.isEmpty || ids.length > 200 || ids.toSet().length != ids.length) {
+      throw const FormatException('请选择 1–200 个不同动作排序。');
+    }
+    await _api.post(
+      '/api/v1/workouts/exercises/reorder',
+      data: {'exerciseIds': ids},
+    );
+  }
+
+  Future<WorkoutLogEntry> createWorkoutLog(
+    WorkoutLogCreatePayload payload,
+    String id,
+  ) async {
+    final data = _asMap(
+      await _api.post('/api/v1/workouts/logs', data: payload.toJson(id)),
+    );
+    return WorkoutLogEntry.fromJson(_asMap(data['entry']));
+  }
+
+  Future<WorkoutLogEntry> patchWorkoutLog(
+    String id,
+    int version,
+    WorkoutLogUpdatePayload payload,
+  ) async {
+    final data = _asMap(
+      await _api.patch(
+        '/api/v1/workouts/logs/$id',
+        data: {'version': version, 'log': payload.toJson()},
+      ),
+    );
+    return WorkoutLogEntry.fromJson(_asMap(data['entry']));
+  }
+
+  Future<void> deleteWorkoutLog(String id, int version) async {
+    await _api.delete('/api/v1/workouts/logs/$id', data: {'version': version});
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {

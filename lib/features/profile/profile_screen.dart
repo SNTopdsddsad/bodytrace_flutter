@@ -17,6 +17,7 @@ import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../foods/food_library_screen.dart';
+import '../workouts/workouts_screen.dart';
 
 enum _ProfileView { goals, settings }
 
@@ -309,6 +310,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       MaterialPageRoute<void>(builder: (_) => const FoodLibraryScreen()),
                     ),
                   ),
+                  const Divider(),
+                  _SettingsRow(title: '力量训练', onTap: () => openWorkouts(context)),
                 ],
               ),
             ),
@@ -700,7 +703,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         backgroundColor: tokens.card,
         title: const Text('清空全部历史记录？'),
         content: const Text(
-          '将删除饮食记录、餐次照片、身体指标、补剂服用记录与力量训练打卡。你的个人食物库、补剂配置、每日目标和基础资料会完整保留。',
+          '将删除饮食记录、餐次照片、身体指标、补剂服用记录与力量训练打卡。个人食物库、补剂配置、训练动作清单、每日目标和基础资料会保留。',
         ),
         actions: [
           TextButton(
@@ -729,7 +732,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          '已清空：饮食 ${result.mealEntries} · 指标 ${result.measurements} · 补剂 ${result.supplementIntakes}',
+          '已清空：饮食 ${result.mealEntries} · 指标 ${result.measurements} · 补剂 ${result.supplementIntakes} · 训练 ${result.workoutLogs}',
         ),
       ),
     );

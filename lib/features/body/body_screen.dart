@@ -13,6 +13,7 @@ import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../workouts/workouts_screen.dart';
 
 /// Screen 05 · 身体变化（体重 `wash-sage` / 体脂率 `wash-peach` / 血压 `wash-blue`）.
 class BodyScreen extends ConsumerWidget {
@@ -49,7 +50,7 @@ class BodyScreen extends ConsumerWidget {
         children: [
           Row(
             children: [
-              Column(
+              Expanded(child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -62,8 +63,13 @@ class BodyScreen extends ConsumerWidget {
                     style: TextStyle(fontSize: 12, color: tokens.inkMuted),
                   ),
                 ],
+              )),
+              TextButton(
+                style: TextButton.styleFrom(backgroundColor: tokens.card),
+                onPressed: () => openWorkouts(context),
+                child: const Text('力量训练'),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               GestureDetector(
                 onTap: () => _openPrecisionSheet(context, ref, state.today),
                 child: Container(

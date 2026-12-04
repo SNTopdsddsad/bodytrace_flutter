@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -12,6 +13,9 @@ import '../ai/deepseek_client.dart';
 import '../ai/nutrition_drafts.dart';
 import '../domain/reference_food_helper.dart';
 import '../domain/supplement_helper.dart';
+import '../domain/workout_helper.dart';
+import '../models/workout_models.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import '../models/trend_models.dart';
 import '../media/sticker_cache_store.dart';
 import '../models/auth_models.dart';
@@ -28,6 +32,8 @@ import '../repositories/bodytrace_repository.dart';
 part 'ai_actions.dart';
 part 'supplement_library_actions.dart';
 part 'trends_actions.dart';
+part 'workout_actions.dart';
+part 'demo_workouts.dart';
 part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
 part 'meal_photo_actions.dart';
@@ -63,6 +69,8 @@ class BodyTraceState {
     this.busy = false,
     this.supplementWriteBusy = false,
     this.trendsRevision = 0,
+    this.workoutRevision = 0,
+    this.workoutWriteBusy = false,
     this.foods = const [],
     this.recentFoods = const [],
     this.foodsLoaded = false,
@@ -94,6 +102,8 @@ class BodyTraceState {
   final bool busy;
   final bool supplementWriteBusy;
   final int trendsRevision;
+  final int workoutRevision;
+  final bool workoutWriteBusy;
   final List<FoodItem> foods;
   final List<FoodItem> recentFoods;
   final bool foodsLoaded;
@@ -138,6 +148,8 @@ class BodyTraceState {
     bool? busy,
     bool? supplementWriteBusy,
     int? trendsRevision,
+    int? workoutRevision,
+    bool? workoutWriteBusy,
     List<FoodItem>? foods,
     List<FoodItem>? recentFoods,
     bool? foodsLoaded,
@@ -175,6 +187,8 @@ class BodyTraceState {
       busy: busy ?? this.busy,
       supplementWriteBusy: supplementWriteBusy ?? this.supplementWriteBusy,
       trendsRevision: trendsRevision ?? this.trendsRevision,
+      workoutRevision: workoutRevision ?? this.workoutRevision,
+      workoutWriteBusy: workoutWriteBusy ?? this.workoutWriteBusy,
       foods: foods ?? this.foods,
       recentFoods: recentFoods ?? this.recentFoods,
       foodsLoaded: foodsLoaded ?? this.foodsLoaded,
@@ -269,6 +283,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   bool _clearingRecords = false;
   final _demoDays = <String, DailySummary>{};
   final _demoIntakes = <String, SupplementIntake>{};
+  final _demoWorkouts = _DemoWorkouts();
+  _PendingExercise? _pendingWorkoutExercise;
+  final _pendingWorkoutLogs = <(String,String),_PendingWorkoutLog>{};
+  final _uncertainExerciseFields = <String,Set<String>>{};
+  int _workoutLogGeneration = 0;
+  int get workoutLogGeneration => _workoutLogGeneration;
   PendingSupplementCreate? _pendingCreate;
   final _uncertainSupplementFields = <String, Set<String>>{};
   final _pendingAsNeeded = <(String, String), ({String requestId, double quantity})>{};
@@ -308,6 +328,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _demoIntakes.clear();
     _clearingRecords = false;
     _resetSupplementWrites();
+    _resetWorkoutSession();
     _api.setBearerToken(null);
     DebugLogStore.instance.clear();
     final today = BizDate.today();
@@ -475,6 +496,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (!_currentSession(epoch)) return;
     _resetAiMemory();
     _resetSupplementWrites();
+    _resetWorkoutSession();
     await _restoreAiConfig(session.user.id, epoch);
     if (!_currentSession(epoch)) return;
     _endPhotoSession();
@@ -504,8 +526,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _sessionEpoch++;
     _clearingRecords = false;
     _resetSupplementWrites();
+    _resetWorkoutSession();
     _api.setBearerToken(null);
     final today = BizDate.today();
+    _demoWorkouts.seed(today);
     final fixtures = _DemoFixtures.build(today);
     _demoDays.clear();
     _demoIntakes.clear();
@@ -1293,6 +1317,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   Future<ClearRecordsResult> clearAllRecords() async {
     if (_clearingRecords ||
+        state.workoutWriteBusy ||
         state.supplementWriteBusy ||
         state.foodWriteBusy ||
         state.mealCopyBusy ||
@@ -1342,10 +1367,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         mealPhotos: meals.expand((meal) => meal.photos).length,
         measurements: state.measurements?.entries.length ?? 0,
         supplementIntakes: _demoIntakes.length,
-        workoutLogs: 0,
+        workoutLogs: _demoWorkouts.logs.length,
       );
       _demoDays.clear();
       _demoIntakes.clear();
+      _demoWorkouts.logs.clear();
+      _discardWorkoutHistory();
       _clearIntakeRequests();
       _invalidateTrends();
       final dash = state.supplements;
@@ -1375,7 +1402,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final ClearRecordsResult result;
     try {
       result = await _repo.clearAllRecords();
-      if (_currentSession(session)) _invalidateTrends();
+      if (_currentSession(session)) {
+        _invalidateTrends();
+        _discardWorkoutHistory();
+      }
     } catch (error) {
       final status = error is ApiException ? error.statusCode : null;
       if (!_currentSession(session) ||
@@ -1383,6 +1413,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         rethrow;
       }
       _invalidateTrends();
+      _discardWorkoutHistory();
       await refreshAll();
       throw const ApiException(message: '清空结果待核对，请查看最新记录。');
     }

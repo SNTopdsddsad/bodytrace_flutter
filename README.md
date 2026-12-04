@@ -147,6 +147,8 @@ node test_driver/slice_b_web.mjs
 
 切片 D1 使用 `integration_test/slice_d1_device_test.dart`，沿用同版本号测试包与日常包恢复流程。脚本使用内存 Demo 账号，覆盖模板与分时建库、按需打卡与撤销、暂停恢复、保留历史快照、月历和趋势选日。
 
+力量训练入口位于「身体变化」和「档案与设置」。在「周复盘」选择过去的日期即可补录，动作详情可切换单次总容量与最大重量走势。D2 真机脚本为 `integration_test/slice_d2_device_test.dart`，默认使用隔离 Demo。已登录专用测试账号时，可在构建测试包时加入 `--dart-define=BODYTRACE_E2E_WRITE=true` 验证正式接口，脚本按本轮创建的动作和记录清理测试数据。
+
 ## 后续阶段规划
 
 - **阶段 3（iOS 付费体验打磨）**：接入 `health`（Apple HealthKit / Android Health Connect）、`home_widget`（iOS WidgetKit 桌面与锁屏小组件）和 `purchases_flutter`（RevenueCat Apple IAP 订阅）。
