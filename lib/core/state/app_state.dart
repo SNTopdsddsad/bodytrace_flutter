@@ -11,6 +11,8 @@ import '../ai/deepseek_config.dart';
 import '../ai/deepseek_client.dart';
 import '../ai/nutrition_drafts.dart';
 import '../domain/reference_food_helper.dart';
+import '../domain/supplement_helper.dart';
+import '../models/trend_models.dart';
 import '../media/sticker_cache_store.dart';
 import '../models/auth_models.dart';
 import '../models/meal_models.dart';
@@ -24,6 +26,8 @@ import '../repositories/auth_repository.dart';
 import '../repositories/bodytrace_repository.dart';
 
 part 'ai_actions.dart';
+part 'supplement_library_actions.dart';
+part 'trends_actions.dart';
 part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
 part 'meal_photo_actions.dart';
@@ -58,6 +62,7 @@ class BodyTraceState {
     this.deepSeekKeyConfigured = false,
     this.busy = false,
     this.supplementWriteBusy = false,
+    this.trendsRevision = 0,
     this.foods = const [],
     this.recentFoods = const [],
     this.foodsLoaded = false,
@@ -88,6 +93,7 @@ class BodyTraceState {
   final bool deepSeekKeyConfigured;
   final bool busy;
   final bool supplementWriteBusy;
+  final int trendsRevision;
   final List<FoodItem> foods;
   final List<FoodItem> recentFoods;
   final bool foodsLoaded;
@@ -131,6 +137,7 @@ class BodyTraceState {
     bool? deepSeekKeyConfigured,
     bool? busy,
     bool? supplementWriteBusy,
+    int? trendsRevision,
     List<FoodItem>? foods,
     List<FoodItem>? recentFoods,
     bool? foodsLoaded,
@@ -167,6 +174,7 @@ class BodyTraceState {
           deepSeekKeyConfigured ?? this.deepSeekKeyConfigured,
       busy: busy ?? this.busy,
       supplementWriteBusy: supplementWriteBusy ?? this.supplementWriteBusy,
+      trendsRevision: trendsRevision ?? this.trendsRevision,
       foods: foods ?? this.foods,
       recentFoods: recentFoods ?? this.recentFoods,
       foodsLoaded: foodsLoaded ?? this.foodsLoaded,
@@ -260,6 +268,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   int _recentsLoad = 0;
   bool _clearingRecords = false;
   final _demoDays = <String, DailySummary>{};
+  final _demoIntakes = <String, SupplementIntake>{};
+  PendingSupplementCreate? _pendingCreate;
+  final _uncertainSupplementFields = <String, Set<String>>{};
+  final _pendingAsNeeded = <(String, String), ({String requestId, double quantity})>{};
+  int get sessionGeneration => _sessionEpoch;
+  void _invalidateTrends() =>
+      state = state.copyWith(trendsRevision: state.trendsRevision + 1);
   // Only the controller's library (including its food and reuse actions) writes state.
   BodyTraceState get _data => state;
   set _data(BodyTraceState value) => state = value;
@@ -290,6 +305,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _endPhotoSession();
     _sessionEpoch++;
     _demoDays.clear();
+    _demoIntakes.clear();
     _clearingRecords = false;
     _resetSupplementWrites();
     _api.setBearerToken(null);
@@ -306,7 +322,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<void> bootstrap() async {
-    final session = _sessionEpoch;
+    var session = _sessionEpoch;
     _prefs ??= await AppPreferences.create();
     if (!_currentSession(session)) return;
     final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
@@ -350,6 +366,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         _resetSession();
         await _changeAuthStorage(_deleteSessionKeys);
         return;
+      }
+      if (state.user != null && state.user!.id != user.id) {
+        _resetSession(baseUrl: baseUrl);
+        session = _sessionEpoch;
+        _api.setBearerToken(token);
       }
       final pending = await _recoverPendingMealPhotos(baseUrl, user.id);
       if (!_currentSession(session)) return;
@@ -453,6 +474,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     });
     if (!_currentSession(epoch)) return;
     _resetAiMemory();
+    _resetSupplementWrites();
     await _restoreAiConfig(session.user.id, epoch);
     if (!_currentSession(epoch)) return;
     _endPhotoSession();
@@ -486,10 +508,45 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final today = BizDate.today();
     final fixtures = _DemoFixtures.build(today);
     _demoDays.clear();
+    _demoIntakes.clear();
+    for (final entry in fixtures.supplements.windowIntakes) {
+      _demoIntakes[entry.id] = entry;
+    }
     for (final offset in [0, -1, -2, -7]) {
       final date = BizDate.shift(today, offset);
       _demoDays[date] = _DemoFixtures._summaryFor(date, fixtures.goals, isToday: offset == 0);
     }
+    final zeroDate = BizDate.shift(today, -6);
+    final empty = _emptyMealSummary(zeroDate, fixtures.goals);
+    _demoDays[zeroDate] = DailySummary(
+      date: zeroDate,
+      goals: empty.goals,
+      totals: MacroTotals.zero,
+      byMeal: [
+        for (final g in empty.byMeal)
+          if (g.mealType == MealType.snack)
+            MealGroup(
+              mealType: g.mealType,
+              label: g.label,
+              photos: const [],
+              entries: [
+                MealEntry(
+                  id: 'demo-water',
+                  date: zeroDate,
+                  mealType: g.mealType,
+                  name: '白水',
+                  grams: 250,
+                  calories: 0,
+                  protein: 0,
+                  carbs: 0,
+                  fat: 0,
+                ),
+              ],
+            )
+          else
+            g,
+      ],
+    );
     state = BodyTraceState(
       baseUrl: state.baseUrl,
       mode: AppSessionMode.demo,
@@ -510,7 +567,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       recentMeals: _demoMealHistory(today, _demoDays, _demoFoods),
       recentMealsDate: today,
       measurements: fixtures.measurements,
-      supplements: fixtures.supplements,
+      supplements: _demoSupplementDashboard(
+        today,
+        today,
+        fixtures.supplements.supplements,
+      ),
       goals: fixtures.goals,
       profile: fixtures.profile,
       busy: false,
@@ -582,7 +643,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         summary: _demoDays[ymd] ?? _emptyMealSummary(ymd, state.goals),
         supplements: state.supplements?.date == ymd
             ? state.supplements
-            : _DemoFixtures._supplementsFor(ymd, state.today),
+            : _demoSupplementDashboard(
+                ymd,
+                state.today,
+                state.supplements!.supplements,
+              ),
         recentMeals: _demoMealHistory(ymd, _demoDays, state.foods),
         recentMealsDate: ymd,
         recentMealsError: null,
@@ -637,13 +702,16 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   ) async {
     final session = _sessionEpoch;
     try {
-      return await request;
+      final entry = await request;
+      if (_currentSession(session)) _invalidateTrends();
+      return entry;
     } on ApiException catch (error) {
       final status = error.statusCode;
       if (!_currentSession(session) ||
           (status != null && status != 408 && status < 500)) {
         rethrow;
       }
+      _invalidateTrends();
       if (state.selectedDate == date) {
         _mealWriteRevision++;
         await _refreshAfterMealWrite(date, session, _dateEpoch, '记餐结果待确认');
@@ -740,6 +808,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         entryId: entry.id,
         grams: nextGrams,
       );
+      if (_currentSession(session)) _invalidateTrends();
       if (!_currentDay(session, day) || entry.date != state.selectedDate) {
         return updated;
       }
@@ -757,6 +826,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final date = state.selectedDate;
     if (!state.isDemo) {
       await _repo.deleteMeal(entryId);
+      if (_currentSession(session)) _invalidateTrends();
       if (!_currentDay(session, day)) return;
     }
     _applyMealChange(entryId, null);
@@ -792,6 +862,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   void _applyMealChange(String id, MealEntry? saved) {
     _mealWriteRevision++;
+    if (state.isDemo) _invalidateTrends();
     final current = state.summary;
     if (current == null || current.date != state.selectedDate) return;
     final nextGroups = <MealGroup>[];
@@ -930,10 +1001,17 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   void _resetSupplementWrites() {
     _activeSupplementWrite = null;
-    _supplementRequestIds.clear();
+    _pendingCreate = null;
+    _uncertainSupplementFields.clear();
+    _clearIntakeRequests();
     if (state.supplementWriteBusy) {
       state = state.copyWith(supplementWriteBusy: false);
     }
+  }
+
+  void _clearIntakeRequests() {
+    _supplementRequestIds.clear();
+    _pendingAsNeeded.clear();
   }
 
   Future<void> _writeSupplementDay(
@@ -942,7 +1020,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     Future<List<SupplementIntake>> Function(List<String> ids) send, {
     SupplementIntake? removed,
   }) async {
-    if (_activeSupplementWrite != null ||
+    if (_clearingRecords ||
+        _activeSupplementWrite != null ||
         !state.isAuthenticated ||
         date != state.selectedDate ||
         state.supplements?.date != date ||
@@ -968,6 +1047,20 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         _supplementRequestIds.remove((date, removed.slot, removed.supplementId, removed.quantity));
       }
 
+      if (state.isDemo) {
+        if (removed != null) _demoIntakes.remove(removed.id);
+        for (final entry in added) {
+          _demoIntakes[entry.id] = entry;
+        }
+        state = state.copyWith(
+          supplements: _demoSupplementDashboard(
+            state.selectedDate,
+            state.today,
+            state.supplements!.supplements,
+          ),
+        );
+        return;
+      }
       if (!_currentDay(session, day)) return;
       final current = state.supplements!;
       final addedIds = added.map((entry) => entry.id).toSet();
@@ -1199,7 +1292,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
-    if (_clearingRecords || state.foodWriteBusy || state.mealCopyBusy || _conversation.writing) {
+    if (_clearingRecords ||
+        state.supplementWriteBusy ||
+        state.foodWriteBusy ||
+        state.mealCopyBusy ||
+        _conversation.writing) {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
     final epoch = _sessionEpoch;
@@ -1244,10 +1341,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         mealEntries: meals.expand((meal) => meal.entries).length,
         mealPhotos: meals.expand((meal) => meal.photos).length,
         measurements: state.measurements?.entries.length ?? 0,
-        supplementIntakes: state.supplements?.intakes.length ?? 0,
+        supplementIntakes: _demoIntakes.length,
         workoutLogs: 0,
       );
       _demoDays.clear();
+      _demoIntakes.clear();
+      _clearIntakeRequests();
+      _invalidateTrends();
       final dash = state.supplements;
       final meas = state.measurements;
       state = state.copyWith(
@@ -1264,7 +1364,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
                 const [],
                 targetWeightKg: state.profile.targetWeightKg,
               ),
-        supplements: dash == null ? null : _withSupplementIntakes(dash, const []),
+        supplements: dash == null
+            ? null
+            : _demoSupplementDashboard(dash.date, dash.today, dash.supplements),
       );
       return result;
     }
@@ -1273,12 +1375,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final ClearRecordsResult result;
     try {
       result = await _repo.clearAllRecords();
+      if (_currentSession(session)) _invalidateTrends();
     } catch (error) {
       final status = error is ApiException ? error.statusCode : null;
       if (!_currentSession(session) ||
           (status != null && status < 500 && status != 408)) {
         rethrow;
       }
+      _invalidateTrends();
       await refreshAll();
       throw const ApiException(message: '清空结果待核对，请查看最新记录。');
     }
@@ -1289,7 +1393,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       _mealWriteRevision++;
       state = state.copyWith(summary: null, recentFoods: const [], recentMeals: const [],
           recentMealsDate: null, recentMealsError: null, uncertainMealCopy: null);
-      _resetSupplementWrites();
+      _clearIntakeRequests();
       await Future.wait([refreshAll(), _readRecentFoods(session).catchError((Object _) {})]);
     }
     return result;
@@ -1755,7 +1859,22 @@ class _DemoFixtures {
       today: today,
       supplements: items,
       intakes: intakes,
-      windowIntakes: intakes,
+      windowIntakes: [
+        ...intakes,
+        for (final day in recentDays.where((d) => d.date != date))
+          for (final item in items.take(day.completed))
+            SupplementIntake(
+              id: 'demo-${day.date}-${item.id}',
+              supplementId: item.id,
+              date: day.date,
+              slot: item.schedule.first.slot,
+              name: item.name,
+              quantity: item.schedule.first.quantity,
+              unit: item.unit,
+              spec: item.spec,
+              version: 1,
+            ),
+      ],
       recentDays: recentDays,
     );
   }

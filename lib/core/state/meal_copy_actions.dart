@@ -109,6 +109,7 @@ extension MealCopyActions on BodyTraceController {
         return false;
       }
       if (!_currentSession(session)) return false;
+      _invalidateTrends();
       _data = _data.copyWith(uncertainMealCopy: null);
       if (!_currentDay(session, day)) {
         // 用户已切走又切回。新发读取，避免较早的当日加载漏掉这次复制。

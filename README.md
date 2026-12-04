@@ -26,7 +26,8 @@ bodytrace_flutter/
 │       ├── capture/                 # 相机预览、查库记餐、历史复用与手动快照
 │       ├── foods/                   # 个人食物管理、参考库搜索与份量确认
 │       ├── body/                    # 05 身体变化（体重/体脂率/血压，缺失日折线断开不补零）
-│       ├── supplements/             # 06 每日补剂（今日打卡/一键批次打完/14 天点阵月历/临时服用）
+│       ├── supplements/             # 06 每日补剂（时段与按需打卡/补剂库/14 与 30 天点阵）
+│       ├── trends/                  # 饮食趋势（7 / 30 / 90 天及当日回看）
 │       └── profile/                 # 07 我的与目标 & 08 档案与设置（本机 DeepSeek Key / 清空记录）
 └── test/                            # 接口契约、时区/营养计算与全流程 Widget 测试
 ```
@@ -143,6 +144,8 @@ node test_driver/slice_b_web.mjs
 输入餐食后可追问、调整克数和每 100g 营养值，核对后再单条或批量记餐。遇到「食物保存待核对」先查看个人库，遇到「记餐结果待核对」先查看原日期和餐次的日记。新建或编辑自定义食物时，「AI 帮填」只回填等待期间未手改的栏位。演示模式使用本机示例，无需密钥。详见[切片 C 开发与验收标准](docs/phase2_slice_c_deepseek_ai_estimation.md)。
 
 切片 C 的 PYB110 脚本为 `integration_test/slice_c_device_test.dart`，沿用上面的同版本覆盖安装与恢复步骤。默认仅运行本机演示。在手机登录并配置 Key 后，加 `--dart-define=BODYTRACE_E2E_LIVE=true` 可验证官方探测、估算、追问和帮填。专用测试账号可再加 `--dart-define=BODYTRACE_E2E_WRITE=true` 验证四种记餐路径，脚本按本轮唯一名称清理测试条目。
+
+切片 D1 使用 `integration_test/slice_d1_device_test.dart`，沿用同版本号测试包与日常包恢复流程。脚本使用内存 Demo 账号，覆盖模板与分时建库、按需打卡与撤销、暂停恢复、保留历史快照、月历和趋势选日。
 
 ## 后续阶段规划
 

@@ -3,17 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/domain/supplement_helper.dart';
+import 'supplement_editor_sheet.dart';
+import 'supplement_habit_matrix.dart';
 import '../../core/models/supplement_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
-import '../../core/widgets/open_air_stat.dart';
+
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 
-enum _SupplementsView { today, calendar }
+enum _SupplementsView { today, library, calendar }
 
 /// Screen 06 · 每日补剂（`wash-yellow`）.
 class SupplementsScreen extends ConsumerStatefulWidget {
@@ -85,11 +88,14 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
               ? dash.recentDays.sublist(dash.recentDays.length - 7)
               : dash.recentDays);
 
-    final adhocIntakes =
-        dash?.intakes
-            .where((i) => i.isAdhoc || i.supplementId == null)
+    final ctrl = ref.read(bodyTraceControllerProvider.notifier);
+    final library = _view == _SupplementsView.library;
+    final asNeeded =
+        dash?.supplements
+            .where((s) => s.isActive && s.mode == SupplementMode.asNeeded)
             .toList() ??
-        const [];
+        [];
+    final logs = dash?.intakes ?? const <SupplementIntake>[];
 
     return RefreshIndicator(
       color: tokens.charcoal,
@@ -117,7 +123,9 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
               const Spacer(),
               GestureDetector(
                 onTap: canWrite
-                    ? () => _openAdhocSheet(context, date, dayLabel)
+                    ? () => library
+                          ? showSupplementEditor(context)
+                          : _openAdhocSheet(context, date, dayLabel)
                     : null,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -125,16 +133,16 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: tokens.card,
+                    color: library ? tokens.charcoal : tokens.card,
                     borderRadius: BorderRadius.circular(999),
                     boxShadow: BodyTraceTokens.airyCardShadow,
                   ),
                   child: Text(
-                    '+ 临时服用',
+                    library ? '+ 新建补剂' : '+ 临时服用',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
+                      color: library ? tokens.inkOnDark : tokens.inkPrimary,
                     ),
                   ),
                 ),
@@ -149,6 +157,7 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
               onChanged: (next) => setState(() => _view = next),
               items: [
                 (_SupplementsView.today, dayLabel),
+                (_SupplementsView.library, '补剂库'),
                 (_SupplementsView.calendar, '习惯月历'),
               ],
             ),
@@ -158,10 +167,10 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
           Center(
             child: Column(
               children: [
-                const StickerHero(
+                StickerHero(
                   assetPath: StickerAssets.supplements,
                   size: 114,
-                  sparkleColor: Color(0x88D9B55B),
+                  sparkleColor: tokens.honey,
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -298,118 +307,149 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                 const SizedBox(height: 12),
               ],
 
-            if (adhocIntakes.isNotEmpty) ...[
+            if (asNeeded.isNotEmpty)
               AiryCard(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '临时服用',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkSecondary,
-                      ),
+                      '按需常备',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 8),
-                    for (var i = 0; i < adhocIntakes.length; i++) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.check_circle_rounded,
-                              size: 18,
-                              color: tokens.honey,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                '${adhocIntakes[i].name} · ${NutritionMath.formatNumber(adhocIntakes[i].quantity)}${adhocIntakes[i].unit}',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: tokens.inkPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
+                    ...asNeeded.map((s) {
+                      final retry = ctrl.hasPendingAsNeeded(s.id, date);
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(s.name),
+                        subtitle: Text(
+                          '${formatSupplementDose(s.defaultQuantity, s.unit, s.spec)} · 已服 ${logs.where((e) => e.supplementId == s.id).length} 次',
+                        ),
+                        trailing: TextButton(
+                          onPressed: canWrite
+                              ? () => _submit(
+                                  () => ctrl.recordAsNeeded(
+                                    s,
+                                    date,
+                                    retry: retry,
+                                  ),
+                                )
+                              : null,
+                          child: Text(retry ? '重试上次' : '+ 记一次'),
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+              ),
+            if (logs.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              AiryCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '服用记录',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    for (final e in logs)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(e.name),
+                        subtitle: Text(
+                          '${e.slot.label} · ${formatSupplementDose(e.quantity, e.unit, e.spec)}',
+                        ),
+                        trailing: TextButton(
+                          onPressed: canWrite
+                              ? () =>
+                                    _submit(() => ctrl.undoSupplementIntake(e))
+                              : null,
+                          child: const Text('撤销'),
                         ),
                       ),
-                      if (i < adhocIntakes.length - 1) const Divider(),
-                    ],
                   ],
                 ),
               ),
             ],
-          ] else ...[
-            // Habit calendar view
-            AiryCard(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '近 14 天服用规律点阵',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
+          ] else if (dash != null && library) ...[
+            if (dash.supplements.isEmpty)
+              AiryCard(
+                child: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final p in supplementTemplates)
+                      ActionChip(
+                        label: Text(p.name),
+                        side: BorderSide.none,
+                        onPressed: () =>
+                            showSupplementEditor(context, template: p),
+                      ),
+                  ],
+                ),
+              ),
+            for (final group in ['常规计划', '按需常备', '已暂停'])
+              if (dash.supplements.any((s) => _group(s) == group))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: AiryCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          group,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        for (final s in dash.supplements.where(
+                          (s) => _group(s) == group,
+                        ))
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(s.name),
+                            subtitle: Text(
+                              [
+                                formatSupplementDose(
+                                  s.defaultQuantity,
+                                  s.unit,
+                                  s.spec,
+                                ),
+                                if (s.mode == SupplementMode.scheduled) ...[
+                                  s.schedule
+                                      .map((e) => e.slot.label)
+                                      .join(' · '),
+                                  formatWeekdaysLabel(s.weekdays),
+                                ],
+                              ].join('\n'),
+                            ),
+                            onTap: canWrite
+                                ? () => showSupplementEditor(context, item: s)
+                                : null,
+                            trailing: TextButton(
+                              onPressed: canWrite
+                                  ? () => _submit(
+                                      () => ctrl.setSupplementPaused(
+                                        s,
+                                        s.isActive,
+                                      ),
+                                    )
+                                  : null,
+                              child: Text(s.isActive ? '暂停' : '恢复'),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: dash?.recentDays.length ?? 0,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 7,
-                          mainAxisSpacing: 12,
-                          crossAxisSpacing: 8,
-                        ),
-                    itemBuilder: (_, index) {
-                      final day = dash!.recentDays[index];
-                      final numDay = BizDate.parse(day.date).day;
-                      final bg = day.isFullyDone
-                          ? tokens.honey
-                          : day.isPartial
-                          ? tokens.honey.withValues(alpha: 0.35)
-                          : tokens.pill;
-                      return Container(
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: bg,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Text(
-                          '$numDay',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: day.isFullyDone
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: day.isFullyDone
-                                ? tokens.inkPrimary
-                                : tokens.inkSecondary,
-                            fontFeatures: AppTheme.tabularNums,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            const TipsCard(
-              body: '满金色代表当日计划补剂全部服完，浅金色代表部分完成。漏服一两天没关系，按自己的生活节奏继续即可。',
-            ),
-          ],
+                ),
+          ] else if (dash != null)
+            SupplementHabitMatrix(dashboard: dash),
         ],
       ),
     );
   }
+
+  String _group(SupplementItem s) => !s.isActive
+      ? '已暂停'
+      : s.mode == SupplementMode.asNeeded
+      ? '按需常备'
+      : '常规计划';
 
   Future<void> _submit(Future<void> Function() save) async {
     try {
@@ -616,7 +656,7 @@ class _SupplementSlotCard extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                supp.name,
+                                existing?.name ?? supp.name,
                                 style: TextStyle(
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.w500,
@@ -628,9 +668,13 @@ class _SupplementSlotCard extends StatelessWidget {
                                       : null,
                                 ),
                               ),
-                              if (supp.spec != null && supp.spec!.isNotEmpty)
+                              if ((existing == null ? supp.spec : existing.spec)
+                                      ?.isNotEmpty ==
+                                  true)
                                 Text(
-                                  supp.spec!,
+                                  (existing == null
+                                      ? supp.spec
+                                      : existing.spec)!,
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: tokens.inkMuted,
@@ -640,7 +684,7 @@ class _SupplementSlotCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '${NutritionMath.formatNumber(qty)} ${supp.unit}',
+                          '${formatQuantity(existing?.quantity ?? qty)} ${existing?.unit ?? supp.unit}',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w500,

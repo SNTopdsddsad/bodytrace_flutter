@@ -13,6 +13,7 @@ import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../capture/meal_reuse_panel.dart';
 import '../capture/quick_capture_screen.dart';
+import '../trends/diet_trends_screen.dart';
 import 'meal_detail_screen.dart';
 import 'meal_photo_card.dart';
 
@@ -140,6 +141,14 @@ class JournalScreen extends ConsumerWidget {
                 ],
               ),
               const Spacer(),
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const DietTrendsScreen(),
+                  ),
+                ),
+                child: const Text('趋势'),
+              ),
               GestureDetector(
                 onTap: isToday
                     ? null

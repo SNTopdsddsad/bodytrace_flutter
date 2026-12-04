@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum SupplementSlot {
   morningEmpty('morningEmpty', '晨起空腹'),
   breakfast('breakfast', '随早餐'),
@@ -152,6 +154,105 @@ class SupplementIntake {
       isAdhoc: json['isAdhoc'] == true,
       version: (json['version'] as num?)?.toInt() ?? 1,
     );
+  }
+}
+
+class SupplementCreatePayload {
+  const SupplementCreatePayload({
+    required this.name,
+    required this.defaultQuantity,
+    required this.unit,
+    required this.mode,
+    this.status = 'active',
+    this.schedule = const [],
+    this.weekdays,
+    this.spec,
+    this.note,
+  });
+  final String name, unit, status;
+  final String? spec, note;
+  final double defaultQuantity;
+  final SupplementMode mode;
+  final List<SupplementScheduleItem> schedule;
+  final List<int>? weekdays;
+
+  factory SupplementCreatePayload.fromItem(SupplementItem item) =>
+      SupplementCreatePayload(
+        name: item.name,
+        defaultQuantity: item.defaultQuantity,
+        unit: item.unit,
+        mode: item.mode,
+        status: item.status,
+        spec: item.spec,
+        note: item.note,
+        schedule: item.schedule,
+        weekdays: item.weekdays,
+      );
+
+  Map<String, dynamic> toJson({String? requestId}) {
+    double quantity(double q) {
+      if (!q.isFinite ||
+          q < 0.01 ||
+          q > 100 ||
+          (q * 100 - (q * 100).round()).abs() > 1e-6) {
+        throw const FormatException('份数须为 0.01–100，最多两位小数。');
+      }
+      return (q * 100).round() / 100;
+    }
+
+    String? shortText(String? raw, int max) {
+      final value = raw?.trim() ?? '';
+      if (value.length > max) throw FormatException('文字不能超过 $max 字。');
+      return value.isEmpty ? null : value;
+    }
+
+    final title = shortText(name, 80), measure = shortText(unit, 16);
+    if (title == null || measure == null) {
+      throw const FormatException('请填写名称和单位。');
+    }
+    if (status != 'active' && status != 'paused') {
+      throw const FormatException('补剂状态无效。');
+    }
+    final slots = <SupplementSlot, double>{};
+    final days = <int>{};
+    if (mode == SupplementMode.scheduled) {
+      for (final entry in schedule) {
+        slots.putIfAbsent(entry.slot, () => quantity(entry.quantity));
+      }
+      if (slots.isEmpty) throw const FormatException('常规计划至少需要一个时段。');
+      days.addAll(weekdays ?? []);
+      if (days.any((d) => d < 0 || d > 6)) throw const FormatException('星期无效。');
+    }
+    return {
+      'requestId': ?requestId,
+      'name': title,
+      'defaultQuantity': quantity(defaultQuantity),
+      'unit': measure,
+      'spec': shortText(spec, 80),
+      'mode': mode.apiValue,
+      'status': status,
+      'schedule': [
+        for (final slot in SupplementSlot.values)
+          if (slots.containsKey(slot))
+            {'slot': slot.apiValue, 'quantity': slots[slot]},
+      ],
+      'weekdays': days.isEmpty || days.length == 7
+          ? null
+          : (days.toList()..sort()),
+      'note': shortText(note, 200),
+    };
+  }
+
+  Map<String, dynamic> changesFrom(SupplementCreatePayload original) {
+    final before = original.toJson(), after = toJson();
+    final changes = {
+      for (final e in after.entries)
+        if (jsonEncode(before[e.key]) != jsonEncode(e.value)) e.key: e.value,
+    };
+    if (changes['mode'] == SupplementMode.asNeeded.apiValue) {
+      changes.addAll({'schedule': [], 'weekdays': null});
+    }
+    return changes;
   }
 }
 

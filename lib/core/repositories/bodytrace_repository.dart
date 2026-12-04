@@ -6,6 +6,7 @@ import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
 import '../models/profile_models.dart';
 import '../models/supplement_models.dart';
+import '../models/trend_models.dart';
 import '../network/api_client.dart';
 
 /// Complete HTTP repository strictly aligned with `docs/BodyTrace_API_Reference.md`.
@@ -335,6 +336,38 @@ class BodyTraceRepository {
   // ---------------------------------------------------------------------------
   // Supplements
   // ---------------------------------------------------------------------------
+
+  Future<SupplementItem> createSupplement(
+    SupplementCreatePayload payload,
+    String requestId,
+  ) async {
+    final data = await _api.post(
+      '/api/v1/supplements',
+      data: payload.toJson(requestId: requestId),
+    );
+    return SupplementItem.fromJson(_asMap(_asMap(data)['supplement']));
+  }
+
+  Future<SupplementItem> updateSupplement(
+    String id,
+    Map<String, dynamic> changes,
+  ) async {
+    if (changes.isEmpty) throw const FormatException('至少修改一项内容。');
+    final data = await _api.patch('/api/v1/supplements/$id', data: changes);
+    return SupplementItem.fromJson(_asMap(_asMap(data)['supplement']));
+  }
+
+  Future<void> deleteSupplement(String id) async {
+    await _api.delete('/api/v1/supplements/$id');
+  }
+
+  Future<DietTrendsResponse> getTrends({int days = 30}) async {
+    final data = await _api.get(
+      '/api/v1/trends',
+      queryParameters: {'days': days},
+    );
+    return DietTrendsResponse.fromJson(_asMap(data));
+  }
 
   Future<SupplementDashboard> getSupplements(String date) async {
     final data = await _api.get(
