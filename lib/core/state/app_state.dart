@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/app_config.dart';
+import '../ai/deepseek_config.dart';
+import '../ai/deepseek_client.dart';
+import '../ai/nutrition_drafts.dart';
 import '../domain/reference_food_helper.dart';
 import '../media/sticker_cache_store.dart';
 import '../models/auth_models.dart';
@@ -20,6 +23,7 @@ import '../network/secure_store.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/bodytrace_repository.dart';
 
+part 'ai_actions.dart';
 part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
 part 'meal_photo_actions.dart';
@@ -204,6 +208,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     required SecureKeyValueStore secureStore,
     AppPreferences? prefs,
     BodyTraceApiClient? apiClient,
+    DeepSeekClient? aiClient,
     StickerCacheStore? stickerCache,
     bool autoBootstrap = true,
   })  : _secureStore = secureStore,
@@ -220,6 +225,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
             today: BizDate.today(),
           ),
         ) {
+    _aiClient = aiClient ?? DeepSeekClient();
     _api = apiClient ?? BodyTraceApiClient(baseUrl: state.baseUrl);
     _api.onUnauthorized = _handleUnauthorized;
     _authRepo = AuthRepository(_api);
@@ -230,6 +236,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   final SecureKeyValueStore _secureStore;
+  late final DeepSeekClient _aiClient;
+  DeepSeekConfig? _aiConfig;
+  final _aiRequests = <CancelToken>{};
+  AiConversation _conversation = AiConversation();
+  bool _legacyAiKey = false;
   final StickerCacheStore _stickerCache;
   final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
@@ -260,6 +271,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   @override
   void dispose() {
+    _resetAiMemory();
+    _aiClient.close();
     _invalidatePhotoWork();
     unawaited(_stickerWrites.close());
     super.dispose();
@@ -273,6 +286,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   void _resetSession({String? baseUrl, String? message}) {
+    _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
     _demoDays.clear();
@@ -287,7 +301,6 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       baseUrl: baseUrl ?? state.baseUrl,
       today: today,
       selectedDate: today,
-      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       errorMessage: message,
     );
   }
@@ -304,7 +317,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         : AppConfig.defaultBaseUrl();
     _api.setBaseUrl(baseUrl);
 
-    final deepSeekKey = await _secureStore.read(StorageKeys.deepSeekApiKey);
+    await _removeLegacyAiKeys();
     final token = await _secureStore.read(StorageKeys.authToken);
     if (!_currentSession(session)) return;
     final today = BizDate.today();
@@ -313,14 +326,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       baseUrl: baseUrl,
       today: today,
       selectedDate: today,
-      deepSeekKeyConfigured:
-          deepSeekKey != null && deepSeekKey.trim().isNotEmpty,
+      deepSeekKeyConfigured: false,
     );
 
     if (invalidSavedUrl) {
       _resetSession(message: '之前保存的服务端地址无效，请确认地址后重新登录。');
       await _changeAuthStorage(() async {
-        await _secureStore.delete(StorageKeys.authToken);
+        await _deleteSessionKeys();
         await _prefs!.remove(StorageKeys.apiBaseUrl);
       });
       return;
@@ -336,14 +348,21 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       if (!_currentSession(session)) return;
       if (user == null) {
         _resetSession();
-        await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+        await _changeAuthStorage(_deleteSessionKeys);
         return;
       }
       final pending = await _recoverPendingMealPhotos(baseUrl, user.id);
       if (!_currentSession(session)) return;
-      state = state.copyWith(mode: AppSessionMode.live, user: user, pendingPhotos: pending);
+      await _restoreAiConfig(user.id, session);
+      if (!_currentSession(session)) return;
+      state = state.copyWith(mode: AppSessionMode.live, user: user, pendingPhotos: pending, deepSeekKeyConfigured: _aiConfig != null);
       await refreshAll();
-    } catch (_) {
+    } catch (error) {
+      if (_currentSession(session) && error is ApiException && error.isUnauthorized) {
+        _resetSession(message: '会话已过期，请重新登录。');
+        await _changeAuthStorage(_deleteSessionKeys);
+        return;
+      }
       // Keep token on transient network failure and let user reconnect or preview.
       if (_currentSession(session)) {
         _resetSession(message: '暂未连上服务器，可重新登录或先进入本地演示预览。');
@@ -354,7 +373,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void> _handleUnauthorized() async {
     if (state.mode != AppSessionMode.live) return;
     _resetSession(message: '会话已过期，请重新登录。');
-    await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+    await _changeAuthStorage(_deleteSessionKeys);
   }
 
   Future<void> updateBaseUrl(String rawUrl) async {
@@ -371,21 +390,15 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _api.setBaseUrl(normalized);
     if (!changedOrigin) state = state.copyWith(baseUrl: normalized);
     await _changeAuthStorage(() async {
-      if (changedOrigin) await _secureStore.delete(StorageKeys.authToken);
+      if (changedOrigin) await _deleteSessionKeys();
       _prefs ??= await AppPreferences.create();
       await _prefs!.setString(StorageKeys.apiBaseUrl, normalized);
     });
   }
 
-  Future<void> saveDeepSeekApiKey(String rawKey) async {
-    final trimmed = rawKey.trim();
-    if (trimmed.isEmpty) {
-      await _secureStore.delete(StorageKeys.deepSeekApiKey);
-      state = state.copyWith(deepSeekKeyConfigured: false);
-    } else {
-      await _secureStore.write(StorageKeys.deepSeekApiKey, trimmed);
-      state = state.copyWith(deepSeekKeyConfigured: true);
-    }
+  Future<void> _deleteSessionKeys() async {
+    await _secureStore.delete(StorageKeys.authToken);
+    await _secureStore.delete(StorageKeys.deepSeekConfig);
   }
 
   Future<void> sendPhoneOtp(String phone) async {
@@ -439,6 +452,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await _secureStore.write(StorageKeys.authToken, session.token);
     });
     if (!_currentSession(epoch)) return;
+    _resetAiMemory();
+    await _restoreAiConfig(session.user.id, epoch);
+    if (!_currentSession(epoch)) return;
     _endPhotoSession();
     _clearingRecords = false;
     final pending = await _recoverPendingMealPhotos(url, session.user.id);
@@ -451,7 +467,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       baseUrl: url,
       today: today,
       selectedDate: today,
-      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
+      deepSeekKeyConfigured: _aiConfig != null,
       user: session.user,
       pendingPhotos: pending,
     );
@@ -460,6 +476,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   /// Launches rich interactive demo preview matching `docs/design.md`.
   void enterDemoMode() {
+    if (state.mode == AppSessionMode.live) unawaited(_changeAuthStorage(_deleteSessionKeys));
+    _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
     _clearingRecords = false;
@@ -474,7 +492,6 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
     state = BodyTraceState(
       baseUrl: state.baseUrl,
-      deepSeekKeyConfigured: state.deepSeekKeyConfigured,
       mode: AppSessionMode.demo,
       photoGeneration: _photoGeneration,
       today: today,
@@ -506,7 +523,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
     _resetSession();
     final cacheCleanup = _photoCacheQueue;
-    if (live) await _changeAuthStorage(() => _secureStore.delete(StorageKeys.authToken));
+    if (live) await _changeAuthStorage(_deleteSessionKeys);
     await revoke;
     await cacheCleanup;
   }
@@ -1182,7 +1199,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
-    if (_clearingRecords || state.foodWriteBusy || state.mealCopyBusy) {
+    if (_clearingRecords || state.foodWriteBusy || state.mealCopyBusy || _conversation.writing) {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
     final epoch = _sessionEpoch;

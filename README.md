@@ -136,9 +136,16 @@ flutter build web --no-pub --no-web-resources-cdn -t integration_test/slice_b_we
 node test_driver/slice_b_web.mjs
 ```
 
+## AI 营养估算与食物帮填
+
+在「档案与设置」或「输入 → AI 估算」配置自己的 DeepSeek Key。密钥只存入本机安全存储，退出账号时清除。估算会把饮食描述、最近的对话及匹配的食物资料发送到 DeepSeek 官方接口。网页搜索有结果按次计费，模型按 token 计费。
+
+输入餐食后可追问、调整克数和每 100g 营养值，核对后再单条或批量记餐。遇到「食物保存待核对」先查看个人库，遇到「记餐结果待核对」先查看原日期和餐次的日记。新建或编辑自定义食物时，「AI 帮填」只回填等待期间未手改的栏位。演示模式使用本机示例，无需密钥。详见[切片 C 开发与验收标准](docs/phase2_slice_c_deepseek_ai_estimation.md)。
+
+切片 C 的 PYB110 脚本为 `integration_test/slice_c_device_test.dart`，沿用上面的同版本覆盖安装与恢复步骤。默认仅运行本机演示。在手机登录并配置 Key 后，加 `--dart-define=BODYTRACE_E2E_LIVE=true` 可验证官方探测、估算、追问和帮填。专用测试账号可再加 `--dart-define=BODYTRACE_E2E_WRITE=true` 验证四种记餐路径，脚本按本轮唯一名称清理测试条目。
+
 ## 后续阶段规划
 
-- **阶段 2（AI 营养草稿）**：直连本机保存的 DeepSeek Key（`https://api.deepseek.com`）生成可核对营养草稿。
 - **阶段 3（iOS 付费体验打磨）**：接入 `health`（Apple HealthKit / Android Health Connect）、`home_widget`（iOS WidgetKit 桌面与锁屏小组件）和 `purchases_flutter`（RevenueCat Apple IAP 订阅）。
 
 ## 验证命令

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../ai/deepseek_config_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -297,7 +298,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   _SettingsRow(
                     title: 'DeepSeek 本机 API Key',
                     subtitle: state.deepSeekKeyConfigured
-                        ? '已加密保存在本机（不上传服务器）'
+                        ? '已加密保存在本机 · 直连 DeepSeek 官方'
                         : '未配置 · 仅本机直连 api.deepseek.com',
                     onTap: _editDeepSeekKey,
                   ),
@@ -689,38 +690,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
-  Future<void> _editDeepSeekKey() async {
-    final ctrl = TextEditingController();
-    final tokens = context.tokens;
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: tokens.card,
-        title: const Text('DeepSeek 本机 API Key'),
-        content: TextField(
-          controller: ctrl,
-          obscureText: true,
-          decoration: const InputDecoration(
-            hintText: '输入 sk-...（留空保存即清除）',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-    if (saved == null || !mounted) return;
-    await ref
-        .read(bodyTraceControllerProvider.notifier)
-        .saveDeepSeekApiKey(saved);
-  }
+  Future<void> _editDeepSeekKey() => showDeepSeekConfig(context);
 
   Future<void> _confirmClearRecords() async {
     final tokens = context.tokens;

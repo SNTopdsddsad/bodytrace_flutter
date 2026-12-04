@@ -260,7 +260,7 @@ void main() {
     expect(state().summary!.allEntries, isEmpty);
     expect(state().demoPhotoBytes.length, 1);
     await _tap(tester, find.text('顺手记营养'));
-    expect(find.text('查库记餐'), findsOneWidget);
+    expect(find.text('发送估算'), findsOneWidget);
     expect(find.text('${BizDate.displayMonthDay(date)} · 午餐'), findsOneWidget);
     await _tap(tester, find.byTooltip('关闭'));
     final thumb = find.byKey(ValueKey(state().demoPhotoBytes.keys.single));

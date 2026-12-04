@@ -81,9 +81,11 @@ void main() {
     expect(find.text('输入'), findsOneWidget);
     await tester.tap(find.text('输入'));
     await tester.pumpAndSettle();
-    expect(find.text('查库记餐'), findsOneWidget);
-    expect(find.text('复用历史'), findsOneWidget);
-    expect(find.text('手动快照'), findsOneWidget);
+    expect(find.text('AI 估算'), findsOneWidget);
+    expect(find.text('复用'), findsOneWidget);
+    expect(find.text('手动'), findsOneWidget);
+    await tester.tap(find.text('查库'));
+    await tester.pumpAndSettle();
     expect(find.text('管理'), findsOneWidget);
 
     final scope = ProviderScope.containerOf(

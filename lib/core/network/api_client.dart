@@ -114,7 +114,11 @@ class BodyTraceApiClient {
     String path, {
     Map<String, dynamic>? queryParameters,
   }) async {
-    return _guard(() => _dio.get<dynamic>(path, queryParameters: queryParameters));
+    return getCancellable(path, queryParameters: queryParameters);
+  }
+
+  Future<dynamic> getCancellable(String path, {Map<String, dynamic>? queryParameters, CancelToken? cancelToken}) {
+    return _guard(() => _dio.get<dynamic>(path, queryParameters: queryParameters, cancelToken: cancelToken));
   }
 
   Future<dynamic> post(

@@ -166,7 +166,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   });
 
-  Future<void> _logLibraryFood(
+  Future<MealEntry> _logLibraryFood(
     FoodItem food,
     MealType mealType,
     double grams,
@@ -196,7 +196,7 @@ extension FoodLibraryActions on BodyTraceController {
               grams: grams,
             ),
           );
-    if (!_currentSession(session)) return;
+    if (!_currentSession(session)) return entry;
     // "Recently eaten" is ordered by recording time, even when backfilling yesterday.
     _recentsLoad++;
     _data = _data.copyWith(
@@ -213,6 +213,7 @@ extension FoodLibraryActions on BodyTraceController {
         date.compareTo(BizDate.shift(selectedDate, -13)) >= 0) {
       await loadRecentMeals();
     }
+    return entry;
   }
 
   Future<void> loadRecentMeals() async {

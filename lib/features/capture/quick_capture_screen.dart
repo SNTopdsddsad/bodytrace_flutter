@@ -10,13 +10,14 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/segmented_pill.dart';
+import '../ai/ai_nutrition_panel.dart';
 import '../foods/food_lookup_panel.dart';
 import 'meal_photo_camera.dart';
 import 'meal_reuse_panel.dart';
 
 enum _CaptureMode { camera, input }
 
-enum _InputMode { library, history, manual }
+enum _InputMode { ai, library, history, manual }
 
 class _QuickFoodPreset {
   const _QuickFoodPreset({
@@ -78,11 +79,13 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     this.initialMealType,
     this.openHistory = false,
     this.openLibrary = false,
+    this.openAi = false,
     this.recoveredGallery,
   });
   final MealType? initialMealType;
   final bool openHistory;
   final bool openLibrary;
+  final bool openAi;
   final RecoveredMealGallery? recoveredGallery;
 
   @override
@@ -111,10 +114,14 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       messenger.clearSnackBars();
       messenger.removeCurrentSnackBar();
     });
-    _mode = widget.openHistory || widget.openLibrary
+    _mode = widget.openHistory || widget.openLibrary || widget.openAi
         ? _CaptureMode.input
         : _CaptureMode.camera;
-    _input = widget.openHistory ? _InputMode.history : _InputMode.library;
+    _input = widget.openHistory
+        ? _InputMode.history
+        : widget.openLibrary
+        ? _InputMode.library
+        : _InputMode.ai;
     final hour = DateTime.now().toUtc().add(AppConfig.appUtcOffset).hour;
     _mealType =
         widget.initialMealType ??
@@ -214,7 +221,11 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
-    final writing = _saving || state.mealCopyBusy || state.foodWriteBusy;
+    final writing =
+        _saving ||
+        state.mealCopyBusy ||
+        state.foodWriteBusy ||
+        ref.read(bodyTraceControllerProvider.notifier).ai.writing;
 
     return AmbientScaffold(
       wash: _mode == _CaptureMode.camera
@@ -309,7 +320,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                     MaterialPageRoute<bool>(
                       builder: (_) => QuickCaptureScreen(
                         initialMealType: slot.mealType,
-                        openLibrary: true,
+                        openAi: true,
                       ),
                     ),
                   );
@@ -380,15 +391,24 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                 selected: _input,
                 onChanged: (value) => setState(() => _input = value),
                 items: const [
-                  (_InputMode.library, '查库记餐'),
-                  (_InputMode.history, '复用历史'),
-                  (_InputMode.manual, '手动快照'),
+                  (_InputMode.ai, 'AI 估算'),
+                  (_InputMode.library, '查库'),
+                  (_InputMode.history, '复用'),
+                  (_InputMode.manual, '手动'),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
-          if (future) const Text('不能记录未来日期的饮食。'),
+          if (future && _input != _InputMode.ai) const Text('不能记录未来日期的饮食。'),
+          Visibility(
+            visible: _input == _InputMode.ai,
+            maintainState: true,
+            child: AiNutritionPanel(
+              key: ValueKey((state.user?.id, state.mode, state.baseUrl)),
+              meal: _mealType,
+            ),
+          ),
           if (_input == _InputMode.library)
             FoodLookupPanel(
               mealType: _mealType,
@@ -399,7 +419,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
               target: _mealType,
               onLogged: () => Navigator.of(context).pop(true),
             )
-          else ...[
+          else if (_input == _InputMode.manual) ...[
             // Quick sticker presets (one-tap prefill)
             SizedBox(
               height: 40,

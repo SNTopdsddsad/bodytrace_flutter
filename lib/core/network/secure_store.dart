@@ -13,6 +13,7 @@ class StorageKeys {
 
   static const String authToken = 'bodytrace.auth.token';
   static const String apiBaseUrl = 'bodytrace.api.base_url';
+  static const String deepSeekConfig = 'bodytrace.deepseek.config.v2';
   static const String deepSeekApiKey = 'bodytrace.deepseek.api_key';
   static const String deepSeekBaseUrl = 'bodytrace.deepseek.base_url';
   static const String deepSeekModel = 'bodytrace.deepseek.model';

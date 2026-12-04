@@ -231,14 +231,12 @@ class BodyTraceRepository {
   // Foods
   // ---------------------------------------------------------------------------
 
-  Future<List<FoodItem>> searchFoods({String? query, bool favoriteOnly = false}) async {
-    final data = await _api.get(
-      '/api/v1/foods',
-      queryParameters: {
-        if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
-        if (favoriteOnly) 'favorite': 'true',
-      },
-    );
+  Future<List<FoodItem>> searchFoods({String? query, bool favoriteOnly = false, CancelToken? cancelToken}) async {
+    final params = {
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      if (favoriteOnly) 'favorite': 'true',
+    };
+    final data = await _foodQuery('/api/v1/foods', params, cancelToken);
     final raw = (_asMap(data)['foods'] as List?) ?? const [];
     return raw
         .whereType<Map<String, dynamic>>()
@@ -269,12 +267,13 @@ class BodyTraceRepository {
     await _api.delete('/api/v1/foods/$id');
   }
 
-  Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {
+  Future<dynamic> _foodQuery(String path, Map<String, dynamic> params, CancelToken? cancelToken) =>
+      cancelToken == null ? _api.get(path, queryParameters: params)
+          : _api.getCancellable(path, queryParameters: params, cancelToken: cancelToken);
+
+  Future<List<ReferenceFoodItem>> searchReferenceFoods(String query, {CancelToken? cancelToken}) async {
     if (query.trim().isEmpty) return const [];
-    final data = await _api.get(
-      '/api/v1/foods/reference',
-      queryParameters: {'q': query.trim()},
-    );
+    final data = await _foodQuery('/api/v1/foods/reference', {'q': query.trim()}, cancelToken);
     final raw = (_asMap(data)['foods'] as List?) ?? const [];
     return raw
         .whereType<Map<String, dynamic>>()

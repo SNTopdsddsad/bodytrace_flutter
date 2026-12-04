@@ -316,6 +316,7 @@ void main() {
     );
     await _tap(tester, find.byIcon(Icons.add_rounded).last);
     await _tap(tester, find.text('输入'));
+    await _tap(tester, find.text('查库'));
     await _tap(tester, find.widgetWithText(ChoiceChip, '加餐'));
     await _tap(tester, find.text('全部 (1)'));
     await _tap(tester, find.widgetWithText(ListTile, '测试食物'));

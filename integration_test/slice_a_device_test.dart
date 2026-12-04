@@ -330,7 +330,7 @@ void main() {
         completed('空餐快捷复用、有源照片无目标照片、真实 201/200 幂等重放及 409 冲突');
 
         await _openLookup(tester, slot);
-        await _tap(tester, find.text('复用历史'));
+        await _tap(tester, find.text('复用'));
         final sameDayCards = find.byWidgetPredicate(
           (widget) => widget is MealReuseCard && widget.source.date == date,
         );
@@ -627,7 +627,7 @@ Future<void> _openLookup(WidgetTester tester, MealType type) async {
   );
   await _tap(tester, find.text('输入'));
   await _tap(tester, find.widgetWithText(ChoiceChip, type.label));
-  await _tap(tester, find.text('查库记餐'));
+  await _tap(tester, find.text('查库'));
   await tester.pumpAndSettle();
 }
 

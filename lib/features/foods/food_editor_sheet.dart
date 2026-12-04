@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import '../../core/ai/deepseek_config.dart';
+import '../ai/deepseek_config_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
@@ -52,6 +55,9 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
   late final Map<_Field, TextEditingController> _inputs;
   bool _saving = false;
   String? _error;
+  CancelToken? _prefill;
+  String? _basis;
+  final _edited = <_Field>{};
 
   @override
   void initState() {
@@ -74,10 +80,72 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
 
   @override
   void dispose() {
+    _prefill?.cancel();
     for (final controller in _inputs.values) {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  void _cancelFill() {
+    _prefill?.cancel();
+    _prefill = null;
+  }
+
+  Future<void> _fill() async {
+    final ctrl = ref.read(bodyTraceControllerProvider.notifier);
+    final conversation = ctrl.ai;
+    final name = _inputs[_Field.name]!.text.trim();
+    final brand = _inputs[_Field.brand]!.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = '请先填写食物名称');
+      return;
+    }
+    if (!ref.read(bodyTraceControllerProvider).isDemo &&
+        ctrl.aiConfig == null) {
+      await showDeepSeekConfig(context);
+      return;
+    }
+    _cancelFill();
+    final token = CancelToken();
+    final initial = _inputs.map((key, input) => MapEntry(key, input.text));
+    _edited.clear();
+    setState(() {
+      _prefill = token;
+      _error = null;
+      _basis = null;
+    });
+    try {
+      final estimate = await ctrl.prefillAi(name, brand, token);
+      if (!mounted || _prefill != token || token.isCancelled) return;
+      final draft = estimate.items.single;
+      final f = draft.food;
+      final values = {
+        _Field.calories: f.calories,
+        _Field.protein: f.protein,
+        _Field.carbs: f.carbs,
+        _Field.fat: f.fat,
+        _Field.serving: f.servingGrams ?? draft.grams,
+      };
+      for (final entry in values.entries) {
+        if (!_edited.contains(entry.key) &&
+            _inputs[entry.key]!.text == initial[entry.key]) {
+          _inputs[entry.key]!.text = NutritionMath.formatNumber(entry.value);
+        }
+      }
+      _basis = [
+        draft.assumption,
+        if (!ref.read(bodyTraceControllerProvider).isDemo &&
+            estimate.sources.isEmpty)
+          '网页搜索无结果',
+      ].join(' ');
+    } catch (e) {
+      if (mounted && _prefill == token && ctrl.ai == conversation) {
+        _error = e is AiError ? e.message : '帮填失败，请重试。';
+      }
+    } finally {
+      if (mounted && _prefill == token) setState(() => _prefill = null);
+    }
   }
 
   String? _validate(_Field field, String? raw) {
@@ -100,6 +168,7 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
 
   Future<void> _save(bool logNow) async {
     if (_saving || !_form.currentState!.validate()) return;
+    _cancelFill();
     setState(() {
       _saving = true;
       _error = null;
@@ -211,14 +280,41 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
                           ),
                           for (final field in _Field.values) ...[
                             const SizedBox(height: 10),
-                            if (field == _Field.calories)
+                            if (field == _Field.calories) ...[
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  icon: const Icon(Icons.auto_awesome),
+                                  label: Text(
+                                    _prefill == null ? 'AI 帮填' : '取消帮填',
+                                  ),
+                                  onPressed: busy
+                                      ? null
+                                      : _prefill == null
+                                      ? _fill
+                                      : () => setState(_cancelFill),
+                                ),
+                              ),
+                              if (_basis != null) Text(_basis!),
                               const Padding(
                                 padding: EdgeInsets.only(bottom: 8),
                                 child: Text('每 100g 的营养'),
                               ),
+                            ],
                             TextFormField(
                               enabled: !busy,
                               controller: _inputs[field],
+                              onChanged: (_) {
+                                if (field == _Field.name ||
+                                    field == _Field.brand) {
+                                  setState(() {
+                                    _cancelFill();
+                                    _basis = null;
+                                  });
+                                } else {
+                                  _edited.add(field);
+                                }
+                              },
                               validator: (text) => _validate(field, text),
                               keyboardType: field.numeric
                                   ? const TextInputType.numberWithOptions(
