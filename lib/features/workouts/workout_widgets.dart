@@ -108,7 +108,12 @@ class WorkoutSheetFrame extends StatelessWidget {
               Text(title, style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 10),
               Expanded(
-                child: ListView(padding: EdgeInsets.zero, children: fields),
+                child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.zero,
+                  children: fields,
+                ),
               ),
               if (error != null)
                 Text(error!, style: TextStyle(color: context.tokens.coral)),

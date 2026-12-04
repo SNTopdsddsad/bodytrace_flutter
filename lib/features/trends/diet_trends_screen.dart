@@ -16,8 +16,7 @@ class DietTrendsScreen extends ConsumerStatefulWidget {
   ConsumerState<DietTrendsScreen> createState() => _TrendsState();
 }
 
-class _TrendsState extends ConsumerState<DietTrendsScreen>
-    with WidgetsBindingObserver {
+class _TrendsState extends ConsumerState<DietTrendsScreen> {
   int days = 30;
   TrendChartMode mode = TrendChartMode.combined;
   String? picked;
@@ -27,11 +26,12 @@ class _TrendsState extends ConsumerState<DietTrendsScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(
-          ref.read(bodyTraceControllerProvider.notifier).refreshTrendDay(),
+          ref.read(bodyTraceControllerProvider.notifier).syncTodayIfChanged(
+            followToday: () => false,
+          ),
         );
       }
     });
@@ -40,14 +40,8 @@ class _TrendsState extends ConsumerState<DietTrendsScreen>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     timer.cancel();
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) checkDay();
   }
 
   void checkDay() {
@@ -56,7 +50,9 @@ class _TrendsState extends ConsumerState<DietTrendsScreen>
       today = now;
       ref.invalidate(dietTrendsProvider(ref.read(trendQueryProvider(days))));
       unawaited(
-        ref.read(bodyTraceControllerProvider.notifier).refreshTrendDay(),
+        ref.read(bodyTraceControllerProvider.notifier).syncTodayIfChanged(
+          followToday: () => false,
+        ),
       );
     }
   }

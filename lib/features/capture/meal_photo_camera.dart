@@ -43,7 +43,9 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
   late final bool _demo;
   CameraController? _camera;
   bool _cameraReady = false;
+  bool _cameraDenied = false;
   int _cameraGeneration = 0;
+  Future<void> _cameraRelease = Future.value();
   int _selection = 0;
   MealPhotoSlot? _slot;
   List<MealPhotoDraft> _drafts = [];
@@ -60,6 +62,13 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
+
+  bool get _needsLiveCamera =>
+      _usesCamera &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      _drafts.isEmpty &&
+      !_preparing &&
+      !_submitting;
 
   @override
   void initState() {
@@ -85,16 +94,24 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
           recovered: recovered.takeFiles(),
         );
       });
-    } else if (_usesCamera) {
+    } else {
       _startCamera();
     }
   }
 
   Future<void> _startCamera() async {
+    if (_camera != null || !_needsLiveCamera) return;
     final generation = ++_cameraGeneration;
+    await _cameraRelease;
+    if (!mounted || generation != _cameraGeneration || !_needsLiveCamera) {
+      return;
+    }
     try {
       final devices = await availableCameras();
-      if (!mounted || generation != _cameraGeneration || devices.isEmpty) {
+      if (!mounted ||
+          generation != _cameraGeneration ||
+          !_needsLiveCamera ||
+          devices.isEmpty) {
         return;
       }
       final device =
@@ -109,8 +126,20 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       );
       _camera = camera;
       await camera.initialize();
+      if (mounted && generation == _cameraGeneration && _needsLiveCamera) {
+        setState(() {
+          _cameraReady = true;
+          _cameraDenied = false;
+        });
+      } else if (identical(_camera, camera)) {
+        _stopCamera();
+      }
+    } on CameraException catch (error) {
       if (mounted && generation == _cameraGeneration) {
-        setState(() => _cameraReady = true);
+        final code = error.code.toLowerCase();
+        final denied = code.contains('denied') || code.contains('restricted');
+        _stopCamera();
+        setState(() => _cameraDenied = denied);
       }
     } catch (_) {
       if (mounted && generation == _cameraGeneration) {
@@ -125,18 +154,18 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     _cameraReady = false;
     final camera = _camera;
     _camera = null;
-    if (camera != null) unawaited(camera.dispose().catchError((Object _) {}));
+    if (camera != null) {
+      _cameraRelease = camera.dispose().catchError((Object _) {});
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_usesCamera) return;
-    if ((state == AppLifecycleState.inactive && _cameraReady) ||
-        state == AppLifecycleState.paused) {
-      _stopCamera();
-      setState(() {});
-    } else if (state == AppLifecycleState.resumed && _camera == null) {
+    if (state == AppLifecycleState.resumed) {
       _startCamera();
+    } else {
+      setState(_stopCamera);
     }
   }
 
@@ -154,7 +183,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
 
   void _retake() {
     setState(_reset);
-    if (_usesCamera && _camera == null) _startCamera();
+    _startCamera();
   }
 
   @override
@@ -254,13 +283,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       }
     } finally {
       if (_isCurrent(selection, slot)) {
-        setState(() => _preparing = false);
-        if (recovered != null &&
-            _drafts.isEmpty &&
-            _usesCamera &&
-            _camera == null) {
-          _startCamera();
-        }
+        setState(() {
+          _preparing = false;
+          _picking = false;
+        });
+        _startCamera();
       }
       await releasePhotoSources(pictures);
     }
@@ -343,7 +370,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                         ),
                         onSelected: (_) {
                           if (type == meal) return;
-                          setState(_reset);
+                          _retake();
                           widget.onMealChanged(meal);
                         },
                       ),
@@ -427,7 +454,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                                 ),
                                 const SizedBox(height: 12),
                                 Text(
-                                  kIsWeb ? '从相册选择餐照' : '相机未就绪，可从相册选图',
+                                  kIsWeb
+                                      ? '从相册选择餐照'
+                                      : _cameraDenied
+                                      ? '未获得相机权限，可在系统设置开启，或从相册选图'
+                                      : '相机未就绪，可从相册选图',
                                   textAlign: TextAlign.center,
                                 ),
                                 TextButton(

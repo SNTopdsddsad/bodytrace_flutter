@@ -72,22 +72,25 @@ class AiryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final box = Container(
+    final content = Padding(padding: padding, child: child);
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: gradient == null ? tokens.card : null,
         gradient: gradient,
         borderRadius: BorderRadius.circular(radius),
         boxShadow: BodyTraceTokens.airyCardShadow,
       ),
-      child: Padding(padding: padding, child: child),
-    );
-    if (onTap == null) return box;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
+      child: Material(
+        type: MaterialType.transparency,
         borderRadius: BorderRadius.circular(radius),
-        child: box,
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? content
+            : InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(radius),
+                child: content,
+              ),
       ),
     );
   }

@@ -23,7 +23,8 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   AppTab _currentTab = AppTab.journal;
   MeasurementKind _activeBodyKind = MeasurementKind.weight;
   RecoveredMealGallery? _recovered;
@@ -32,9 +33,21 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _recoverGallery();
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        ref.read(bodyTraceControllerProvider.notifier).syncTodayIfChanged(
+          followToday: () => mounted && ModalRoute.of(context)?.isCurrent == true,
+        ),
+      );
+    }
   }
 
   Future<void> _recoverGallery() async {
@@ -122,6 +135,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     final gallery = _recovered;
     if (gallery != null) unawaited(releasePhotoSources(gallery.takeFiles()));
     super.dispose();

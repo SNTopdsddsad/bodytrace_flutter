@@ -30,6 +30,11 @@ class BodyTraceApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
       scrollBehavior: const BodyTraceScrollBehavior(),
+      builder: (context, child) => GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: switch (mode) {
         AppSessionMode.booting => const _BootSplash(),
         AppSessionMode.signedOut => const LoginScreen(),

@@ -8,10 +8,12 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>BodyTrace</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>拍摄这一餐的照片，预览贴纸后可保存到饮食日记。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>选择要保存到饮食日记的餐照。</string>
+	<string>从相册选择餐照，预览贴纸效果并保存到饮食日记。</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

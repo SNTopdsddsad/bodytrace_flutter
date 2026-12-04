@@ -464,6 +464,7 @@ class BodyScreen extends ConsumerWidget {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             return SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.fromLTRB(
                 20,
                 20,

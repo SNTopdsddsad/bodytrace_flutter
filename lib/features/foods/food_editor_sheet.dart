@@ -269,6 +269,8 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
               children: [
                 Flexible(
                   child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     child: Form(
                       key: _form,
                       child: Column(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bodytrace_flutter/core/config/app_config.dart';
+import 'package:bodytrace_flutter/core/models/meal_models.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
@@ -172,6 +173,31 @@ void main() {
       expect(controller.state.goals.calories, 2000);
     },
   );
+
+  test('设备已跨日，刷新失败时仍拒绝写入服务端的未来日期', () async {
+    final deviceToday = today;
+    today = BizDate.shift(deviceToday, -1);
+    await login();
+    reply = (r) => reject(r, 503);
+
+    await controller.syncTodayIfChanged(nowToday: deviceToday);
+    expect(controller.state.today, today);
+    expect(controller.state.selectedDate, deviceToday);
+    await expectLater(
+      controller.logQuickSnapshotMeal(
+        mealType: MealType.lunch,
+        name: '豆浆',
+        grams: 100,
+        caloriesPer100g: 45,
+        proteinPer100g: 3,
+        carbsPer100g: 2,
+        fatPer100g: 1,
+      ),
+      throwsA(
+        isA<ApiException>().having((e) => e.message, 'message', contains('未来日期')),
+      ),
+    );
+  });
 
   test(
     'switching days clears old data and ignores a late earlier response',

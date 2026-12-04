@@ -1,6 +1,7 @@
 import CoreImage
 import Flutter
 import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 final class StickerCutoutPlugin: NSObject, FlutterPlugin {
@@ -102,7 +103,7 @@ final class StickerCutoutPlugin: NSObject, FlutterPlugin {
       for x in 0..<image.width {
         let value = alpha[row + x]
         if value >= 128 { count += 1 }
-        if value > 0 {
+        if value >= 16 {
           minX = min(minX, x)
           minY = min(minY, y)
           maxX = max(maxX, x)
@@ -111,7 +112,7 @@ final class StickerCutoutPlugin: NSObject, FlutterPlugin {
       }
     }
     let ratio = Double(count) / Double(image.width * image.height)
-    guard (0.03...0.94).contains(ratio) else {
+    guard (0.03...0.94).contains(ratio), maxX >= minX, maxY >= minY else {
       return ["status": "no_subject", "foregroundRatio": ratio]
     }
     let clear = CIImage(color: .clear)
@@ -123,22 +124,131 @@ final class StickerCutoutPlugin: NSObject, FlutterPlugin {
     guard let cropped = renderer.createCGImage(subject, from: extent)?.cropping(to: bounds) else {
       throw CutoutError.mask
     }
-    let side = CGFloat(edge)
-    let canvas = CGRect(x: 0, y: 0, width: side, height: side)
-    let scale = (side - 2 * (border + padding)) / max(bounds.width, bounds.height)
-    let resized = CIImage(cgImage: cropped).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    let placed = resized.transformed(by: CGAffineTransform(
-      translationX: (side - resized.extent.width) / 2,
-      y: (side - resized.extent.height) / 2
-    )).composited(over: clear.cropped(to: canvas))
-    let silhouette = CIImage(color: .white).cropped(to: canvas).applyingFilter(
-      "CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: placed])
-    let outline = silhouette.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: border])
-    let sticker = placed.composited(over: outline).cropped(to: canvas)
-    guard let color = CGColorSpace(name: CGColorSpace.sRGB),
-          let png = renderer.pngRepresentation(of: sticker, format: .RGBA8, colorSpace: color) else {
+    guard let png = renderStickerPng(cropped: cropped, edge: edge, border: Float(border), padding: Float(padding)) else {
       throw CutoutError.encoding
     }
     return ["status": "ok", "pngBytes": FlutterStandardTypedData(bytes: png), "foregroundRatio": ratio]
+  }
+
+  /// Renders the cropped subject onto an `edge × edge` transparent canvas and
+  /// adds a smooth, rounded die-cut white outline using exact 2D Euclidean
+  /// distance transform (matching Android's `StickerMask.whiteOutline`).
+  private static func renderStickerPng(cropped: CGImage, edge: Int, border: Float, padding: Float) -> Data? {
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    var pixels = [UInt8](repeating: 0, count: edge * edge * 4)
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    let renderedImage: CGImage? = pixels.withUnsafeMutableBytes { rawBuffer in
+      guard let baseAddress = rawBuffer.baseAddress,
+            let context = CGContext(
+              data: baseAddress,
+              width: edge,
+              height: edge,
+              bitsPerComponent: 8,
+              bytesPerRow: edge * 4,
+              space: colorSpace,
+              bitmapInfo: bitmapInfo
+            ) else { return nil }
+      context.interpolationQuality = .high
+      let side = CGFloat(edge)
+      let inset = CGFloat(border + padding)
+      let scale = (side - 2 * inset) / max(CGFloat(cropped.width), CGFloat(cropped.height))
+      let drawWidth = CGFloat(cropped.width) * scale
+      let drawHeight = CGFloat(cropped.height) * scale
+      let target = CGRect(
+        x: (side - drawWidth) / 2,
+        y: (side - drawHeight) / 2,
+        width: drawWidth,
+        height: drawHeight
+      )
+      context.draw(cropped, in: target)
+      if border > 0 {
+        let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
+        applyEuclideanWhiteOutline(pixels: bytes, edge: edge, radius: border)
+      }
+      return context.makeImage()
+    }
+    guard let stickerImage = renderedImage else { return nil }
+    let output = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(
+      output as CFMutableData,
+      UTType.png.identifier as CFString,
+      1,
+      nil
+    ) else { return nil }
+    CGImageDestinationAddImage(destination, stickerImage, nil)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return output as Data
+  }
+
+  /// Exact O(N^2) squared Euclidean distance transform (Felzenszwalb &
+  /// Huttenlocher), compositing foreground pixels over an anti-aliased pure
+  /// white die-cut outline in-place (premultiplied RGBA8).
+  private static func applyEuclideanWhiteOutline(pixels: UnsafeMutablePointer<UInt8>, edge: Int, radius: Float) {
+    let total = edge * edge
+    var distances = [Float](repeating: 0, count: total)
+    var input = [Float](repeating: 0, count: edge)
+    var output = [Float](repeating: 0, count: edge)
+    var vertices = [Int](repeating: 0, count: edge)
+    var limits = [Float](repeating: 0, count: edge + 1)
+
+    func transformLine() {
+      var k = 0
+      vertices[0] = 0
+      limits[0] = -.infinity
+      limits[1] = .infinity
+      for q in 1..<edge {
+        var intersection: Float
+        while true {
+          let v = vertices[k]
+          intersection = ((input[q] - input[v]) + Float(q * q - v * v)) / Float(2 * (q - v))
+          if intersection > limits[k] { break }
+          k -= 1
+        }
+        k += 1
+        vertices[k] = q
+        limits[k] = intersection
+        limits[k + 1] = .infinity
+      }
+      k = 0
+      for q in 0..<edge {
+        let fq = Float(q)
+        while limits[k + 1] < fq { k += 1 }
+        let delta = Float(q - vertices[k])
+        output[q] = delta * delta + input[vertices[k]]
+      }
+    }
+
+    let far = Float(4 * total)
+    for y in 0..<edge {
+      let rowStart = y * edge
+      for x in 0..<edge {
+        input[x] = pixels[(rowStart + x) * 4 + 3] >= 140 ? 0 : far
+      }
+      transformLine()
+      for x in 0..<edge {
+        distances[rowStart + x] = output[x]
+      }
+    }
+
+    for x in 0..<edge {
+      for y in 0..<edge {
+        input[y] = distances[y * edge + x]
+      }
+      transformLine()
+      for y in 0..<edge {
+        let coverage = min(max((radius + 1 - output[y].squareRoot()) / 2, 0), 1)
+        let w = Int((coverage * 255).rounded())
+        if w == 0 { continue }
+        let idx = (y * edge + x) * 4
+        let srcA = Int(pixels[idx + 3])
+        if srcA == 255 { continue }
+        let invA = 255 - srcA
+        let blend = (w * invA + 127) / 255
+        pixels[idx] = UInt8(min(255, Int(pixels[idx]) + blend))
+        pixels[idx + 1] = UInt8(min(255, Int(pixels[idx + 1]) + blend))
+        pixels[idx + 2] = UInt8(min(255, Int(pixels[idx + 2]) + blend))
+        pixels[idx + 3] = UInt8(min(255, srcA + blend))
+      }
+    }
   }
 }

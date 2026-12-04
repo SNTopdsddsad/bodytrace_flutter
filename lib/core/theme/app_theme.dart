@@ -26,13 +26,14 @@ class AppTheme {
       extensions: const [tokens],
     );
 
+    final iosTransition = base.pageTransitionsTheme.builders[TargetPlatform.iOS]!;
     return base.copyWith(
-      pageTransitionsTheme: const PageTransitionsTheme(
+      pageTransitionsTheme: PageTransitionsTheme(
         builders: {
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+          TargetPlatform.iOS: iosTransition,
+          TargetPlatform.android: iosTransition,
+          TargetPlatform.macOS: iosTransition,
+          TargetPlatform.windows: const FadeUpwardsPageTransitionsBuilder(),
         },
       ),
       dividerTheme: DividerThemeData(

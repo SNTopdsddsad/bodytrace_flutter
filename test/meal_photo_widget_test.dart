@@ -225,6 +225,31 @@ void main() {
     expect(find.textContaining('已满 6/6 张'), findsOneWidget);
   });
 
+  testWidgets('跨日恢复后可以把预览中的餐照贴回原日期', (tester) async {
+    final controller = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    final yesterday = BizDate.shift(BizDate.today(), -1);
+    await controller.syncTodayIfChanged(nowToday: yesterday);
+    final container = await _open(tester, controller);
+    await _tap(tester, find.byIcon(Icons.add_rounded).last);
+    await _tap(tester, find.widgetWithText(ChoiceChip, '午餐'));
+    await _tap(tester, find.byTooltip('拍照'));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(container.read(bodyTraceControllerProvider).today, BizDate.today());
+    expect(find.text('已选择 1 张 · $yesterday 午餐'), findsOneWidget);
+    await _tap(tester, find.text('贴进午餐'));
+    final summary = container.read(bodyTraceControllerProvider).summary!;
+    final lunch = summary.byMeal.singleWhere((g) => g.mealType == MealType.lunch);
+    expect(lunch.photos.single.date, yesterday);
+  });
+
   testWidgets('历史日记模拟拍照、重拍、相册确认、顺手记营养、查看与删除', (tester) async {
     final controller = BodyTraceController(
       secureStore: MemoryKeyValueStore(),

@@ -40,19 +40,3 @@ final dietTrendsProvider = FutureProvider.autoDispose
       }
       return ctrl._repo.getTrends(days: days);
     });
-
-extension TrendDayActions on BodyTraceController {
-  Future<void> refreshTrendDay() async {
-    if (_data.today == BizDate.today()) return;
-    if (!_data.isDemo) {
-      await refreshAll();
-      return;
-    }
-    final day = BizDate.today();
-    final items = _data.supplements!.supplements;
-    _data = _data.copyWith(
-      today: day,
-      supplements: _demoSupplementDashboard(_data.selectedDate, day, items),
-    );
-  }
-}

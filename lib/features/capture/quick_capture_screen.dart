@@ -338,6 +338,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final selectedDate = state.selectedDate;
     final future = BizDate.isFuture(selectedDate, referenceToday: state.today);
     return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

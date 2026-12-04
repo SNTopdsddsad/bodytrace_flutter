@@ -130,6 +130,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _restoreDefaultServer() async {
+    _serverCtrl.text = AppConfig.defaultBaseUrl();
+    try {
+      await _syncServerUrl();
+      if (mounted) setState(() => _localError = null);
+    } catch (error) {
+      if (mounted) setState(() => _localError = error.toString());
+    }
+  }
+
   Future<void> _syncServerUrl() async {
     final trimmed = _serverCtrl.text.trim();
     final current = ref.read(bodyTraceControllerProvider).baseUrl;
@@ -150,6 +160,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
           child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
             child: Column(
               children: [
@@ -278,59 +289,62 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      TextButton(
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _showServerInput = !_showServerInput);
-                        },
-                        style: TextButton.styleFrom(
-                          foregroundColor: tokens.inkMuted,
-                        ),
-                        child: Text(
-                          _showServerInput
-                              ? '收起服务端地址'
-                              : '服务端地址：${state.baseUrl}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                      if (_showServerInput) ...[
-                        TextField(
-                          controller: _serverCtrl,
-                          keyboardType: TextInputType.url,
-                          decoration: const InputDecoration(
-                            hintText: '例如 https://www.aigcwe.com',
+                      if (kDebugMode) ...[
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setState(
+                              () => _showServerInput = !_showServerInput,
+                            );
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: tokens.inkMuted,
+                          ),
+                          child: Text(
+                            _showServerInput
+                                ? '收起服务端地址'
+                                : '服务端地址：${state.baseUrl}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '默认连接线上地址，本地联调可改为 http://127.0.0.1:3000',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: tokens.inkMuted,
+                        if (_showServerInput) ...[
+                          TextField(
+                            controller: _serverCtrl,
+                            keyboardType: TextInputType.url,
+                            decoration: const InputDecoration(
+                              hintText: '例如 https://www.aigcwe.com',
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '默认连接线上地址，本地联调可改为 http://127.0.0.1:3000',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: tokens.inkMuted,
+                                  ),
                                 ),
                               ),
-                            ),
-                            TextButton(
-                              onPressed: () async {
-                                _serverCtrl.text = AppConfig.productionBaseUrl;
-                                await ref
-                                    .read(bodyTraceControllerProvider.notifier)
-                                    .updateBaseUrl(AppConfig.productionBaseUrl);
-                              },
-                              child: const Text(
-                                '恢复线上',
-                                style: TextStyle(fontSize: 12),
+                              TextButton(
+                                onPressed: _restoreDefaultServer,
+                                child: const Text(
+                                  '恢复默认服务端',
+                                  style: TextStyle(fontSize: 12),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
+                        ],
+                      ] else if (state.baseUrl != AppConfig.defaultBaseUrl())
+                        TextButton(
+                          onPressed: state.busy ? null : _restoreDefaultServer,
+                          child: const Text('恢复默认服务端'),
                         ),
-                      ],
                     ],
                   ),
                 ),

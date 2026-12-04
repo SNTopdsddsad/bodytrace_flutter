@@ -290,12 +290,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
               child: Column(
                 children: [
-                  _SettingsRow(
-                    title: 'BodyTrace 服务端地址',
-                    subtitle: state.baseUrl,
-                    onTap: () => _editServerUrl(state.baseUrl),
-                  ),
-                  const Divider(),
+                  if (kDebugMode) ...[
+                    _SettingsRow(
+                      title: 'BodyTrace 服务端地址',
+                      subtitle: state.baseUrl,
+                      onTap: () => _editServerUrl(state.baseUrl),
+                    ),
+                    const Divider(),
+                  ] else if (state.baseUrl != AppConfig.defaultBaseUrl()) ...[
+                    _SettingsRow(
+                      title: '恢复默认服务端',
+                      subtitle: state.baseUrl,
+                      onTap: () => _saveServerUrl(AppConfig.defaultBaseUrl()),
+                    ),
+                    const Divider(),
+                  ],
                   _SettingsRow(
                     title: 'DeepSeek 本机 API Key',
                     subtitle: state.deepSeekKeyConfigured
@@ -402,7 +411,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => Padding(
+      builder: (ctx) => SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.fromLTRB(
           20,
           20,
@@ -520,6 +530,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         key: formKey,
         child: StatefulBuilder(
           builder: (ctx, setModalState) => SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: EdgeInsets.fromLTRB(
               20,
               20,
@@ -683,8 +694,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
     );
     if (saved == null || saved.isEmpty || !mounted) return;
+    await _saveServerUrl(saved);
+  }
+
+  Future<void> _saveServerUrl(String url) async {
     try {
-      await ref.read(bodyTraceControllerProvider.notifier).updateBaseUrl(saved);
+      await ref.read(bodyTraceControllerProvider.notifier).updateBaseUrl(url);
     } on ApiException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

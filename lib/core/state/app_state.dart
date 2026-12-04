@@ -613,6 +613,38 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     await cacheCleanup;
   }
 
+  Future<void> syncTodayIfChanged({
+    String? nowToday,
+    bool Function()? followToday,
+  }) async {
+    final previousToday = state.today;
+    final localToday = nowToday ?? BizDate.today();
+    if (!state.isAuthenticated || localToday == previousToday) return;
+
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    if (state.isDemo) {
+      final items = state.supplements!.supplements;
+      state = state.copyWith(
+        today: localToday,
+        supplements: _demoSupplementDashboard(
+          state.selectedDate,
+          localToday,
+          items,
+        ),
+      );
+    } else {
+      // The local clock signals a rollover. Only the server sets the live business date.
+      await refreshAll();
+    }
+    if (_currentDay(session, day) &&
+        state.today != previousToday &&
+        state.selectedDate == previousToday &&
+        (followToday?.call() ?? true)) {
+      await selectDate(state.today);
+    }
+  }
+
   Future<void> refreshAll() async {
     if (state.mode != AppSessionMode.live) return;
 
