@@ -34,9 +34,11 @@ bodytrace_flutter/
 
 ## 快速运行
 
+Windows 和 macOS 开发环境统一使用 Flutter 3.50.1 stable（自带 Dart 3.14.0）。运行 `flutter --version` 可核对版本。
+
 ```bash
 # 1. 安装依赖
-flutter pub get
+flutter pub get --enforce-lockfile
 
 # 2. 在浏览器预览（自动按手机宽度居中，适合在 Windows 快速看效果）
 flutter run -d chrome
@@ -84,11 +86,11 @@ flutter run --dart-define=BODYTRACE_API_URL=http://127.0.0.1:3000
 
 ### Android 真机安装与恢复
 
-单架构 APK 的实际 `versionCode` 可能是 2001，而项目默认值是 1。`flutter run` 和 `flutter drive` 可能在覆盖安装失败后卸载原应用。以下 PowerShell 命令从仓库根目录运行。测试包和恢复用的日常包都使用查到的版本号，以同一开发签名构建通用 APK。遇到签名不匹配或版本被拒，`adb install -r` 会报错，手机保留原应用和数据。
+单架构 APK 的实际 `versionCode` 可能是 2001，而项目默认值是 1。`flutter run` 和 `flutter drive` 可能在覆盖安装失败后卸载原应用。以下 PowerShell 命令从仓库根目录运行。测试包和恢复用的日常包都使用查到的版本号，以 profile 模式和同一开发签名构建通用 APK。覆盖安装适用于同一开发签名的测试设备。若手机已安装正式签名的版本，`adb install -r` 会报错并保留原应用和数据。
 
 ```powershell
 $device = '<设备ID>'
-$package = 'com.bodytrace.bodytrace_flutter'
+$package = 'com.aigcwe.bodytrace'
 $packages = adb -s $device shell pm list packages $package
 if ($LASTEXITCODE -ne 0) { throw '无法读取手机应用列表' }
 $alreadyInstalled = $packages -contains "package:$package"
@@ -99,9 +101,11 @@ if ($alreadyInstalled) {
     if ($LASTEXITCODE -ne 0 -or -not $match) { throw '无法读取已安装版本号' }
     $version = $match.Matches[0].Groups[1].Value
 }
-$dailyApk = 'build/app/outputs/flutter-apk/app-release.apk'
-flutter build apk --release --build-number=$version --target=lib/main.dart
+$testApk = 'build/app/outputs/flutter-apk/app-profile.apk'
+$dailyApk = 'build/bodytrace-daily-profile.apk'
+flutter build apk --profile --build-number=$version --target=lib/main.dart
 if ($LASTEXITCODE -ne 0) { throw '日常版本构建失败' }
+Copy-Item -LiteralPath $testApk -Destination $dailyApk -Force -ErrorAction Stop
 ```
 
 如只需安装日常版本，执行下面两行即可。首次安装并准备执行线上验收时，也先执行这两行，在手机打开 BodyTrace，登录专用测试账号。
@@ -116,7 +120,6 @@ if ($LASTEXITCODE -ne 0) { throw '日常版本安装失败，请核对签名与�
 ```powershell
 $target = 'integration_test/slice_b_device_test.dart'
 $defines = @()
-$testApk = 'build/app/outputs/flutter-apk/app-profile.apk'
 flutter build apk --profile --build-number=$version --target=$target @defines
 if ($LASTEXITCODE -ne 0) { throw '测试包构建失败' }
 adb -s $device install -r $testApk

@@ -1,0 +1,8 @@
+# 复制本文件为 android/key.properties（该文件已在 .gitignore 中忽略，切勿提交到 Git）
+# 生成 Upload Keystore 示例：
+#   keytool -genkey -v -keystore ~/bodytrace-keys/bodytrace-release.jks \
+#     -keyalg RSA -keysize 2048 -validity 10000 -alias bodytrace
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=bodytrace
+storeFile=/absolute/path/to/bodytrace-release.jks

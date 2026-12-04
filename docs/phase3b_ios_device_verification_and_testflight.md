@@ -11,8 +11,8 @@
 首次切到 Mac 拉取仓库后，按顺序完成工程基线校准：
 
 1. **工具链对齐**：
-   - Flutter SDK 与 Windows 侧一致（`3.41.9` 或同 `3.41.x` stable）、Xcode 最新稳定版、CocoaPods 已安装；
-   - 执行 `flutter pub get && (cd ios && pod install)`，确认无架构/Pod 依赖冲突。
+   - macOS 与 Windows 统一使用 Flutter `3.50.1` stable（Dart `3.14.0`），macOS 安装 Xcode 稳定版。
+   - 在仓库根目录执行 `flutter pub get --enforce-lockfile`。iOS 插件依赖由 Swift Package Manager 在构建时解析。
 2. **Xcode Runner 配置核对**：
    - **Deployment Target**：当前 `project.pbxproj` 为 `13.0`，建议统一提升至 **`iOS 15.0`**（或 `16.0`），避免 `camera_avfoundation` / `flutter_secure_storage` / 后续 `WidgetKit` / `health` 插件的旧系统 Pod 编译告警，同时继续保留 `@available(iOS 17, *)` 的 Vision 抠图守卫。
    - **Signing & Capabilities**：配置你的 Apple Developer Team，核对 `PRODUCT_BUNDLE_IDENTIFIER` 与 App Store Connect 一致，确保 Debug/Profile/Release 三个配置签名正确。

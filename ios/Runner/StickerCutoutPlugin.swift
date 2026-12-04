@@ -16,6 +16,13 @@ final class StickerCutoutPlugin: NSObject, FlutterPlugin {
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "deviceInfo":
+      #if targetEnvironment(simulator)
+      let isSimulator = true
+      #else
+      let isSimulator = false
+      #endif
+      result(["isSimulator": isSimulator, "systemMajorVersion": ProcessInfo.processInfo.operatingSystemVersion.majorVersion])
     case "isSupported":
       if #available(iOS 17, *) {
         result(["supported": true, "engine": Self.engine])

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:bodytrace_flutter/core/config/app_config.dart';
@@ -13,12 +14,12 @@ import 'package:bodytrace_flutter/features/capture/meal_photo_camera.dart';
 import 'package:bodytrace_flutter/features/journal/meal_photo_card.dart';
 import 'package:bodytrace_flutter/features/journal/meal_photo_image.dart';
 import 'package:bodytrace_flutter/features/shell/app_shell.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image_picker/image_picker.dart';
 
 Future<ProviderContainer> _open(
   WidgetTester tester,
@@ -126,7 +127,78 @@ class _LiveController extends BodyTraceController {
   }
 }
 
+class _PermissionCamera extends CameraPlatform {
+  final requests = <Completer<int>>[];
+
+  @override
+  Future<List<CameraDescription>> availableCameras() async => const [
+    CameraDescription(
+      name: 'back',
+      lensDirection: CameraLensDirection.back,
+      sensorOrientation: 0,
+    ),
+  ];
+
+  @override
+  Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() =>
+      const Stream.empty();
+
+  @override
+  Future<int> createCameraWithSettings(
+    CameraDescription camera,
+    MediaSettings? settings,
+  ) {
+    final request = Completer<int>();
+    requests.add(request);
+    return request.future;
+  }
+
+  @override
+  Future<void> dispose(int cameraId) async {}
+}
+
 void main() {
+  for (final resumeFirst in [true, false]) {
+    testWidgets('权限拒绝在恢复前后均只请求一次（先恢复：$resumeFirst）', (tester) async {
+      final camera = _PermissionCamera();
+      final previous = CameraPlatform.instance;
+      CameraPlatform.instance = camera;
+      addTearDown(() => CameraPlatform.instance = previous);
+      final lifecycle = tester.binding.handleAppLifecycleStateChanged;
+      lifecycle(AppLifecycleState.resumed);
+      await _open(
+        tester,
+        _LiveController(_PhotoApi()),
+        home: Scaffold(
+          body: MealPhotoCamera(
+            mealType: MealType.lunch,
+            onMealChanged: (_) {},
+            onFinished: (_, _) {},
+          ),
+        ),
+      );
+      lifecycle(AppLifecycleState.inactive);
+      if (resumeFirst) lifecycle(AppLifecycleState.resumed);
+      camera.requests.single.completeError(
+        CameraException('CameraAccessDenied', null),
+      );
+      await tester.pump();
+      if (!resumeFirst) lifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(camera.requests, hasLength(1));
+      expect(find.textContaining('未获得相机权限'), findsOneWidget);
+
+      lifecycle(AppLifecycleState.paused);
+      lifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(camera.requests, hasLength(2));
+      camera.requests.last.completeError(
+        CameraException('CameraAccessDenied', null),
+      );
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
   testWidgets('已有食物但尚无餐照时，可从原餐次直接补拍第一张', (tester) async {
     final controller = BodyTraceController(
       secureStore: MemoryKeyValueStore(),

@@ -1,4 +1,4 @@
-package com.bodytrace.bodytrace_flutter
+package com.aigcwe.bodytrace
 
 import kotlin.math.PI
 import kotlin.math.ceil

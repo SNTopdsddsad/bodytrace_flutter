@@ -47,6 +47,51 @@ Future<ProviderContainer> _show(
 }
 
 void main() {
+  testWidgets('切换服务端前可取消，确认后才清除会话和本机密钥', (tester) async {
+    final store = MemoryKeyValueStore();
+    final controller = BodyTraceController(
+      secureStore: store,
+      prefs: AppPreferences(null),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    await store.write(StorageKeys.deepSeekConfig, 'saved-key');
+    final container = await _show(tester, controller, const ProfileScreen());
+    BodyTraceState state() => container.read(bodyTraceControllerProvider);
+    final initialUrl = state().baseUrl;
+    const newUrl = 'https://other.example';
+    await tester.tap(find.text('档案与设置'));
+    await tester.pumpAndSettle();
+
+    Future<void> editUrl(String url) async {
+      final setting = find.text('BodyTrace 服务端地址');
+      await tester.ensureVisible(setting);
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), url);
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+    }
+
+    await editUrl('$initialUrl/api');
+    expect(state().baseUrl, '$initialUrl/api');
+    expect(state().isAuthenticated, isTrue);
+    await editUrl(newUrl);
+    expect(find.textContaining('待核对餐照的本地原图'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(state().baseUrl, '$initialUrl/api');
+    expect(state().isAuthenticated, isTrue);
+    expect(await store.read(StorageKeys.deepSeekConfig), 'saved-key');
+
+    await editUrl(newUrl);
+    await tester.tap(find.text('确认切换'));
+    await tester.pumpAndSettle();
+    expect(state().baseUrl, newUrl);
+    expect(state().isAuthenticated, isFalse);
+    expect(await store.read(StorageKeys.deepSeekConfig), isNull);
+  });
+
   for (final kind in [MeasurementKind.weight, MeasurementKind.bodyFat]) {
     testWidgets('${kind.label}首次微调要求输入，之后基于实测值调整', (tester) async {
       final controller = BodyTraceController(

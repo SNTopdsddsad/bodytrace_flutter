@@ -698,6 +698,34 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _saveServerUrl(String url) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    final target = AppConfig.serverUri(AppConfig.normalizeBaseUrl(url));
+    if (state.isAuthenticated &&
+        target != null &&
+        target.origin != Uri.parse(state.baseUrl).origin) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: ctx.tokens.card,
+          title: const Text('切换服务端？'),
+          content: Text(
+            '切换到 ${target.origin} 将退出当前账号，并清除本机 DeepSeek 密钥、贴纸缓存和待核对餐照的本地原图。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: TextButton.styleFrom(foregroundColor: ctx.tokens.coral),
+              child: const Text('确认切换'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     try {
       await ref.read(bodyTraceControllerProvider.notifier).updateBaseUrl(url);
     } on ApiException catch (error) {

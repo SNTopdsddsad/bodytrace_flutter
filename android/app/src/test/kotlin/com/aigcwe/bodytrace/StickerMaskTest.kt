@@ -1,4 +1,4 @@
-package com.bodytrace.bodytrace_flutter
+package com.aigcwe.bodytrace
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io' show ProcessInfo;
+import 'dart:io' show Platform, ProcessInfo;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -9,6 +9,7 @@ import 'package:bodytrace_flutter/core/native/sticker_cutout_service.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/main.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,8 +19,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _dumpStickerBase64 = bool.fromEnvironment('DUMP_STICKER_B64');
 
-void main() {
+Future<void> main() async {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  var eligible = false;
+  if (!kIsWeb && Platform.isIOS) {
+    const channel = MethodChannel(StickerCutoutService.channelName);
+    final device = await channel.invokeMapMethod<String, dynamic>('deviceInfo');
+    eligible = device!['isSimulator'] == false &&
+        (device['systemMajorVersion'] as int) >= 17;
+  }
 
   testWidgets('Phase 3B · iOS 真机 Vision 抠图、白墙降级与安全区巡检', (tester) async {
     binding.reportData = <String, dynamic>{};
@@ -182,7 +190,7 @@ void main() {
       'uiSmokePassed': true,
     });
     await tester.pumpWidget(const SizedBox.shrink());
-  }, timeout: const Timeout(Duration(minutes: 4)));
+  }, skip: !eligible, timeout: const Timeout(Duration(minutes: 4)));
 }
 
 Future<Map<String, dynamic>> _inspectSticker(Uint8List png) async {

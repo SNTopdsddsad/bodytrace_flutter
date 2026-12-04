@@ -227,15 +227,13 @@ final bodyTraceControllerProvider =
 
 class BodyTraceController extends StateNotifier<BodyTraceState> {
   BodyTraceController({
-    required SecureKeyValueStore secureStore,
-    AppPreferences? prefs,
+    required this._secureStore,
+    this._prefs,
     BodyTraceApiClient? apiClient,
     DeepSeekClient? aiClient,
     StickerCacheStore? stickerCache,
     bool autoBootstrap = true,
-  })  : _secureStore = secureStore,
-        _stickerCache = stickerCache ?? StickerCacheStore(),
-        _prefs = prefs,
+  })  : _stickerCache = stickerCache ?? StickerCacheStore(),
         _uuid = const Uuid(),
         super(
           BodyTraceState(

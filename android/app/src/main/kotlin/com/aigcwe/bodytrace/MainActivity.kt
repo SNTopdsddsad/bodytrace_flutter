@@ -1,4 +1,4 @@
-package com.bodytrace.bodytrace_flutter
+package com.aigcwe.bodytrace
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

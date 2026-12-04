@@ -1,4 +1,4 @@
-package com.bodytrace.bodytrace_flutter
+package com.aigcwe.bodytrace
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment

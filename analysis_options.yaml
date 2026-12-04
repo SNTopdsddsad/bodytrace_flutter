@@ -14,9 +14,7 @@ analyzer:
     - ios/**
     - web/**
   errors:
-    # Flutter 3.47+ deprecates package:flutter/material.dart & cupertino.dart
-    # ahead of standalone material_ui/cupertino_ui migration; silence until
-    # Windows and macOS SDKs migrate together.
+    # The app still uses Flutter's deprecated Material and Cupertino libraries.
     deprecated_member_use: ignore
 include: package:flutter_lints/flutter.yaml
 

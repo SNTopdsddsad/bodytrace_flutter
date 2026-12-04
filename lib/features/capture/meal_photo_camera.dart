@@ -100,7 +100,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
   }
 
   Future<void> _startCamera() async {
-    if (_camera != null || !_needsLiveCamera) return;
+    if (_camera != null || _cameraDenied || !_needsLiveCamera) return;
     final generation = ++_cameraGeneration;
     await _cameraRelease;
     if (!mounted || generation != _cameraGeneration || !_needsLiveCamera) {
@@ -165,6 +165,13 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     if (state == AppLifecycleState.resumed) {
       _startCamera();
     } else {
+      // 系统权限弹窗会让应用短暂失焦，保留这次初始化以接收授权结果。
+      if (state == AppLifecycleState.inactive &&
+          _camera != null &&
+          !_cameraReady) {
+        return;
+      }
+      if (state == AppLifecycleState.paused) _cameraDenied = false;
       setState(_stopCamera);
     }
   }
