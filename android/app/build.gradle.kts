@@ -28,10 +28,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         applicationId = "com.aigcwe.bodytrace"
         minSdk = flutter.minSdkVersion
@@ -76,6 +72,12 @@ gradle.taskGraph.whenReady {
                 "请参考 android/key.properties.example 配置正式 Upload Keystore，" +
                 "或仅在本地临时测试时显式追加 -PallowDebugReleaseSigning=true。"
         )
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
