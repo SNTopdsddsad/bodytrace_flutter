@@ -36,6 +36,7 @@ part 'workout_actions.dart';
 part 'demo_workouts.dart';
 part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
+part 'meal_delete_actions.dart';
 part 'meal_photo_actions.dart';
 part 'demo_food_library.dart';
 
@@ -80,6 +81,9 @@ class BodyTraceState {
     this.recentMealsError,
     this.mealCopyBusy = false,
     this.uncertainMealCopy,
+    this.pendingMealDeletion,
+    this.mealClearBusy = false,
+    this.mealNotice,
     this.pendingPhotos = const [],
     this.activePhotoSlots = const {},
     this.photoGeneration = 0,
@@ -113,6 +117,9 @@ class BodyTraceState {
   final String? recentMealsError;
   final bool mealCopyBusy;
   final UncertainMealCopy? uncertainMealCopy;
+  final PendingMealDeletion? pendingMealDeletion;
+  final bool mealClearBusy;
+  final MealNotice? mealNotice;
   final List<PendingMealPhoto> pendingPhotos;
   final Set<(String, MealType)> activePhotoSlots;
   final int photoGeneration;
@@ -159,6 +166,9 @@ class BodyTraceState {
     Object? recentMealsError = _unset,
     bool? mealCopyBusy,
     Object? uncertainMealCopy = _unset,
+    Object? pendingMealDeletion = _unset,
+    bool? mealClearBusy,
+    Object? mealNotice = _unset,
     List<PendingMealPhoto>? pendingPhotos,
     Set<(String, MealType)>? activePhotoSlots,
     int? photoGeneration,
@@ -201,6 +211,13 @@ class BodyTraceState {
       mealCopyBusy: mealCopyBusy ?? this.mealCopyBusy,
       uncertainMealCopy: identical(uncertainMealCopy, _unset)
           ? this.uncertainMealCopy : uncertainMealCopy as UncertainMealCopy?,
+      pendingMealDeletion: identical(pendingMealDeletion, _unset)
+          ? this.pendingMealDeletion
+          : pendingMealDeletion as PendingMealDeletion?,
+      mealClearBusy: mealClearBusy ?? this.mealClearBusy,
+      mealNotice: identical(mealNotice, _unset)
+          ? this.mealNotice
+          : mealNotice as MealNotice?,
       pendingPhotos: pendingPhotos ?? this.pendingPhotos,
       activePhotoSlots: activePhotoSlots ?? this.activePhotoSlots,
       photoGeneration: photoGeneration ?? this.photoGeneration,
@@ -232,6 +249,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     BodyTraceApiClient? apiClient,
     DeepSeekClient? aiClient,
     StickerCacheStore? stickerCache,
+    this.mealDeleteUndoWindow = const Duration(milliseconds: 4500),
     bool autoBootstrap = true,
   })  : _stickerCache = stickerCache ?? StickerCacheStore(),
         _uuid = const Uuid(),
@@ -262,6 +280,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   AiConversation _conversation = AiConversation();
   bool _legacyAiKey = false;
   final StickerCacheStore _stickerCache;
+  final Duration mealDeleteUndoWindow;
+  Timer? _pendingMealDeleteTimer;
+  PendingMealDeletion? _pendingMealDelete;
+  Future<void>? _pendingMealDeleteFlush;
+  int _pendingMealDeleteToken = 0;
+  int _mealNoticeId = 0;
   final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
   Future<void> _photoCacheQueue = Future.value();
@@ -304,6 +328,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   @override
   void dispose() {
+    _cancelPendingMealDeleteLocal();
     _resetAiMemory();
     _aiClient.close();
     _invalidatePhotoWork();
@@ -319,6 +344,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   void _resetSession({String? baseUrl, String? message}) {
+    _cancelPendingMealDeleteLocal();
     _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
@@ -603,6 +629,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   Future<void> signOut() async {
     final live = state.mode == AppSessionMode.live;
+    if (live) {
+      await flushPendingMealDeletion().catchError((Object _) {});
+    } else {
+      _cancelPendingMealDeleteLocal();
+    }
     final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
     _resetSession();
     final cacheCleanup = _photoCacheQueue;
@@ -646,6 +677,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void> refreshAll() async {
     if (state.mode != AppSessionMode.live) return;
 
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+      if (state.mode != AppSessionMode.live) return;
+    }
+
     final session = _sessionEpoch;
     final load = ++_dayLoad;
     final fullLoad = ++_fullLoad;
@@ -686,6 +722,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void> selectDate(String ymd) async {
     if (!state.isAuthenticated) return;
     if (BizDate.isFuture(ymd, referenceToday: state.today)) return;
+    final pendingDate = _pendingMealDelete?.date;
+    if (pendingDate == ymd) {
+      await flushPendingMealDeletion();
+    } else if (_pendingMealDelete != null) {
+      unawaited(flushPendingMealDeletion());
+    }
+    if (!state.isAuthenticated) return;
     final changed = state.selectedDate != ymd;
     if (changed) {
       for (final token in _photoRuns.values) { token.cancel(); }
@@ -790,6 +833,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final date = state.selectedDate;
     final session = _sessionEpoch;
     final day = _dateEpoch;
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+      if (!_currentSession(session)) {
+        throw const ApiException(message: '请先登录。');
+      }
+    }
     final MealEntry entry;
     if (state.isDemo) {
       entry = MealEntry(
@@ -832,6 +881,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }) async {
     final session = _sessionEpoch;
     final day = _dateEpoch;
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+      if (!_currentSession(session)) {
+        throw const ApiException(message: '会话已变更，请重新操作。');
+      }
+    }
     final MealEntry updated;
     if (state.isDemo) {
       updated = entry.copyWith(
@@ -875,6 +930,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<void> deleteMealEntry(String entryId) async {
+    if (_pendingMealDelete?.entry.id == entryId) {
+      await flushPendingMealDeletion();
+      return;
+    }
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+    }
     final session = _sessionEpoch;
     final day = _dateEpoch;
     final date = state.selectedDate;
@@ -923,55 +985,35 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     for (final group in current.byMeal) {
       final entries = [...group.entries];
       final index = entries.indexWhere((entry) => entry.id == id);
+      var changed = false;
       if (index >= 0) {
+        changed = true;
         if (saved == null) {
           entries.removeAt(index);
         } else {
           entries[index] = saved;
         }
       } else if (saved != null && saved.mealType == group.mealType) {
+        changed = true;
         entries.add(saved);
       }
-      nextGroups.add(MealGroup(
-        mealType: group.mealType,
-        label: group.label,
-        entries: entries,
-        photos: group.photos,
-      ));
-    }
-    double cal = 0, pro = 0, carb = 0, fat = 0;
-    for (final g in nextGroups) {
-      for (final e in g.entries) {
-        cal += e.calories;
-        pro += e.protein;
-        carb += e.carbs;
-        fat += e.fat;
+      if (!changed) {
+        nextGroups.add(group);
+      } else {
+        nextGroups.add(
+          MealGroup(
+            mealType: group.mealType,
+            label: group.label,
+            entries: entries,
+            photos: group.photos,
+            version: state.isDemo
+                ? _demoMealVersion(entries, group.photos)
+                : null,
+          ),
+        );
       }
     }
-    state = state.copyWith(
-      summary: DailySummary(
-        date: current.date,
-        byMeal: nextGroups,
-        totals: MacroTotals(
-          calories: NutritionMath.round1(cal),
-          protein: NutritionMath.round1(pro),
-          carbs: NutritionMath.round1(carb),
-          fat: NutritionMath.round1(fat),
-        ),
-        goals: current.goals,
-        goalSource: current.goalSource,
-      ),
-    );
-    if (state.isDemo) {
-      _demoDays[current.date] = state.summary!;
-      final loggedFood = state.foods.where((item) => item.id == saved?.foodId).firstOrNull;
-      state = state.copyWith(
-        recentMeals: _demoMealHistory(current.date, _demoDays, state.foods),
-        recentMealsDate: current.date,
-        recentFoods: loggedFood == null ? state.recentFoods :
-            [loggedFood, ...state.recentFoods.where((food) => food.id != loggedFood.id)].take(12).toList(),
-      );
-    }
+    _commitSummaryGroups(current, nextGroups, loggedFoodId: saved?.foodId);
   }
 
   // ---------------------------------------------------------------------------
@@ -1351,14 +1393,17 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         state.supplementWriteBusy ||
         state.foodWriteBusy ||
         state.mealCopyBusy ||
+        state.mealClearBusy ||
         _conversation.writing) {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
+    _cancelPendingMealDeleteLocal();
     final epoch = _sessionEpoch;
     final owner = photoOwner;
     _clearingRecords = true;
     _invalidatePhotoWork();
     state = state.copyWith(
+      pendingMealDeletion: null,
       photoClearing: true,
       photoGeneration: _photoGeneration,
       pendingPhotos: const [],
@@ -1778,24 +1823,28 @@ class _DemoFixtures {
           label: '早餐',
           entries: [breakfast],
           photos: const [],
+          version: _demoMealVersion([breakfast], const []),
         ),
         MealGroup(
           mealType: MealType.lunch,
           label: '午餐',
           entries: [lunch],
           photos: const [],
+          version: _demoMealVersion([lunch], const []),
         ),
         MealGroup(
           mealType: MealType.dinner,
           label: '晚餐',
           entries: dinnerEntries,
           photos: const [],
+          version: _demoMealVersion(dinnerEntries, const []),
         ),
         MealGroup(
           mealType: MealType.snack,
           label: '加餐',
           entries: snacks,
           photos: const [],
+          version: _demoMealVersion(snacks, const []),
         ),
       ],
       totals: totals,

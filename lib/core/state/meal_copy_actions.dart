@@ -24,6 +24,7 @@ extension MealCopyActions on BodyTraceController {
     required MealType targetMealType,
   }) async {
     if (_data.mealCopyBusy ||
+        _data.mealClearBusy ||
         _data.uncertainMealCopy != null ||
         _clearingRecords) {
       return false;
@@ -64,6 +65,10 @@ extension MealCopyActions on BodyTraceController {
     final day = _dateEpoch;
     _data = _data.copyWith(mealCopyBusy: true);
     try {
+      if (hasPendingMealDeletion) {
+        await flushPendingMealDeletion();
+        if (!_currentSession(session)) return false;
+      }
       final List<MealEntry> entries;
       try {
         if (_data.isDemo) {

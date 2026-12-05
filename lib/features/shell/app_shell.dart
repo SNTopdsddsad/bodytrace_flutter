@@ -47,6 +47,12 @@ class _AppShellState extends ConsumerState<AppShell>
           followToday: () => mounted && ModalRoute.of(context)?.isCurrent == true,
         ),
       );
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(
+        ref.read(bodyTraceControllerProvider.notifier).flushPendingMealDeletion(),
+      );
     }
   }
 

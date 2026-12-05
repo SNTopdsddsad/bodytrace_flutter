@@ -162,7 +162,9 @@ extension MealPhotoActions on BodyTraceController {
   }
 
   CancelToken? _beginPhotoRun(MealPhotoSlot slot) {
-    if (!isPhotoSlotCurrent(slot) || _photoRuns.containsKey(slot._key)) {
+    if (!isPhotoSlotCurrent(slot) ||
+        _data.mealClearBusy ||
+        _photoRuns.containsKey(slot._key)) {
       return null;
     }
     final token = CancelToken();
@@ -534,18 +536,27 @@ extension MealPhotoActions on BodyTraceController {
             label: slot.mealType.label,
             entries: const [],
             photos: [saved],
+            version: _data.isDemo ? _demoMealVersion(const [], [saved]) : null,
           ),
         for (final group in current.byMeal)
           if (group.mealType != slot.mealType)
             group
           else
-            MealGroup(
-              mealType: group.mealType,
-              label: group.label,
-              entries: group.entries,
-              photos: ([...group.photos.where((p) => p.id != id), ?saved]
-                ..sort((a, b) => a.position.compareTo(b.position))),
-            ),
+            () {
+              final nextPhotos = [
+                ...group.photos.where((p) => p.id != id),
+                ?saved,
+              ]..sort((a, b) => a.position.compareTo(b.position));
+              return MealGroup(
+                mealType: group.mealType,
+                label: group.label,
+                entries: group.entries,
+                photos: nextPhotos,
+                version: _data.isDemo
+                    ? _demoMealVersion(group.entries, nextPhotos)
+                    : null,
+              );
+            }(),
       ],
     );
     _data = _data.copyWith(summary: summary);

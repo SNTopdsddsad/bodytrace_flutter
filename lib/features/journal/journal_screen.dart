@@ -8,6 +8,7 @@ import '../../core/config/app_config.dart';
 import '../../core/domain/meal_reuse_helper.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/models/profile_models.dart';
+import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -16,11 +17,16 @@ import '../../core/widgets/sticker_hero.dart';
 import '../capture/meal_reuse_panel.dart';
 import '../capture/quick_capture_screen.dart';
 import '../trends/diet_trends_screen.dart';
+import 'meal_action_widgets.dart';
 import 'meal_detail_screen.dart';
 import 'meal_photo_card.dart';
 
+enum _EntryQuickAction { editGrams, deleteEntry, clearMeal }
+
+enum _MealHeaderQuickAction { clearMeal }
+
 /// Screen 01 · 今日口袋（`wash-green`）.
-class JournalScreen extends ConsumerWidget {
+class JournalScreen extends ConsumerStatefulWidget {
   const JournalScreen({
     super.key,
     required this.onOpenSupplements,
@@ -33,9 +39,231 @@ class JournalScreen extends ConsumerWidget {
   final VoidCallback onOpenCapture;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<JournalScreen> createState() => _JournalScreenState();
+}
+
+class _JournalScreenState extends ConsumerState<JournalScreen> {
+  final ValueNotifier<String?> _openSwipeKey = ValueNotifier<String?>(null);
+  bool _preparingClear = false;
+
+  @override
+  void dispose() {
+    _openSwipeKey.dispose();
+    super.dispose();
+  }
+
+  void _showFloatingFeedback(String message, {bool isError = false}) {
+    if (!mounted) return;
+    final tokens = context.tokens;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final dockOffset = (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(20, 0, 20, dockOffset),
+          backgroundColor: isError ? tokens.coral : tokens.charcoal,
+          shape: const StadiumBorder(),
+          duration: const Duration(seconds: 3),
+          content: Text(
+            message,
+            style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
+          ),
+        ),
+      );
+  }
+
+  void _deleteEntry(MealEntry entry) {
+    _openSwipeKey.value = null;
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    ref.read(bodyTraceControllerProvider.notifier).stageDeleteMealEntry(entry);
+  }
+
+  Future<void> _editEntryGrams(MealEntry entry) async {
+    final next = await showMealGramsEditorSheet(context, entry);
+    if (next == null || !mounted) return;
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .updateMealGrams(entry: entry, nextGrams: next);
+      if (!mounted) return;
+      HapticFeedback.lightImpact();
+      _showFloatingFeedback(
+        '已更新「${entry.name}」为 ${NutritionMath.formatNumber(next)}g',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '更新份量失败，请稍后重试。';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  Future<void> _openEntryContextMenu(
+    MealEntry entry,
+    MealGroup group,
+    Rect anchorRect,
+  ) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    final canClear =
+        !BizDate.isFuture(state.selectedDate, referenceToday: state.today) &&
+        !state.mealClearBusy &&
+        (group.entries.isNotEmpty || group.photos.isNotEmpty);
+    final choice = await showMealContextPillMenu<_EntryQuickAction>(
+      context: context,
+      anchorRect: anchorRect,
+      actions: [
+        const MealContextAction(
+          value: _EntryQuickAction.editGrams,
+          label: '改克数',
+          icon: Icons.tune_rounded,
+        ),
+        const MealContextAction(
+          value: _EntryQuickAction.deleteEntry,
+          label: '删除',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+        ),
+        if (canClear)
+          MealContextAction(
+            value: _EntryQuickAction.clearMeal,
+            label: '清空${group.label}',
+            icon: Icons.layers_clear_outlined,
+            destructive: true,
+          ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _EntryQuickAction.editGrams:
+        await _editEntryGrams(entry);
+      case _EntryQuickAction.deleteEntry:
+        _deleteEntry(entry);
+      case _EntryQuickAction.clearMeal:
+        await _requestClearMeal(group.mealType);
+    }
+  }
+
+  Future<void> _openHeaderContextMenu(
+    MealGroup group,
+    Rect anchorRect,
+  ) async {
+    final choice = await showMealContextPillMenu<_MealHeaderQuickAction>(
+      context: context,
+      anchorRect: anchorRect,
+      actions: [
+        MealContextAction(
+          value: _MealHeaderQuickAction.clearMeal,
+          label: '清空${group.label}',
+          icon: Icons.layers_clear_outlined,
+          destructive: true,
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    await _requestClearMeal(group.mealType);
+  }
+
+  Future<void> _openTrends() async {
+    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    if (controller.hasPendingMealDeletion) {
+      await controller.flushPendingMealDeletion();
+      if (!mounted) return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const DietTrendsScreen()),
+    );
+  }
+
+  Future<void> _requestClearMeal(MealType mealType) async {
+    if (_preparingClear) return;
+    _preparingClear = true;
+    _openSwipeKey.value = null;
+    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    final MealGroup? group;
+    try {
+      group = await controller.prepareMealForClear(mealType);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '无法读取餐次信息，请稍后重试。';
+      _showFloatingFeedback(message, isError: true);
+      return;
+    } finally {
+      _preparingClear = false;
+    }
+    if (!mounted || group == null) return;
+    if (group.entries.isEmpty && group.photos.isEmpty) {
+      _showFloatingFeedback('${group.label}已经是空的');
+      return;
+    }
+    final version = group.version;
+    if (version == null || version.isEmpty) {
+      _showFloatingFeedback('餐次版本未就绪，请下拉刷新后重试。', isError: true);
+      return;
+    }
+
+    final beforeState = ref.read(bodyTraceControllerProvider);
+    final targetDate = beforeState.selectedDate;
+    final confirmed = await showClearMealConfirmDialog(
+      context: context,
+      date: targetDate,
+      today: beforeState.today,
+      group: group,
+    );
+    if (!confirmed || !mounted) return;
+    if (ref.read(bodyTraceControllerProvider).selectedDate != targetDate) {
+      return;
+    }
+
+    try {
+      final cleared = await controller.clearMeal(
+        date: targetDate,
+        mealType: mealType,
+        version: version,
+      );
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      final msg = switch ((cleared.mealEntries > 0, cleared.mealPhotos > 0)) {
+        (true, true) =>
+          '已清空${group.label}（${cleared.mealEntries} 条食物、${cleared.mealPhotos} 张餐照）',
+        (true, false) => '已清空${group.label}（${cleared.mealEntries} 条食物）',
+        (false, true) => '已清空${group.label}（${cleared.mealPhotos} 张餐照）',
+        (false, false) => '${group.label}原本就是空的',
+      };
+      _showFloatingFeedback(msg);
+    } on MealClearConflictException catch (conflict) {
+      if (!mounted) return;
+      _showFloatingFeedback(conflict.message, isError: true);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '清空失败，请稍后重试。';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<String>(
+      bodyTraceControllerProvider.select((s) => s.selectedDate),
+      (_, _) => _openSwipeKey.value = null,
+    );
+    ref.listen<MealNotice?>(
+      bodyTraceControllerProvider.select((s) => s.mealNotice),
+      (prev, next) {
+        if (next != null && next.id != prev?.id) {
+          _showFloatingFeedback(next.message, isError: next.isError);
+        }
+      },
+    );
+
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
+    final pendingDelete = state.pendingMealDeletion;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final undoBottomOffset =
+        (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
     final today = state.today;
     final selectedDate = state.selectedDate;
     final summary = state.summary?.date == selectedDate ? state.summary : null;
@@ -88,14 +316,23 @@ class JournalScreen extends ConsumerWidget {
         )
         .toSet();
 
-    return RefreshIndicator(
-      color: tokens.charcoal,
-      onRefresh: () =>
-          ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
-        children: [
+    return Stack(
+      children: [
+        NotificationListener<ScrollStartNotification>(
+          onNotification: (_) {
+            if (_openSwipeKey.value != null) {
+              _openSwipeKey.value = null;
+            }
+            return false;
+          },
+          child: RefreshIndicator(
+            color: tokens.charcoal,
+            onRefresh: () =>
+                ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
+              children: [
           Row(
             children: [
               Expanded(
@@ -149,11 +386,7 @@ class JournalScreen extends ConsumerWidget {
                   horizontal: 12,
                   vertical: 7,
                 ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DietTrendsScreen(),
-                  ),
-                ),
+                onTap: _openTrends,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -268,6 +501,7 @@ class JournalScreen extends ConsumerWidget {
               _MealPouchCard(
                 date: selectedDate,
                 group: group,
+                openSwipeKey: _openSwipeKey,
                 onTapEntry: (entry) {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
@@ -275,6 +509,10 @@ class JournalScreen extends ConsumerWidget {
                     ),
                   );
                 },
+                onDeleteEntry: _deleteEntry,
+                onLongPressEntry: _openEntryContextMenu,
+                onClearMeal: _requestClearMeal,
+                onLongPressHeader: _openHeaderContextMenu,
               ),
               const SizedBox(height: 12),
             ],
@@ -352,7 +590,7 @@ class JournalScreen extends ConsumerWidget {
                           .isEmpty,
                 ))
               AiryCard(
-                onTap: onOpenCapture,
+                onTap: widget.onOpenCapture,
                 child: Row(
                   children: [
                     const StickerHero(
@@ -407,6 +645,7 @@ class JournalScreen extends ConsumerWidget {
                   _MealPouchCard(
                     date: selectedDate,
                     group: group,
+                    openSwipeKey: _openSwipeKey,
                     onTapEntry: (entry) {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -414,6 +653,10 @@ class JournalScreen extends ConsumerWidget {
                         ),
                       );
                     },
+                    onDeleteEntry: _deleteEntry,
+                    onLongPressEntry: _openEntryContextMenu,
+                    onClearMeal: _requestClearMeal,
+                    onLongPressHeader: _openHeaderContextMenu,
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -429,7 +672,7 @@ class JournalScreen extends ConsumerWidget {
                 child: AiryCard(
                   radius: BodyTraceTokens.miniCardRadius,
                   padding: const EdgeInsets.all(14),
-                  onTap: onOpenSupplements,
+                  onTap: widget.onOpenSupplements,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -477,7 +720,7 @@ class JournalScreen extends ConsumerWidget {
                 child: AiryCard(
                   radius: BodyTraceTokens.miniCardRadius,
                   padding: const EdgeInsets.all(14),
-                  onTap: onOpenBody,
+                  onTap: widget.onOpenBody,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -524,6 +767,29 @@ class JournalScreen extends ConsumerWidget {
           ),
         ],
       ),
+    ),
+        ),
+          if (pendingDelete != null)
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: undoBottomOffset,
+            child: Center(
+              child: MealDeleteUndoBar(
+                pending: pendingDelete,
+                duration: ref
+                    .read(bodyTraceControllerProvider.notifier)
+                    .mealDeleteUndoWindow,
+                onUndo: () => ref
+                    .read(bodyTraceControllerProvider.notifier)
+                    .undoPendingMealDeletion(),
+                onDismiss: () => ref
+                    .read(bodyTraceControllerProvider.notifier)
+                    .flushPendingMealDeletion(),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1042,25 +1308,39 @@ class _MealPouchCard extends ConsumerWidget {
   const _MealPouchCard({
     required this.date,
     required this.group,
+    required this.openSwipeKey,
     required this.onTapEntry,
+    required this.onDeleteEntry,
+    required this.onLongPressEntry,
+    required this.onClearMeal,
+    required this.onLongPressHeader,
   });
 
   final String date;
   final MealGroup group;
+  final ValueNotifier<String?> openSwipeKey;
   final void Function(MealEntry entry) onTapEntry;
+  final void Function(MealEntry entry) onDeleteEntry;
+  final void Function(MealEntry entry, MealGroup group, Rect anchorRect)
+  onLongPressEntry;
+  final void Function(MealType mealType) onClearMeal;
+  final void Function(MealGroup group, Rect anchorRect) onLongPressHeader;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final hasPending = ref.watch(
-      bodyTraceControllerProvider.select(
-        (state) => state.pendingPhotos.any(
-          (p) => p.slot.date == date && p.slot.mealType == group.mealType,
-        ),
-      ),
+    final state = ref.watch(bodyTraceControllerProvider);
+    final hasPending = state.pendingPhotos.any(
+      (p) => p.slot.date == date && p.slot.mealType == group.mealType,
     );
     final entries = group.entries;
     final hasEntries = entries.isNotEmpty;
+    final isFuture = BizDate.isFuture(date, referenceToday: state.today);
+    final canClearHeader =
+        !isFuture &&
+        !state.mealClearBusy &&
+        !state.photoClearing &&
+        (hasEntries || group.photos.isNotEmpty);
     final totalCarbs = entries.fold<double>(0, (sum, e) => sum + e.carbs);
     final totalProtein = entries.fold<double>(0, (sum, e) => sum + e.protein);
     final totalFat = entries.fold<double>(0, (sum, e) => sum + e.fat);
@@ -1071,98 +1351,111 @@ class _MealPouchCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              MealPhotoHeroSlot(
-                group: group,
-                heroTag: entries.length == 1
-                    ? 'meal-sticker-${entries.single.id}'
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          group.label,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.inkPrimary,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.card.withValues(alpha: 0.86),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            hasEntries ? '${entries.length} 项' : '餐照',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.inkSecondary,
-                              fontFeatures: AppTheme.tabularNums,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 3),
-                    if (hasEntries)
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: NutritionMath.formatNumber(
-                                group.totalCalories,
-                              ),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: tokens.inkPrimary,
-                              ),
-                            ),
-                            TextSpan(
-                              text:
-                                  ' kcal · 碳${NutritionMath.formatNumber(totalCarbs)} 蛋${NutritionMath.formatNumber(totalProtein)} 脂${NutritionMath.formatNumber(totalFat)}',
-                            ),
-                          ],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: tokens.inkMuted,
-                          fontFeatures: AppTheme.tabularNums,
-                        ),
-                      )
-                    else
-                      Text(
-                        group.photos.isNotEmpty
-                            ? '${group.photos.length} 张餐照贴纸'
-                            : '餐照待核对',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: tokens.inkMuted,
-                          fontFeatures: AppTheme.tabularNums,
-                        ),
-                      ),
-                  ],
+          SwipeableMealActionTile(
+            key: ValueKey('meal-header-$date-${group.mealType.apiValue}'),
+            swipeKey: 'header:$date:${group.mealType.apiValue}',
+            openSwipeKey: openSwipeKey,
+            actionLabel: '清空${group.label}',
+            actionSemanticLabel: '清空${group.label}',
+            actionWidth: 96,
+            enabled: canClearHeader,
+            onTriggerAction: () => onClearMeal(group.mealType),
+            onLongPress: canClearHeader
+                ? (rect) => onLongPressHeader(group, rect)
+                : null,
+            child: Row(
+              children: [
+                MealPhotoHeroSlot(
+                  group: group,
+                  heroTag: entries.length == 1
+                      ? 'meal-sticker-${entries.single.id}'
+                      : null,
                 ),
-              ),
-              const SizedBox(width: 8),
-              MealPhotoCapturePill(date: date, group: group),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            group.label,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.card.withValues(alpha: 0.86),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              hasEntries ? '${entries.length} 项' : '餐照',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                                color: tokens.inkSecondary,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      if (hasEntries)
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: NutritionMath.formatNumber(
+                                  group.totalCalories,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                              TextSpan(
+                                text:
+                                    ' kcal · 碳${NutritionMath.formatNumber(totalCarbs)} 蛋${NutritionMath.formatNumber(totalProtein)} 脂${NutritionMath.formatNumber(totalFat)}',
+                              ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: tokens.inkMuted,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        )
+                      else
+                        Text(
+                          group.photos.isNotEmpty
+                              ? '${group.photos.length} 张餐照贴纸'
+                              : '餐照待核对',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: tokens.inkMuted,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                MealPhotoCapturePill(date: date, group: group),
+              ],
+            ),
           ),
           if (hasPending) ...[
             const SizedBox(height: 10),
@@ -1174,9 +1467,17 @@ class _MealPouchCard extends ConsumerWidget {
             const SizedBox(height: 12),
             for (final entry in entries) ...[
               Divider(height: 1, thickness: 1, color: tokens.hairline),
-              InkWell(
+              SwipeableMealActionTile(
+                key: ValueKey('meal-row-${entry.id}'),
+                swipeKey: 'entry:${entry.id}',
+                openSwipeKey: openSwipeKey,
+                actionLabel: '删除',
+                fullSwipeLabel: '松手即删',
+                actionSemanticLabel: '删除 ${entry.name}',
+                enabled: !state.mealClearBusy && !state.photoClearing,
                 onTap: () => onTapEntry(entry),
-                borderRadius: BorderRadius.circular(14),
+                onTriggerAction: () => onDeleteEntry(entry),
+                onLongPress: (rect) => onLongPressEntry(entry, group, rect),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   child: Row(

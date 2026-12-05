@@ -10,6 +10,7 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/open_air_stat.dart';
 import '../../core/widgets/sticker_hero.dart';
+import 'meal_action_widgets.dart';
 
 /// Screen 04 · 餐食贴纸详情（动态餐次氛围渐变）.
 class MealDetailScreen extends ConsumerStatefulWidget {
@@ -32,88 +33,7 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
   }
 
   Future<void> _editGrams() async {
-    final controller = TextEditingController(
-      text: NutritionMath.formatNumber(_entry.grams),
-    );
-    final tokens = context.tokens;
-
-    final next = await showModalBottomSheet<double>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: tokens.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        return SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            MediaQuery.viewInsetsOf(ctx).bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '调整份量（按当前快照等比折算）',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final preset in const [100.0, 150.0, 200.0, 250.0, 300.0])
-                    ActionChip(
-                      backgroundColor: tokens.pill,
-                      side: BorderSide.none,
-                      shape: const StadiumBorder(),
-                      label: Text('${preset.round()}g'),
-                      onPressed: () {
-                        controller.text = preset.round().toString();
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  hintText: '输入克数（1 - 5000）',
-                  suffixText: 'g',
-                ),
-              ),
-              const SizedBox(height: 14),
-              FilledButton(
-                onPressed: () {
-                  final parsed = double.tryParse(controller.text.trim());
-                  if (parsed == null || parsed < 1 || parsed > 5000) return;
-                  Navigator.of(ctx).pop(parsed);
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: tokens.charcoal,
-                  foregroundColor: tokens.inkOnDark,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('保存克数'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
+    final next = await showMealGramsEditorSheet(context, _entry);
     if (next == null || !mounted) return;
     setState(() => _saving = true);
     try {
@@ -134,11 +54,15 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
   }
 
   Future<void> _deleteEntry() async {
+    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    if (controller.stageDeleteMealEntry(_entry)) {
+      HapticFeedback.mediumImpact();
+      Navigator.of(context).pop();
+      return;
+    }
     setState(() => _saving = true);
     try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .deleteMealEntry(_entry.id);
+      await controller.deleteMealEntry(_entry.id);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       Navigator.of(context).pop();

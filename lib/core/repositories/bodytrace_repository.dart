@@ -95,6 +95,24 @@ class BodyTraceRepository {
     await _api.delete('/api/v1/meals/$entryId');
   }
 
+  /// Atomically clears all food entries and active meal photos for one meal
+  /// using the optimistic `version` returned by `GET /api/v1/summary`.
+  Future<ClearedMealResult> clearMeal({
+    required String date,
+    required MealType mealType,
+    required String version,
+  }) async {
+    final data = await _api.delete(
+      '/api/v1/meals',
+      data: {
+        'date': date,
+        'mealType': mealType.apiValue,
+        'version': version,
+      },
+    );
+    return ClearedMealResult.fromJson(_asMap(_asMap(data)['cleared']));
+  }
+
   Future<List<RecentMealSummary>> getRecentMeals({
     required String date,
     int days = 14,

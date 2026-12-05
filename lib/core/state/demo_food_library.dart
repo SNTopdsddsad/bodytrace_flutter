@@ -83,6 +83,7 @@ DailySummary _emptyMealSummary(String date, DailyGoals goals) => DailySummary(
         label: type.label,
         entries: const [],
         photos: const [],
+        version: _demoMealVersion(const [], const []),
       ),
   ],
 );

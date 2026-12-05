@@ -173,6 +173,12 @@ extension FoodLibraryActions on BodyTraceController {
     int session,
   ) async {
     final date = _data.selectedDate;
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+      if (!_currentSession(session)) {
+        throw const ApiException(message: '会话已变更，请重新操作。');
+      }
+    }
     final entry = _data.isDemo
         ? MealEntry(
             id: _uuid.v4(),

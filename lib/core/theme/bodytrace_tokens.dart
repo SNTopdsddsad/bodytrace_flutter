@@ -51,6 +51,12 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   final Color coral;
   final Color hairline;
 
+  /// Soft pastel coral tint for swipe-to-delete capsules and destructive pills.
+  Color get coralSoft => Color.lerp(card, coral, 0.13)!;
+
+  /// Legible warm coral highlight inside dark charcoal overlays.
+  Color get coralOnDark => Color.lerp(coral, inkOnDark, 0.42)!;
+
   static const BodyTraceTokens light = BodyTraceTokens(
     canvas: Color(0xFFF9F8F6),
     card: Color(0xFFFFFFFF),

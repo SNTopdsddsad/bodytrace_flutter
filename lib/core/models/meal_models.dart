@@ -157,18 +157,24 @@ class MealGroup {
     required this.label,
     required this.entries,
     required this.photos,
+    this.version,
   });
 
   final MealType mealType;
   final String label;
   final List<MealEntry> entries;
   final List<MealPhoto> photos;
+  final String? version;
 
   double get totalCalories =>
       entries.fold(0, (sum, entry) => sum + entry.calories);
 
   factory MealGroup.fromJson(Map<String, dynamic> json) {
     final mealType = MealType.fromApi((json['mealType'] ?? 'snack').toString());
+    final rawVersion = json['version'];
+    final version = rawVersion is String && rawVersion.trim().isNotEmpty
+        ? rawVersion.trim()
+        : null;
     return MealGroup(
       mealType: mealType,
       label: (json['label'] ?? mealType.label).toString(),
@@ -180,6 +186,26 @@ class MealGroup {
           .whereType<Map<String, dynamic>>()
           .map(MealPhoto.fromJson)
           .toList(),
+      version: version,
+    );
+  }
+}
+
+class ClearedMealResult {
+  const ClearedMealResult({
+    required this.mealEntries,
+    required this.mealPhotos,
+  });
+
+  final int mealEntries;
+  final int mealPhotos;
+
+  bool get wasEmpty => mealEntries == 0 && mealPhotos == 0;
+
+  factory ClearedMealResult.fromJson(Map<String, dynamic> json) {
+    return ClearedMealResult(
+      mealEntries: (json['mealEntries'] as num?)?.toInt() ?? 0,
+      mealPhotos: (json['mealPhotos'] as num?)?.toInt() ?? 0,
     );
   }
 }
