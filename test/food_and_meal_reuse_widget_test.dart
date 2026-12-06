@@ -76,14 +76,14 @@ void main() {
     await _openJournal(tester, controller);
     await tester.tap(find.text('复用历史'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, '午餐'));
+    await tester.tap(find.byTooltip('午餐'));
     await tester.pumpAndSettle();
     expect(find.text('昨天 · 午餐'), findsOneWidget);
     expect(find.text('今天 · 午餐'), findsNothing);
     await tester.tap(find.text('全部餐次'));
     await tester.pumpAndSettle();
     expect(find.text('今天 · 午餐'), findsNothing);
-    await tester.tap(find.widgetWithText(ChoiceChip, '晚餐'));
+    await tester.tap(find.byTooltip('晚餐'));
     await tester.pumpAndSettle();
     expect(find.text('今天 · 午餐'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '复用').first);

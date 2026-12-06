@@ -81,10 +81,13 @@ void main() {
     expect(find.text('输入'), findsOneWidget);
     await tester.tap(find.text('输入'));
     await tester.pumpAndSettle();
-    expect(find.text('AI 估算'), findsOneWidget);
-    expect(find.text('复用'), findsOneWidget);
-    expect(find.text('手动'), findsOneWidget);
-    await tester.tap(find.text('查库'));
+    expect(find.text('发送估算'), findsOneWidget);
+    expect(find.text('手动记一笔'), findsOneWidget);
+    expect(find.text('复用历史'), findsOneWidget);
+    await tester.tap(find.byTooltip('午餐'));
+    await tester.pumpAndSettle();
+    expect(find.text('记一顿午餐'), findsOneWidget);
+    await tester.tap(find.textContaining('全部 ('));
     await tester.pumpAndSettle();
     expect(find.text('管理'), findsOneWidget);
 

@@ -41,6 +41,29 @@ class AppTheme {
         thickness: 1,
         space: 1,
       ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: tokens.charcoal,
+          foregroundColor: tokens.inkOnDark,
+          disabledBackgroundColor: tokens.pillMuted,
+          disabledForegroundColor: tokens.inkMuted,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          minimumSize: const Size(0, 46),
+          shape: const StadiumBorder(),
+          textStyle: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tokens.card,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: tokens.charcoal,
@@ -98,24 +121,56 @@ class AppTheme {
         fillColor: tokens.pill,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
-          vertical: 14,
+          vertical: 13,
         ),
-        border: OutlineInputBorder(
+        border: UnderlineInputBorder(
           borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
-        enabledBorder: OutlineInputBorder(
+        enabledBorder: UnderlineInputBorder(
           borderRadius: BorderRadius.circular(18),
           borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: tokens.charcoal.withValues(alpha: 0.25)),
+          borderSide: BorderSide(
+            color: tokens.charcoal.withValues(alpha: 0.22),
+            width: 1.2,
+          ),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(
+            color: tokens.coral.withValues(alpha: 0.65),
+            width: 1.2,
+          ),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(18),
+          borderSide: BorderSide(
+            color: tokens.coral,
+            width: 1.2,
+          ),
+        ),
+        labelStyle: TextStyle(
+          color: tokens.inkMuted,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w400,
+        ),
+        floatingLabelStyle: TextStyle(
+          color: tokens.inkSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
         ),
         hintStyle: TextStyle(
           color: tokens.inkMuted,
           fontSize: 14,
           fontWeight: FontWeight.w400,
+        ),
+        errorStyle: TextStyle(
+          color: tokens.coral,
+          fontSize: 11.5,
+          height: 1.35,
         ),
       ),
     );

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ai/deepseek_config.dart';
+import '../../core/ai/nutrition_drafts.dart';
 import '../../core/config/app_config.dart';
 import '../../core/media/meal_gallery.dart';
 import '../../core/models/meal_models.dart';
@@ -9,15 +13,20 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
+import '../../core/widgets/sticker_hero.dart';
 import '../ai/ai_nutrition_panel.dart';
+import '../ai/deepseek_config_sheet.dart';
+import '../foods/food_editor_sheet.dart';
 import '../foods/food_lookup_panel.dart';
+import '../foods/food_widgets.dart';
 import 'meal_photo_camera.dart';
 import 'meal_reuse_panel.dart';
 
 enum _CaptureMode { camera, input }
 
-enum _InputMode { ai, library, history, manual }
+enum _InputView { unified, library, history }
 
 class _QuickFoodPreset {
   const _QuickFoodPreset({
@@ -72,7 +81,7 @@ const _presets = <_QuickFoodPreset>[
   ),
 ];
 
-/// Screens 02 (一拍即贴相机) & 03 (AI 补记).
+/// Screens 02 (一拍即贴相机) & 03 (贴纸氛围头 + 一页融通输入台).
 class QuickCaptureScreen extends ConsumerStatefulWidget {
   const QuickCaptureScreen({
     super.key,
@@ -82,6 +91,7 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     this.openAi = false,
     this.recoveredGallery,
   });
+
   final MealType? initialMealType;
   final bool openHistory;
   final bool openLibrary;
@@ -94,34 +104,50 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
 
 class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   late _CaptureMode _mode;
-  late _InputMode _input;
+  late _InputView _view;
   late MealType _mealType;
-  final _nameCtrl = TextEditingController();
-  final _gramsCtrl = TextEditingController(text: '200');
-  final _kcalCtrl = TextEditingController(text: '165');
-  final _proteinCtrl = TextEditingController(text: '14');
-  final _carbsCtrl = TextEditingController(text: '18');
-  final _fatCtrl = TextEditingController(text: '5');
-  bool _saving = false;
+
+  final _omniboxCtrl = TextEditingController();
+  Timer? _refDebounce;
+  int _refSequence = 0;
+  List<ReferenceFoodItem> _referenceHits = [];
+  String? _referenceError;
+  bool _referenceSearching = false;
+  int _refGrams = 100;
+  bool _savingRef = false;
+  Object? _aiSessionKey;
+
+  BodyTraceController get _ctrl =>
+      ref.read(bodyTraceControllerProvider.notifier);
+
+  void _ensureRecentMealsLoaded() {
+    final state = ref.read(bodyTraceControllerProvider);
+    if (_mode == _CaptureMode.input &&
+        state.recentMealsDate != state.selectedDate &&
+        state.recentMealsError == null &&
+        !state.busy) {
+      _ctrl.loadRecentMeals();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      // The previous meal's nutrition action belongs to the journal it was shown on.
       final messenger = ScaffoldMessenger.of(context);
       messenger.clearSnackBars();
       messenger.removeCurrentSnackBar();
+      _ensureRecentMealsLoaded();
     });
     _mode = widget.openHistory || widget.openLibrary || widget.openAi
         ? _CaptureMode.input
         : _CaptureMode.camera;
-    _input = widget.openHistory
-        ? _InputMode.history
+    _view = widget.openHistory
+        ? _InputView.history
         : widget.openLibrary
-        ? _InputMode.library
-        : _InputMode.ai;
+        ? _InputView.library
+        : _InputView.unified;
     final hour = DateTime.now().toUtc().add(AppConfig.appUtcOffset).hour;
     _mealType =
         widget.initialMealType ??
@@ -131,171 +157,198 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
           >= 17 && < 21 => MealType.dinner,
           _ => MealType.snack,
         };
+    final state = ref.read(bodyTraceControllerProvider);
+    _aiSessionKey = (state.user?.id, state.mode, state.baseUrl);
+    _omniboxCtrl.text = _ctrl.ai.input;
   }
 
   @override
   void dispose() {
-    _nameCtrl.dispose();
-    _gramsCtrl.dispose();
-    _kcalCtrl.dispose();
-    _proteinCtrl.dispose();
-    _carbsCtrl.dispose();
-    _fatCtrl.dispose();
+    _refDebounce?.cancel();
+    _omniboxCtrl.dispose();
     super.dispose();
   }
 
-  void _applyPreset(_QuickFoodPreset preset) {
-    HapticFeedback.selectionClick();
+  void _syncSessionIfChanged(BodyTraceState state) {
+    final key = (state.user?.id, state.mode, state.baseUrl);
+    if (key != _aiSessionKey) {
+      _aiSessionKey = key;
+      _omniboxCtrl.text = _ctrl.ai.input;
+      _refDebounce?.cancel();
+      _refSequence++;
+      _referenceHits = [];
+      _referenceError = null;
+      _referenceSearching = false;
+    }
+  }
+
+  void _onOmniboxChanged(String raw) {
+    final chat = _ctrl.ai;
+    chat.input = raw;
+    final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
+    if (!hasAiSession && chat.error.isNotEmpty) {
+      chat.error = '';
+    }
+    _refDebounce?.cancel();
+    final query = raw.trim();
+    final sequence = ++_refSequence;
+    if (hasAiSession) {
+      setState(() {
+        _referenceHits = [];
+        _referenceError = null;
+        _referenceSearching = false;
+      });
+      return;
+    }
     setState(() {
-      _nameCtrl.text = preset.name;
-      _gramsCtrl.text = preset.grams.round().toString();
-      _kcalCtrl.text = preset.kcal100.round().toString();
-      _proteinCtrl.text = NutritionMath.formatNumber(preset.protein100);
-      _carbsCtrl.text = NutritionMath.formatNumber(preset.carbs100);
-      _fatCtrl.text = NutritionMath.formatNumber(preset.fat100);
+      _referenceHits = [];
+      _referenceError = null;
+      _referenceSearching = query.isNotEmpty;
+    });
+    if (query.isEmpty) return;
+    _refDebounce = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final hits = await _ctrl.searchReferenceFoods(query);
+        if (mounted && sequence == _refSequence) {
+          setState(() {
+            _referenceHits = hits;
+            _referenceSearching = false;
+          });
+        }
+      } catch (error) {
+        if (mounted && sequence == _refSequence) {
+          setState(() {
+            _referenceError = foodErrorMessage(error);
+            _referenceSearching = false;
+          });
+        }
+      }
     });
   }
 
-  Future<void> _saveMeal() async {
-    if (_saving) return;
-    final name = _nameCtrl.text.trim();
-    final grams = double.tryParse(_gramsCtrl.text.trim());
-    final kcal = double.tryParse(_kcalCtrl.text.trim());
-    final protein = double.tryParse(_proteinCtrl.text.trim()) ?? 0;
-    final carbs = double.tryParse(_carbsCtrl.text.trim()) ?? 0;
-    final fat = double.tryParse(_fatCtrl.text.trim()) ?? 0;
-
-    if (name.isEmpty ||
-        grams == null ||
-        grams < 1 ||
-        grams > 5000 ||
-        kcal == null ||
-        kcal < 0 ||
-        kcal > 2000) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请填写食物名称、克数（1-5000）与每 100g 热量（0-2000）。')),
-      );
+  Future<void> _sendAi(String text) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    if (!state.isDemo && !state.deepSeekKeyConfigured) {
+      await showDeepSeekConfig(context);
       return;
     }
-
-    final session = ref.read(bodyTraceControllerProvider);
-    final route = ModalRoute.of(context);
-    String? unconfirmed;
-    setState(() => _saving = true);
-    try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .logQuickSnapshotMeal(
-            mealType: _mealType,
-            name: name,
-            grams: grams,
-            caloriesPer100g: kcal,
-            proteinPer100g: protein,
-            carbsPer100g: carbs,
-            fatPer100g: fat,
-          );
-    } on MealSaveUnconfirmed catch (error) {
-      unconfirmed = error.message;
-    } catch (error) {
-      if (!mounted || route?.isCurrent != true) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
-      return;
+    final chat = _ctrl.ai;
+    _omniboxCtrl.text = text;
+    FocusScope.of(context).unfocus();
+    _refDebounce?.cancel();
+    setState(() => _referenceSearching = false);
+    await _ctrl.sendAi(text);
+    if (mounted && chat == _ctrl.ai) {
+      _omniboxCtrl.text = chat.input;
+      setState(() {});
     }
-    if (!mounted || route?.isCurrent != true) return;
-    final current = ref.read(bodyTraceControllerProvider);
-    if (session.mode != current.mode ||
-        session.user?.id != current.user?.id ||
-        session.baseUrl != current.baseUrl) {
-      return;
-    }
-    if (unconfirmed == null) HapticFeedback.lightImpact();
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop(true);
-    messenger.showSnackBar(SnackBar(content: Text(unconfirmed ?? '餐食已保存')));
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final state = ref.watch(bodyTraceControllerProvider);
-    final writing =
-        _saving ||
-        state.mealCopyBusy ||
-        state.foodWriteBusy ||
-        ref.read(bodyTraceControllerProvider.notifier).ai.writing;
+  void _notify(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
 
-    return AmbientScaffold(
-      wash: _mode == _CaptureMode.camera
-          ? AmbientWash.yellow
-          : AmbientWash.blue,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            children: [
-              // Top bar: close + SegmentedPill (相机 | 输入)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          color: tokens.inkPrimary,
-                        ),
-                        tooltip: '关闭',
-                      ),
-                    ),
-                    AbsorbPointer(
-                      absorbing: writing,
-                      child: SegmentedPill<_CaptureMode>(
-                        style: SegmentedPillStyle.lightActive,
-                        selected: _mode,
-                        onChanged: (next) => setState(() => _mode = next),
-                        items: const [
-                          (_CaptureMode.camera, '相机'),
-                          (_CaptureMode.input, '输入'),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+  Future<void> _openPersonalFood(FoodItem food, String date) async {
+    final meal = _mealType;
+    final route = ModalRoute.of(context);
+    final message = await showFoodGramsSheet(
+      context,
+      food: food,
+      meal: meal,
+      date: date,
+    );
+    if (message == null || !mounted || route?.isCurrent != true) return;
+    _notify(message);
+    Navigator.of(context).pop(true);
+  }
 
-              Expanded(
-                child: _mode == _CaptureMode.camera
-                    ? MealPhotoCamera(
-                        key: ValueKey((
-                          state.selectedDate,
-                          state.photoGeneration,
-                        )),
-                        mealType: _mealType,
-                        recoveredGallery: widget.recoveredGallery,
-                        onMealChanged: (type) =>
-                            setState(() => _mealType = type),
-                        onFinished: _finishPhotos,
-                      )
-                    : _buildInputBody(tokens, state, writing),
-              ),
-            ],
-          ),
-        ),
+  Future<void> _logReference(ReferenceFoodItem item) async {
+    if (_savingRef) return;
+    final route = ModalRoute.of(context);
+    var message = '已转存至食物库并记入${_mealType.label}';
+    setState(() => _savingRef = true);
+    try {
+      await _ctrl.logReferenceFood(
+        reference: item,
+        mealType: _mealType,
+        grams: _refGrams.toDouble(),
+      );
+    } on MealSaveUnconfirmed catch (error) {
+      message = '食物已存入个人库。${error.message}';
+    } catch (error) {
+      if (mounted && route?.isCurrent == true) {
+        _notify(foodErrorMessage(error));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _savingRef = false);
+    }
+    if (!mounted || route?.isCurrent != true) return;
+    _notify(message);
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _createCustomFood(String date) async {
+    final meal = _mealType;
+    final result = await showFoodEditor(
+      context,
+      initialName: _omniboxCtrl.text.trim(),
+      mealType: meal,
+    );
+    if (!mounted || result == null) return;
+    if (!result.logNow ||
+        ref.read(bodyTraceControllerProvider).selectedDate != date) {
+      _notify('已存入食物库');
+      return;
+    }
+    final route = ModalRoute.of(context);
+    var message = '已存入食物库并记入${meal.label}';
+    setState(() => _savingRef = true);
+    try {
+      await _ctrl.logMealFromFood(
+        food: result.food,
+        mealType: meal,
+        grams: result.food.servingGrams ?? 100,
+      );
+    } on MealSaveUnconfirmed catch (error) {
+      message = '食物已存入个人库。${error.message}';
+    } catch (error) {
+      if (mounted && route?.isCurrent == true) {
+        _notify('食物已存入，记餐未完成。${foodErrorMessage(error)}');
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _savingRef = false);
+    }
+    if (!mounted || route?.isCurrent != true) return;
+    _notify(message);
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _openManualSheet() async {
+    final route = ModalRoute.of(context);
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _ManualMealSheet(
+        mealType: _mealType,
+        initialName: _omniboxCtrl.text.trim(),
       ),
     );
+    if (saved == true && mounted && route?.isCurrent == true) {
+      Navigator.of(context).pop(true);
+    }
   }
 
   void _finishPhotos(MealPhotoSlot slot, MealPhotoBatchResult result) {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final controller = ref.read(bodyTraceControllerProvider.notifier);
+    final controller = _ctrl;
     navigator.pop(true);
     messenger.clearSnackBars();
     messenger.showSnackBar(
@@ -330,6 +383,88 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     );
   }
 
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final state = ref.watch(bodyTraceControllerProvider);
+    _syncSessionIfChanged(state);
+
+    final writing =
+        _savingRef ||
+        state.mealCopyBusy ||
+        state.foodWriteBusy ||
+        _ctrl.ai.writing;
+
+    final wash = _mode == _CaptureMode.camera
+        ? AmbientWash.yellow
+        : tokens.mealAmbientWash(_mealType.apiValue);
+
+    return AmbientScaffold(
+      wash: wash,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            children: [
+              // Minimal top bar: Close + Camera | Input pill
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: tokens.inkPrimary,
+                        ),
+                        tooltip: '关闭',
+                      ),
+                    ),
+                    AbsorbPointer(
+                      absorbing: writing,
+                      child: SegmentedPill<_CaptureMode>(
+                        style: SegmentedPillStyle.lightActive,
+                        selected: _mode,
+                        onChanged: (next) {
+                          setState(() => _mode = next);
+                          if (next == _CaptureMode.input) {
+                            _ensureRecentMealsLoaded();
+                          }
+                        },
+                        items: const [
+                          (_CaptureMode.camera, '相机'),
+                          (_CaptureMode.input, '输入'),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _mode == _CaptureMode.camera
+                    ? MealPhotoCamera(
+                        key: ValueKey((
+                          state.selectedDate,
+                          state.photoGeneration,
+                        )),
+                        mealType: _mealType,
+                        recoveredGallery: widget.recoveredGallery,
+                        onMealChanged: (type) =>
+                            setState(() => _mealType = type),
+                        onFinished: _finishPhotos,
+                      )
+                    : _buildInputBody(tokens, state, writing),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildInputBody(
     BodyTraceTokens tokens,
     BodyTraceState state,
@@ -337,228 +472,1324 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   ) {
     final selectedDate = state.selectedDate;
     final future = BizDate.isFuture(selectedDate, referenceToday: state.today);
+
     return SingleChildScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 28),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Center(
+          // Scheme C · Sticker Editorial Meal Header
+          _StickerMealHeader(
+            dateLabel: BizDate.displayMonthDay(selectedDate),
+            mealType: _mealType,
+            disabled: writing,
+            onMealChanged: (next) => setState(() => _mealType = next),
+          ),
+          const SizedBox(height: 14),
+
+          if (_view == _InputView.library) ...[
+            _SubViewBackBar(
+              title: '全部食物库',
+              onBack: () => setState(() => _view = _InputView.unified),
+            ),
+            const SizedBox(height: 10),
+            FoodLookupPanel(
+              mealType: _mealType,
+              onLogged: () => Navigator.of(context).pop(true),
+            ),
+          ] else if (_view == _InputView.history) ...[
+            _SubViewBackBar(
+              title: '历史餐次复用',
+              onBack: () => setState(() => _view = _InputView.unified),
+            ),
+            const SizedBox(height: 10),
+            MealReusePanel(
+              target: _mealType,
+              onLogged: () => Navigator.of(context).pop(true),
+            ),
+          ] else
+            _buildUnifiedCanvas(tokens, state, writing, future),
+        ],
+      ),
+    );
+  }
+
+  /// Scheme B · Unified Input Canvas (Omnibox AI + Live Search + Quick Reuse + Recent Foods).
+  Widget _buildUnifiedCanvas(
+    BodyTraceTokens tokens,
+    BodyTraceState state,
+    bool writing,
+    bool future,
+  ) {
+    final chat = _ctrl.ai;
+    final aiBusy = chat.writing || chat.generation != null;
+    final aiConfigured = state.isDemo || state.deepSeekKeyConfigured;
+    final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
+    final hasAiResettable = hasAiSession || chat.error.isNotEmpty;
+    final invalidDrafts = chat.drafts.any((d) => d.editable && !d.validInput);
+    final canResetAi =
+        !aiBusy &&
+        !chat.drafts.any(
+          (d) =>
+              d.status == DraftStatus.foodUnknown ||
+              d.status == DraftStatus.mealUnknown,
+        );
+
+    final query = _omniboxCtrl.text.trim();
+    final disabledLog = future || writing;
+    final matchedPersonal = query.isNotEmpty
+        ? state.foods.where((f) => matchesFood(f, query)).toList()
+        : <FoodItem>[];
+    final previewFoods = state.recentFoods.isNotEmpty
+        ? state.recentFoods.take(5).toList()
+        : state.foods.take(5).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (future) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+            decoration: BoxDecoration(
+              color: tokens.coralSoft,
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: Text(
-              '${BizDate.displayMonthDay(selectedDate)} · ${_mealType.label}',
+              '未来日期暂不可记餐，可继续整理食物库或将 AI 草稿存入个人库。',
               style: TextStyle(
                 fontSize: 12,
-                color: tokens.inkMuted,
-                fontFeatures: AppTheme.tabularNums,
+                height: 1.4,
+                color: tokens.coral,
               ),
             ),
           ),
-          const SizedBox(height: 12),
+        ],
 
-          // Meal slot selector
-          Center(
-            child: Wrap(
-              spacing: 8,
+        // 1. Universal Omnibox Pure-White Card
+        AiryCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (aiConfigured) ...[
+                Row(
+                  children: [
+                    GestureDetector(
+                      onTap: aiBusy ? null : () => showDeepSeekConfig(context),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.sageSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: tokens.sage,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              state.isDemo
+                                  ? '离线演示'
+                                  : _ctrl.aiConfig?.model ??
+                                        defaultDeepSeekModel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.sage,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    BodyTraceSoftChip(
+                      label: '设置',
+                      fontSize: 11.5,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      onTap: aiBusy ? null : () => showDeepSeekConfig(context),
+                    ),
+                    if (hasAiResettable) ...[
+                      const SizedBox(width: 6),
+                      BodyTraceSoftChip(
+                        label: '新对话',
+                        fontSize: 11.5,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        onTap: !canResetAi
+                            ? null
+                            : () {
+                                _ctrl.newAiConversation();
+                                _omniboxCtrl.clear();
+                                _onOmniboxChanged('');
+                              },
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ] else if (_ctrl.legacyAiKey) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    '旧密钥未绑定账号，请重新配置。',
+                    style: TextStyle(fontSize: 11.5, color: tokens.coral),
+                  ),
+                ),
+              ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, right: 8),
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 18,
+                      color: aiConfigured ? tokens.blue : tokens.inkMuted,
+                    ),
+                  ),
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('capture_omnibox_input'),
+                      controller: _omniboxCtrl,
+                      enabled: !aiBusy,
+                      minLines: 1,
+                      maxLines: 4,
+                      onChanged: _onOmniboxChanged,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        height: 1.45,
+                        color: tokens.inkPrimary,
+                      ),
+                      decoration: const InputDecoration(
+                        hintText: '说说吃了什么，或直接搜食物名…',
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(vertical: 8),
+                      ),
+                    ),
+                  ),
+                  if (query.isNotEmpty && !aiBusy)
+                    IconButton(
+                      tooltip: '清空搜索',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        _omniboxCtrl.clear();
+                        _onOmniboxChanged('');
+                      },
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                ],
+              ),
+              if (aiConfigured && !hasAiSession && query.isEmpty) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final s in const ['牛肉面加卤蛋', '一杯豆浆', '一份鸡胸肉'])
+                      BodyTraceSoftChip(
+                        label: s,
+                        fontSize: 11.5,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        onTap: aiBusy
+                            ? null
+                            : () {
+                                _omniboxCtrl.text = s;
+                                _onOmniboxChanged(s);
+                              },
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 10),
+              const Divider(),
+              const SizedBox(height: 9),
+              Row(
+                children: [
+                  Expanded(
+                    child: aiConfigured
+                        ? Text(
+                            'AI 仅生成草稿 · 核对后贴进${_mealType.label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: tokens.inkMuted,
+                            ),
+                          )
+                        : GestureDetector(
+                            onTap: aiBusy
+                                ? null
+                                : () => showDeepSeekConfig(context),
+                            behavior: HitTestBehavior.opaque,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      '配置 DeepSeek Key 开启估算',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.blue,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 16,
+                                    color: tokens.blue,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: chat.generation != null
+                        ? _ctrl.stopAi
+                        : aiBusy || (aiConfigured && invalidDrafts)
+                        ? null
+                        : () => _sendAi(_omniboxCtrl.text),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      minimumSize: const Size(0, 36),
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    child: Text(
+                      chat.generation != null
+                          ? '停止生成'
+                          : aiConfigured
+                          ? '发送估算'
+                          : 'AI 估算',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // 2. Inline AI Reply & Drafts when active; standalone AI error never blocks search/reuse
+        if (hasAiSession) ...[
+          const SizedBox(height: 14),
+          AiDraftResultsView(meal: _mealType, onSendFollowUp: _sendAi),
+        ] else ...[
+          if (chat.error.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            AiDraftResultsView(meal: _mealType, onSendFollowUp: _sendAi),
+          ],
+          if (query.isNotEmpty) ...[
+            // 3. Instant Personal Library + Reference Table Search Results
+            const SizedBox(height: 14),
+          if (writing) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                minHeight: 4,
+                backgroundColor: tokens.pill,
+                valueColor: AlwaysStoppedAnimation<Color>(tokens.charcoal),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
               children: [
-                for (final type in MealType.values)
-                  ChoiceChip(
-                    label: Text(type.label),
-                    selected: _mealType == type,
-                    showCheckmark: false,
-                    side: BorderSide.none,
-                    shape: const StadiumBorder(),
-                    selectedColor: tokens.charcoal,
-                    backgroundColor: tokens.card.withValues(alpha: 0.9),
-                    labelStyle: TextStyle(
+                Text(
+                  '个人食物库匹配',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => setState(() => _view = _InputView.library),
+                  child: Text(
+                    '全部食物库 ›',
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: _mealType == type
-                          ? tokens.inkOnDark
-                          : tokens.inkSecondary,
+                      color: tokens.inkPrimary,
                     ),
-                    onSelected: writing
-                        ? null
-                        : (_) => setState(() => _mealType = type),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          FoodDataView(
+            child: AiryCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: matchedPersonal.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Column(
+                        children: [
+                          Text(
+                            '个人库未找到「$query」',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              BodyTraceSoftChip(
+                                label: aiConfigured
+                                    ? '直接用 AI 估算'
+                                    : '配置 Key 用 AI 估算',
+                                fontSize: 12,
+                                onTap: aiBusy
+                                    ? null
+                                    : () => _sendAi(_omniboxCtrl.text),
+                              ),
+                              BodyTraceSoftChip(
+                                label: '手动记一笔',
+                                fontSize: 12,
+                                onTap: writing ? null : _openManualSheet,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        for (final food in matchedPersonal) ...[
+                          if (food != matchedPersonal.first) const Divider(),
+                          FoodRow(
+                            food: food,
+                            onTap: disabledLog
+                                ? null
+                                : () => _openPersonalFood(
+                                    food,
+                                    state.selectedDate,
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          ReferenceFoodSection(
+            grams: _refGrams,
+            onGramsChanged: (g) => setState(() => _refGrams = g),
+            searching: _referenceSearching,
+            error: _referenceError,
+            items: _referenceHits,
+            busy: writing,
+            disabled: disabledLog,
+            onRetry: () => _onOmniboxChanged(_omniboxCtrl.text),
+            onLogItem: _logReference,
+          ),
+        ] else ...[
+          // 4. Default Idle Unified Flow: Uncertain Banner -> Quick Reuse -> Recent Foods -> Soft Footer
+          const SizedBox(height: 14),
+          if (state.uncertainMealCopy != null)
+            UncertainCopyBanner(
+              onLogged: () => Navigator.of(context).pop(true),
+            ),
+          MealReuseHorizontalStrip(
+            target: _mealType,
+            onLogged: () => Navigator.of(context).pop(true),
+            onOpenAll: () => setState(() => _view = _InputView.history),
+          ),
+
+          // Recent / Frequently Used Personal Foods
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              children: [
+                Text(
+                  state.recentFoods.isNotEmpty ? '最近常吃' : '我的食物库',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: writing ? null : _openManualSheet,
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      '手动记一笔',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () => setState(() => _view = _InputView.library),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          state.foodsLoaded
+                              ? '全部 (${state.foods.length})'
+                              : '查库',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 16,
+                          color: tokens.inkMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          FoodDataView(
+            child: AiryCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: previewFoods.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Column(
+                        children: [
+                          Text(
+                            '个人食物库还是空的',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '可以在上方搜索成分表、新建常吃食物，或直接手动记一笔。',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        for (final food in previewFoods) ...[
+                          if (food != previewFoods.first) const Divider(),
+                          FoodRow(
+                            food: food,
+                            onTap: disabledLog
+                                ? null
+                                : () => _openPersonalFood(
+                                    food,
+                                    state.selectedDate,
+                                  ),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Soft Bottom Secondary Entries
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              BodyTraceSoftChip(
+                label: '手动填写一份营养',
+                icon: Icons.edit_outlined,
+                backgroundColor: tokens.card.withValues(alpha: 0.9),
+                foregroundColor: tokens.inkSecondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 9,
+                ),
+                onTap: writing ? null : _openManualSheet,
+              ),
+              BodyTraceSoftChip(
+                label: '新建食物',
+                icon: Icons.add_rounded,
+                backgroundColor: tokens.card.withValues(alpha: 0.9),
+                foregroundColor: tokens.inkSecondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 9,
+                ),
+                onTap: writing
+                    ? null
+                    : () => _createCustomFood(state.selectedDate),
+              ),
+              BodyTraceSoftChip(
+                label: '复用历史',
+                icon: Icons.history_rounded,
+                backgroundColor: tokens.card.withValues(alpha: 0.9),
+                foregroundColor: tokens.inkSecondary,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 9,
+                ),
+                onTap: writing
+                    ? null
+                    : () => setState(() => _view = _InputView.history),
+              ),
+            ],
+          ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+/// Scheme C · Sticker Editorial Meal Header:
+/// Left: die-cut meal sticker with subtle sparkles + dynamic ambient pairing.
+/// Center: date·meal micro-caption + editorial title.
+/// Right: ultra-lightweight translucent 4-meal switcher (zero charcoal overload).
+class _StickerMealHeader extends StatelessWidget {
+  const _StickerMealHeader({
+    required this.dateLabel,
+    required this.mealType,
+    required this.disabled,
+    required this.onMealChanged,
+  });
+
+  final String dateLabel;
+  final MealType mealType;
+  final bool disabled;
+  final ValueChanged<MealType> onMealChanged;
+
+  static String _shortLabel(MealType type) => switch (type) {
+    MealType.breakfast => '早',
+    MealType.lunch => '午',
+    MealType.dinner => '晚',
+    MealType.snack => '加',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final accent = tokens.mealAccent(mealType.apiValue);
+    return Row(
+      children: [
+        SizedBox(
+          width: 54,
+          height: 54,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              Positioned(
+                top: 0,
+                right: 0,
+                child: Text(
+                  '✦',
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1,
+                    color: accent.withValues(alpha: 0.85),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 2,
+                left: -2,
+                child: Text(
+                  '✦',
+                  style: TextStyle(
+                    fontSize: 8,
+                    height: 1,
+                    color: accent.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                child: StickerHero(
+                  key: ValueKey(mealType.apiValue),
+                  assetPath: StickerAssets.forMealType(mealType.apiValue),
+                  size: 48,
+                  showSparkles: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 11),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$dateLabel · ${mealType.label}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: tokens.inkMuted,
+                  fontFeatures: AppTheme.tabularNums,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '记一顿${mealType.label}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  height: 1.2,
+                  letterSpacing: -0.3,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        AbsorbPointer(
+          absorbing: disabled,
+          child: Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: tokens.card.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final type in MealType.values)
+                  _MealDotButton(
+                    short: _shortLabel(type),
+                    fullLabel: type.label,
+                    active: mealType == type,
+                    onTap: () {
+                      if (mealType != type) {
+                        HapticFeedback.selectionClick();
+                        onMealChanged(type);
+                      }
+                    },
                   ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
+        ),
+      ],
+    );
+  }
+}
 
-          Center(
-            child: AbsorbPointer(
-              absorbing: writing,
-              child: SegmentedPill<_InputMode>(
-                selected: _input,
-                onChanged: (value) => setState(() => _input = value),
-                items: const [
-                  (_InputMode.ai, 'AI 估算'),
-                  (_InputMode.library, '查库'),
-                  (_InputMode.history, '复用'),
-                  (_InputMode.manual, '手动'),
-                ],
+class _MealDotButton extends StatelessWidget {
+  const _MealDotButton({
+    required this.short,
+    required this.fullLabel,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String short;
+  final String fullLabel;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Semantics(
+      button: true,
+      selected: active,
+      label: fullLabel,
+      child: Tooltip(
+        message: fullLabel,
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: active ? tokens.card : Colors.transparent,
+              shape: BoxShape.circle,
+              boxShadow: active ? BodyTraceTokens.activePillShadow : null,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              short,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? tokens.inkPrimary : tokens.inkMuted,
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          if (future && _input != _InputMode.ai) const Text('不能记录未来日期的饮食。'),
-          Visibility(
-            visible: _input == _InputMode.ai,
-            maintainState: true,
-            child: AiNutritionPanel(
-              key: ValueKey((state.user?.id, state.mode, state.baseUrl)),
-              meal: _mealType,
-            ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SubViewBackBar extends StatelessWidget {
+  const _SubViewBackBar({required this.title, required this.onBack});
+
+  final String title;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Row(
+      children: [
+        BodyTraceSoftChip(
+          label: '返回输入台',
+          icon: Icons.arrow_back_ios_new_rounded,
+          backgroundColor: tokens.card.withValues(alpha: 0.88),
+          foregroundColor: tokens.inkPrimary,
+          fontSize: 12,
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          onTap: onBack,
+        ),
+        const Spacer(),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: tokens.inkSecondary,
           ),
-          if (_input == _InputMode.library)
-            FoodLookupPanel(
-              mealType: _mealType,
-              onLogged: () => Navigator.of(context).pop(true),
-            )
-          else if (_input == _InputMode.history)
-            MealReusePanel(
-              target: _mealType,
-              onLogged: () => Navigator.of(context).pop(true),
-            )
-          else if (_input == _InputMode.manual) ...[
-            // Quick sticker presets (one-tap prefill)
+        ),
+      ],
+    );
+  }
+}
+
+/// Redesigned borderless Manual Meal Bottom Sheet with live calorie preview,
+/// full-bleed presets, external top labels, and zero-truncation macro inputs.
+class _ManualMealSheet extends ConsumerStatefulWidget {
+  const _ManualMealSheet({
+    required this.mealType,
+    required this.initialName,
+  });
+
+  final MealType mealType;
+  final String initialName;
+
+  @override
+  ConsumerState<_ManualMealSheet> createState() => _ManualMealSheetState();
+}
+
+class _ManualMealSheetState extends ConsumerState<_ManualMealSheet> {
+  late final TextEditingController _nameCtrl;
+  final _gramsCtrl = TextEditingController(text: '200');
+  final _kcalCtrl = TextEditingController(text: '165');
+  final _proteinCtrl = TextEditingController(text: '14');
+  final _carbsCtrl = TextEditingController(text: '18');
+  final _fatCtrl = TextEditingController(text: '5');
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _gramsCtrl.dispose();
+    _kcalCtrl.dispose();
+    _proteinCtrl.dispose();
+    _carbsCtrl.dispose();
+    _fatCtrl.dispose();
+    super.dispose();
+  }
+
+  void _applyPreset(_QuickFoodPreset preset) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _error = null;
+      _nameCtrl.text = preset.name;
+      _gramsCtrl.text = preset.grams.round().toString();
+      _kcalCtrl.text = preset.kcal100.round().toString();
+      _proteinCtrl.text = NutritionMath.formatNumber(preset.protein100);
+      _carbsCtrl.text = NutritionMath.formatNumber(preset.carbs100);
+      _fatCtrl.text = NutritionMath.formatNumber(preset.fat100);
+    });
+  }
+
+  String _scaled(TextEditingController per100Ctrl) {
+    final g = double.tryParse(_gramsCtrl.text.trim());
+    final v = double.tryParse(per100Ctrl.text.trim());
+    if (g == null || !g.isFinite || g <= 0 || v == null || !v.isFinite || v < 0) {
+      return '-';
+    }
+    return NutritionMath.formatNumber(NutritionMath.scaleFromPer100g(v, g));
+  }
+
+  static double? _parseOptionalMacro(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 0;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || !parsed.isFinite || parsed < 0 || parsed > 200) {
+      return null;
+    }
+    return parsed;
+  }
+
+  Future<void> _saveMeal() async {
+    if (_saving) return;
+    final name = _nameCtrl.text.trim();
+    final grams = double.tryParse(_gramsCtrl.text.trim());
+    final kcal = double.tryParse(_kcalCtrl.text.trim());
+    final protein = _parseOptionalMacro(_proteinCtrl.text);
+    final carbs = _parseOptionalMacro(_carbsCtrl.text);
+    final fat = _parseOptionalMacro(_fatCtrl.text);
+
+    if (name.isEmpty ||
+        grams == null ||
+        !grams.isFinite ||
+        grams < 1 ||
+        grams > 5000 ||
+        kcal == null ||
+        !kcal.isFinite ||
+        kcal < 0 ||
+        kcal > 2000) {
+      setState(() => _error = '请填写食物名称、份量（1–5000g）与每 100g 热量（0–2000）。');
+      return;
+    }
+    if (protein == null || carbs == null || fat == null) {
+      setState(() => _error = '每 100g 蛋白、碳水、脂肪请填写 0–200 之间的数值。');
+      return;
+    }
+
+    final session = ref.read(bodyTraceControllerProvider);
+    final route = ModalRoute.of(context);
+    String? unconfirmed;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .logQuickSnapshotMeal(
+            mealType: widget.mealType,
+            name: name,
+            grams: grams,
+            caloriesPer100g: kcal,
+            proteinPer100g: protein,
+            carbsPer100g: carbs,
+            fatPer100g: fat,
+          );
+    } on MealSaveUnconfirmed catch (error) {
+      unconfirmed = error.message;
+    } catch (error) {
+      if (!mounted || route?.isCurrent != true) return;
+      setState(() {
+        _saving = false;
+        _error = '保存失败：$error';
+      });
+      return;
+    }
+    if (!mounted || route?.isCurrent != true) return;
+    final current = ref.read(bodyTraceControllerProvider);
+    if (session.mode != current.mode ||
+        session.user?.id != current.user?.id ||
+        session.baseUrl != current.baseUrl) {
+      return;
+    }
+    if (unconfirmed == null) HapticFeedback.lightImpact();
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop(true);
+    messenger.showSnackBar(SnackBar(content: Text(unconfirmed ?? '餐食已保存')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final state = ref.watch(bodyTraceControllerProvider);
+    final future = BizDate.isFuture(
+      state.selectedDate,
+      referenceToday: state.today,
+    );
+    final busy = _saving || state.foodWriteBusy;
+
+    return PopScope(
+      canPop: !busy,
+      child: BodyTraceSheetFrame(
+        backgroundColor: tokens.canvas,
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '手动记一笔',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '仅记入本次${widget.mealType.label} · 不存入个人食物库',
+                        style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                BodyTraceSheetCloseButton(
+                  backgroundColor: tokens.card,
+                  onTap: busy ? null : () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Full-bleed horizontal presets (clipBehavior: Clip.none avoids harsh right cut)
             SizedBox(
-              height: 40,
+              height: 36,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
                 itemCount: _presets.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (_, index) {
                   final item = _presets[index];
-                  return ActionChip(
+                  return BodyTraceSoftChip(
+                    label: '${item.name} · ${item.grams.round()}g',
                     backgroundColor: tokens.card,
-                    side: BorderSide.none,
-                    shape: const StadiumBorder(),
-                    label: Text(
-                      '${item.name} · ${item.grams.round()}g',
-                      style: TextStyle(fontSize: 12, color: tokens.inkPrimary),
+                    foregroundColor: tokens.inkPrimary,
+                    fontSize: 12,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 8,
                     ),
-                    onPressed: () => _applyPreset(item),
+                    onTap: busy ? null : () => _applyPreset(item),
                   );
                 },
               ),
             ),
             const SizedBox(height: 14),
 
-            // Pure-white floating input card
             AiryCard(
+              padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    '快速记一餐（一次性快照，不污染个人食物库）',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkSecondary,
-                    ),
+                  // Editorial live total calorie hero
+                  Column(
+                    children: [
+                      Text(
+                        '本份预计摄入',
+                        style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            _scaled(_kcalCtrl),
+                            style: TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              height: 1.1,
+                              color: tokens.inkPrimary,
+                              fontFeatures: AppTheme.tabularNums,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'kcal',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '蛋白 ${_scaled(_proteinCtrl)}g · 碳水 ${_scaled(_carbsCtrl)}g · 脂肪 ${_scaled(_fatCtrl)}g',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: tokens.inkSecondary,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
-                  TextField(
+                  const SizedBox(height: 14),
+                  const Divider(),
+                  const SizedBox(height: 14),
+
+                  BodyTraceLabeledField(
+                    fieldKey: const ValueKey('manual_name_input'),
+                    label: '食物名称',
                     controller: _nameCtrl,
-                    decoration: const InputDecoration(
-                      hintText: '例如：鲜肉生煎包 / 鸡胸肉沙拉',
-                    ),
+                    enabled: !busy,
+                    hintText: '例如：鲜肉生煎包 / 鸡胸肉沙拉',
+                    onChanged: (_) => setState(() => _error = null),
                   ),
                   const SizedBox(height: 12),
+
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: BodyTraceLabeledField(
+                          fieldKey: const ValueKey('manual_grams_input'),
+                          label: '本次食用份量',
                           controller: _gramsCtrl,
+                          enabled: !busy,
+                          compact: true,
+                          tabularNumbers: true,
+                          suffixText: 'g',
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: const InputDecoration(
-                            labelText: '实际份量',
-                            suffixText: 'g',
-                          ),
+                          onChanged: (_) => setState(() => _error = null),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: TextField(
+                        child: BodyTraceLabeledField(
+                          fieldKey: const ValueKey('manual_kcal_input'),
+                          label: '每 100g 热量',
                           controller: _kcalCtrl,
+                          enabled: !busy,
+                          compact: true,
+                          tabularNumbers: true,
+                          suffixText: 'kcal',
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
-                          decoration: const InputDecoration(
-                            labelText: '每100g热量',
-                            suffixText: 'kcal',
-                          ),
+                          onChanged: (_) => setState(() => _error = null),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
+
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Row(
+                      children: [
+                        Text(
+                          '每 100g 营养素（选填）',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '单位 g',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: _CompactMacroInput(
+                          label: '蛋白质',
                           controller: _proteinCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: '蛋白/100g',
-                            suffixText: 'g',
-                          ),
+                          enabled: !busy,
+                          onChanged: () => setState(() => _error = null),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: TextField(
+                        child: _CompactMacroInput(
+                          label: '碳水',
                           controller: _carbsCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: '碳水/100g',
-                            suffixText: 'g',
-                          ),
+                          enabled: !busy,
+                          onChanged: () => setState(() => _error = null),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: TextField(
+                        child: _CompactMacroInput(
+                          label: '脂肪',
                           controller: _fatCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: '脂肪/100g',
-                            suffixText: 'g',
-                          ),
+                          enabled: !busy,
+                          onChanged: () => setState(() => _error = null),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: writing || future ? null : _saveMeal,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: tokens.charcoal,
-                      foregroundColor: tokens.inkOnDark,
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      shape: const StadiumBorder(),
+
+                  if (future) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      '不能记录未来日期的饮食。',
+                      style: TextStyle(fontSize: 12, color: tokens.coral),
                     ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: TextStyle(fontSize: 12, color: tokens.coral),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: busy || future ? null : _saveMeal,
                     child: Text(
-                      _saving ? '正在贴进口袋...' : '确认贴进今日口袋',
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      _saving
+                          ? '正在贴进口袋...'
+                          : '确认贴进今日${widget.mealType.label}',
                     ),
                   ),
                 ],
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactMacroInput extends StatelessWidget {
+  const _CompactMacroInput({
+    required this.label,
+    required this.controller,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: tokens.pill,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: tokens.inkMuted,
+            ),
+          ),
+          const SizedBox(height: 2),
+          TextField(
+            controller: controller,
+            enabled: enabled,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => onChanged(),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkPrimary,
+              fontFeatures: AppTheme.tabularNums,
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
         ],
       ),
     );

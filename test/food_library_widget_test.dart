@@ -5,6 +5,7 @@ import 'package:bodytrace_flutter/core/network/api_client.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
+import 'package:bodytrace_flutter/core/widgets/journal_form_widgets.dart';
 import 'package:bodytrace_flutter/features/foods/food_library_screen.dart';
 import 'package:bodytrace_flutter/features/foods/food_lookup_panel.dart';
 import 'package:bodytrace_flutter/features/shell/app_shell.dart';
@@ -55,9 +56,17 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-Finder _field(String label) => find.byWidgetPredicate(
-  (w) => w is TextField && w.decoration?.labelText == label,
-);
+Finder _field(String label) {
+  final labeled = find.byWidgetPredicate(
+    (w) => w is BodyTraceLabeledField && w.label == label,
+  );
+  if (labeled.evaluate().isNotEmpty) {
+    return find.descendant(of: labeled, matching: find.byType(TextField));
+  }
+  return find.byWidgetPredicate(
+    (w) => w is TextField && w.decoration?.labelText == label,
+  );
+}
 
 class _TestSession extends BodyTraceController {
   _TestSession(BodyTraceApiClient api)
@@ -185,7 +194,7 @@ void main() {
     final data = await _open(tester, _lookup(() => logged++));
     await tester.enterText(find.byType(TextField), '米饭');
     await tester.pump();
-    await _tap(tester, find.widgetWithText(ListTile, '米饭'));
+    await _tap(tester, find.text('米饭').last);
     final input = _field('食用克数');
     expect(tester.widget<TextField>(input).controller!.text, '150');
     await tester.enterText(input, '5001');
@@ -198,7 +207,8 @@ void main() {
     );
     await tester.enterText(input, '125.5');
     await tester.pump();
-    expect(find.textContaining('145.6 kcal · 蛋白 3.3g'), findsOneWidget);
+    expect(find.text('145.6'), findsOneWidget);
+    expect(find.text('3.3'), findsOneWidget);
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     await tester.pumpAndSettle();
     expect(find.text('贴进加餐').hitTestable(), findsOneWidget);
@@ -316,10 +326,10 @@ void main() {
     );
     await _tap(tester, find.byIcon(Icons.add_rounded).last);
     await _tap(tester, find.text('输入'));
-    await _tap(tester, find.text('查库'));
-    await _tap(tester, find.widgetWithText(ChoiceChip, '加餐'));
+    await _tap(tester, find.byTooltip('加餐'));
     await _tap(tester, find.text('全部 (1)'));
-    await _tap(tester, find.widgetWithText(ListTile, '测试食物'));
+    await _tap(tester, find.text('全部 (1)'));
+    await _tap(tester, find.text('测试食物'));
     await _tap(tester, find.text('贴进加餐'));
 
     final state = scope.read(bodyTraceControllerProvider);

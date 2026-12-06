@@ -9,7 +9,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
-import '../../core/widgets/segmented_pill.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/sticker_hero.dart';
 
 Future<void> _runCopy(
@@ -38,6 +38,248 @@ void _showError(BuildContext context, Object error) {
   );
 }
 
+/// Compact full-bleed horizontal strip of recent reusable meals for the unified
+/// capture canvas (Scheme B). Same-meal slots are prioritized first.
+class MealReuseHorizontalStrip extends ConsumerWidget {
+  const MealReuseHorizontalStrip({
+    super.key,
+    required this.target,
+    required this.onLogged,
+    required this.onOpenAll,
+  });
+
+  final MealType target;
+  final VoidCallback onLogged;
+  final VoidCallback onOpenAll;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final state = ref.watch(bodyTraceControllerProvider);
+    final loaded = state.recentMealsDate == state.selectedDate;
+    final sameMeal = filterReusableMeals(
+      state.recentMeals,
+      state.selectedDate,
+      target,
+      MealReuseFilter.same,
+    );
+    final allMeals = filterReusableMeals(
+      state.recentMeals,
+      state.selectedDate,
+      target,
+      MealReuseFilter.all,
+    );
+    final prioritized = <RecentMealSummary>[
+      ...sameMeal,
+      for (final m in allMeals)
+        if (!sameMeal.contains(m)) m,
+    ].take(6).toList();
+
+    if (state.recentMealsError != null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: AiryCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          radius: BodyTraceTokens.miniCardRadius,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  state.recentMealsError!,
+                  style: TextStyle(fontSize: 12.5, color: tokens.inkSecondary),
+                ),
+              ),
+              BodyTraceSoftChip(
+                label: '重试',
+                onTap: state.busy
+                    ? null
+                    : ref
+                          .read(bodyTraceControllerProvider.notifier)
+                          .loadRecentMeals,
+                fontSize: 12,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!loaded || prioritized.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final disabled =
+        state.mealCopyBusy ||
+        state.uncertainMealCopy != null ||
+        state.busy ||
+        BizDate.isFuture(state.selectedDate, referenceToday: state.today);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            children: [
+              Text(
+                '顺手复用',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '近 14 天常吃组合',
+                style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: onOpenAll,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '全部复用',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: tokens.inkMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 82,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            itemCount: prioritized.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 10),
+            itemBuilder: (_, index) {
+              final source = prioritized[index];
+              final onCopy = disabled
+                  ? null
+                  : () => _runCopy(
+                      context,
+                      () => ref
+                          .read(bodyTraceControllerProvider.notifier)
+                          .copyMeal(source: source, targetMealType: target),
+                      target,
+                      onLogged,
+                    );
+              return SizedBox(
+                width: 278,
+                child: AiryCard(
+                  radius: BodyTraceTokens.miniCardRadius,
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                  gradient: tokens.mealStripGradient(source.mealType.apiValue),
+                  child: Row(
+                    children: [
+                      StickerHero(
+                        assetPath: StickerAssets.forMealType(
+                          source.mealType.apiValue,
+                        ),
+                        size: 40,
+                        showSparkles: false,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${formatRelativeMealDate(source.date, state.today)} · ${source.label}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              summarizeMealItems(source.items),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${source.itemCount} 项 · ${NutritionMath.formatNumber(source.totals.calories)} kcal',
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: tokens.inkMuted,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: onCopy,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: tokens.pill,
+                          foregroundColor: tokens.inkPrimary,
+                          disabledBackgroundColor: tokens.pillMuted,
+                          disabledForegroundColor: tokens.inkMuted,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        child: Text(state.mealCopyBusy ? '请稍候' : '复用'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+      ),
+    );
+  }
+}
+
 class MealReusePanel extends ConsumerStatefulWidget {
   const MealReusePanel({
     super.key,
@@ -56,6 +298,7 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
     final loaded = state.recentMealsDate == state.selectedDate;
     final meals = filterReusableMeals(
@@ -67,43 +310,74 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-          child: SegmentedPill<MealReuseFilter>(
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: BodyTraceUnderlineTabs<MealReuseFilter>(
             items: const [
               (MealReuseFilter.same, '同餐次'),
               (MealReuseFilter.all, '全部餐次'),
             ],
             selected: _filter,
             onChanged: (value) => setState(() => _filter = value),
+            trailing: Text(
+              '将复用到今日${widget.target.label}',
+              style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+            ),
           ),
         ),
+        const SizedBox(height: 8),
         if (state.uncertainMealCopy != null)
           UncertainCopyBanner(onLogged: widget.onLogged),
         if (state.recentMealsError != null)
-          TextButton.icon(
-            onPressed: state.busy
-                ? null
-                : ref
-                      .read(bodyTraceControllerProvider.notifier)
-                      .loadRecentMeals,
-            icon: const Icon(Icons.refresh_rounded),
-            label: Text('${state.recentMealsError} · 重试'),
+          AiryCard(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    state.recentMealsError!,
+                    style: TextStyle(fontSize: 13, color: tokens.inkSecondary),
+                  ),
+                ),
+                BodyTraceSoftChip(
+                  label: '重试',
+                  icon: Icons.refresh_rounded,
+                  onTap: state.busy
+                      ? null
+                      : ref
+                            .read(bodyTraceControllerProvider.notifier)
+                            .loadRecentMeals,
+                ),
+              ],
+            ),
           ),
         if (!loaded && state.recentMealsError == null)
           const Padding(
-            padding: EdgeInsets.all(20),
+            padding: EdgeInsets.all(24),
             child: Center(
               child: CircularProgressIndicator(semanticsLabel: '加载历史餐次'),
             ),
           ),
         if (loaded && meals.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Text(
-              _filter == MealReuseFilter.same
-                  ? '近 14 天没有更早的${widget.target.label}记录。'
-                  : '近 14 天没有可复用的其他餐次。',
-              textAlign: TextAlign.center,
+          AiryCard(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+            child: Column(
+              children: [
+                Text(
+                  _filter == MealReuseFilter.same
+                      ? '近 14 天没有更早的${widget.target.label}记录。'
+                      : '近 14 天没有可复用的其他餐次。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13.5, color: tokens.inkSecondary),
+                ),
+                if (_filter == MealReuseFilter.same) ...[
+                  const SizedBox(height: 12),
+                  BodyTraceSoftChip(
+                    label: '查看全部餐次',
+                    onTap: () => setState(() => _filter = MealReuseFilter.all),
+                  ),
+                ],
+              ],
             ),
           ),
         if (loaded)
@@ -240,14 +514,14 @@ class MealReuseCard extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: AiryCard(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
         gradient: tokens.mealStripGradient(source.mealType.apiValue),
         onTap: onOpenHistory,
         child: Row(
           children: [
             StickerHero(
               assetPath: StickerAssets.forMealType(source.mealType.apiValue),
-              size: 42,
+              size: 44,
               showSparkles: false,
             ),
             const SizedBox(width: 12),
@@ -257,14 +531,22 @@ class MealReuseCard extends ConsumerWidget {
                 children: [
                   Text(
                     '${formatRelativeMealDate(source.date, state.today)} · ${source.label}',
-                    style: Theme.of(context).textTheme.titleSmall,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkPrimary,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     summarizeMealItems(source.items),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, color: tokens.inkSecondary),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.4,
+                      color: tokens.inkSecondary,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
@@ -278,15 +560,18 @@ class MealReuseCard extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             FilledButton(
               onPressed: onCopy,
               style: FilledButton.styleFrom(
                 backgroundColor: tokens.charcoal,
                 foregroundColor: tokens.inkOnDark,
+                disabledBackgroundColor: tokens.pillMuted,
+                disabledForegroundColor: tokens.inkMuted,
+                elevation: 0,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
-                  vertical: 8,
+                  vertical: 9,
                 ),
                 minimumSize: const Size(0, 34),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -311,6 +596,7 @@ class UncertainCopyBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
     final attempt = state.uncertainMealCopy;
     if (attempt == null) return const SizedBox.shrink();
@@ -322,40 +608,87 @@ class UncertainCopyBanner extends ConsumerWidget {
         .firstOrNull
         ?.entries;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: AiryCard(
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '${BizDate.displayMonthDay(attempt.targetDate)} · ${attempt.targetMealType.label}',
-              style: Theme.of(context).textTheme.titleSmall,
+            Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: tokens.coral,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${BizDate.displayMonthDay(attempt.targetDate)} · ${attempt.targetMealType.label}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(attempt.message),
+            const SizedBox(height: 6),
+            Text(
+              attempt.message,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.5,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 10),
             if (!isTargetDate)
-              TextButton(
-                onPressed: busy
+              BodyTraceSoftChip(
+                label: '回到原日期核对',
+                onTap: busy
                     ? null
                     : () => controller.selectDate(attempt.targetDate),
-                child: const Text('回到原日期核对'),
               )
             else ...[
-              if (attempt.summaryChecked && checkedEntries != null)
-                Text(
-                  checkedEntries.isEmpty
-                      ? '该餐次暂无条目'
-                      : checkedEntries
-                            .map(
-                              (e) =>
-                                  '${e.name} ${NutritionMath.formatNumber(e.grams)}g',
-                            )
-                            .join(' · '),
+              if (attempt.summaryChecked && checkedEntries != null) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    checkedEntries.isEmpty
+                        ? '该餐次暂无条目'
+                        : checkedEntries
+                              .map(
+                                (e) =>
+                                    '${e.name} ${NutritionMath.formatNumber(e.grams)}g',
+                              )
+                              .join(' · '),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: tokens.inkSecondary,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
+                  ),
                 ),
+                const SizedBox(height: 10),
+              ],
               Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  TextButton(
-                    onPressed: busy
+                  BodyTraceSoftChip(
+                    label: '刷新核对',
+                    onTap: busy
                         ? null
                         : () async {
                             try {
@@ -364,10 +697,11 @@ class UncertainCopyBanner extends ConsumerWidget {
                               if (context.mounted) _showError(context, error);
                             }
                           },
-                    child: const Text('刷新核对'),
                   ),
-                  TextButton(
-                    onPressed: busy
+                  BodyTraceSoftChip(
+                    label: '用原编号重试',
+                    selected: true,
+                    onTap: busy
                         ? null
                         : () => _runCopy(
                             context,
@@ -375,15 +709,16 @@ class UncertainCopyBanner extends ConsumerWidget {
                             attempt.targetMealType,
                             onLogged,
                           ),
-                    child: const Text('用原编号重试'),
                   ),
                   if (attempt.summaryChecked &&
                       checkedEntries?.isNotEmpty == true)
-                    TextButton(
-                      onPressed: busy
+                    BodyTraceSoftChip(
+                      label: '确认已入账，关闭提醒',
+                      backgroundColor: tokens.sageSoft,
+                      foregroundColor: tokens.sage,
+                      onTap: busy
                           ? null
                           : controller.confirmUncertainMealCopy,
-                      child: const Text('确认已入账，关闭提醒'),
                     ),
                 ],
               ),

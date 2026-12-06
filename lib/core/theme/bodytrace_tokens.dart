@@ -54,8 +54,30 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Soft pastel coral tint for swipe-to-delete capsules and destructive pills.
   Color get coralSoft => Color.lerp(card, coral, 0.13)!;
 
+  /// Soft pastel blue tint for AI / reference badges.
+  Color get blueSoft => Color.lerp(card, blue, 0.14)!;
+
+  /// Soft pastel honey tint for warm tags and breakfast highlights.
+  Color get honeySoft => Color.lerp(card, honey, 0.22)!;
+
   /// Legible warm coral highlight inside dark charcoal overlays.
   Color get coralOnDark => Color.lerp(coral, inkOnDark, 0.42)!;
+
+  /// Ambient pastel wash corresponding to a meal slot.
+  AmbientWash mealAmbientWash(String mealType) => switch (mealType) {
+    'breakfast' => AmbientWash.yellow,
+    'lunch' => AmbientWash.green,
+    'dinner' => AmbientWash.peach,
+    _ => AmbientWash.lavender,
+  };
+
+  /// Subtle pastel accent color corresponding to a meal slot.
+  Color mealAccent(String mealType) => switch (mealType) {
+    'breakfast' => honey,
+    'lunch' => sage,
+    'dinner' => peach,
+    _ => lavender,
+  };
 
   static const BodyTraceTokens light = BodyTraceTokens(
     canvas: Color(0xFFF9F8F6),
@@ -98,6 +120,14 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
       blurRadius: 26,
       spreadRadius: -8,
       offset: Offset(0, 10),
+    ),
+  ];
+
+  static const List<BoxShadow> activePillShadow = [
+    BoxShadow(
+      color: Color(0x14262422),
+      blurRadius: 8,
+      offset: Offset(0, 2),
     ),
   ];
 

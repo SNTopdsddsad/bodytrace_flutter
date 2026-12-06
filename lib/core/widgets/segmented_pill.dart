@@ -31,7 +31,7 @@ class SegmentedPill<T> extends StatelessWidget {
     final tokens = context.tokens;
     final trackColor = style == SegmentedPillStyle.darkActive
         ? tokens.card.withValues(alpha: 0.78)
-        : tokens.pillMuted;
+        : tokens.card.withValues(alpha: 0.66);
 
     return Container(
       padding: const EdgeInsets.all(3),
@@ -93,13 +93,7 @@ class _SegmentItem extends StatelessWidget {
           color: active ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(999),
           boxShadow: active && style == SegmentedPillStyle.lightActive
-              ? const [
-                  BoxShadow(
-                    color: Color(0x14262422),
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
-                  ),
-                ]
+              ? BodyTraceTokens.activePillShadow
               : null,
         ),
         child: Text(

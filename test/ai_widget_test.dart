@@ -4,9 +4,11 @@ import 'package:bodytrace_flutter/core/ai/deepseek_client.dart';
 import 'package:bodytrace_flutter/core/ai/nutrition_drafts.dart';
 import 'package:bodytrace_flutter/core/models/auth_models.dart';
 import 'package:bodytrace_flutter/core/models/meal_models.dart';
+import 'package:bodytrace_flutter/core/network/api_client.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
+import 'package:bodytrace_flutter/core/widgets/journal_form_widgets.dart';
 import 'package:bodytrace_flutter/features/capture/quick_capture_screen.dart';
 import 'package:bodytrace_flutter/features/foods/food_editor_sheet.dart';
 import 'package:dio/dio.dart';
@@ -16,6 +18,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Delayed extends DeepSeekClient {
   final pending = <Completer<NutritionEstimate>>[];
+  Completer<void>? probe;
+
+  @override
+  Future<void> testConnection(DeepSeekConfig c, CancelToken token) async {
+    if (probe != null) await probe!.future;
+  }
+
   @override
   Future<NutritionEstimate> estimate(
     DeepSeekConfig c,
@@ -52,12 +61,40 @@ class _Delayed extends DeepSeekClient {
   }
 }
 
+class _TrackingApi extends BodyTraceApiClient {
+  _TrackingApi() : super(baseUrl: 'https://example.test');
+  final referenceQueries = <String>[];
+
+  @override
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    if (path == '/api/v1/foods/reference') {
+      referenceQueries.add(queryParameters?['q'] as String? ?? '');
+      return {
+        'foods': [
+          {
+            'id': 1,
+            'foodCode': '1001',
+            'name': '鸡蛋',
+            'category': '蛋类',
+            'calories': 144,
+          },
+        ],
+      };
+    }
+    return {'foods': []};
+  }
+}
+
 class _Session extends BodyTraceController {
-  _Session({DeepSeekClient? client, bool demo = false})
+  _Session({DeepSeekClient? client, BodyTraceApiClient? api, bool demo = false})
     : super(
         secureStore: MemoryKeyValueStore(),
         autoBootstrap: false,
         aiClient: client,
+        apiClient: api,
       ) {
     if (demo) {
       enterDemoMode();
@@ -91,9 +128,17 @@ Future<void> open(
   await t.pumpAndSettle();
 }
 
-Finder field(String label) => find.byWidgetPredicate(
-  (w) => w is TextField && w.decoration?.labelText == label,
-);
+Finder field(String label) {
+  final labeled = find.byWidgetPredicate(
+    (w) => w is BodyTraceLabeledField && w.label == label,
+  );
+  if (labeled.evaluate().isNotEmpty) {
+    return find.descendant(of: labeled, matching: find.byType(TextField));
+  }
+  return find.byWidgetPredicate(
+    (w) => w is TextField && w.decoration?.labelText == label,
+  );
+}
 Future<void> tap(WidgetTester t, Finder f) async {
   await t.ensureVisible(f);
   await t.tap(f);
@@ -104,7 +149,7 @@ void main() {
   testWidgets('配置引导、地址校验、软键盘下保存与清除', (t) async {
     final ctrl = _Session();
     await open(t, ctrl, const QuickCaptureScreen(openAi: true));
-    await tap(t, find.text('配置 DeepSeek Key'));
+    await tap(t, find.text('配置 DeepSeek Key 开启估算'));
     t.view.viewInsets = const FakeViewPadding(bottom: 300);
     await t.pump();
     await t.enterText(field('官方 Base URL'), 'http://localhost');
@@ -120,7 +165,7 @@ void main() {
     await tap(t, find.text('设置'));
     expect(t.widget<TextField>(field('API Key')).controller!.text, isEmpty);
     await tap(t, find.text('清除本地密钥'));
-    expect(find.text('配置 DeepSeek Key'), findsOneWidget);
+    expect(find.text('配置 DeepSeek Key 开启估算'), findsOneWidget);
   });
   testWidgets('离线估算、跨分段保留、修订份量和批量记餐', (t) async {
     final ctrl = _Session(demo: true);
@@ -129,13 +174,13 @@ void main() {
       ctrl,
       const QuickCaptureScreen(openAi: true, initialMealType: MealType.lunch),
     );
-    await t.enterText(field('说说吃了什么'), '牛肉面加卤蛋');
+    await t.enterText(find.byKey(const ValueKey('capture_omnibox_input')), '牛肉面加卤蛋');
     await tap(t, find.text('发送估算'));
     await t.pump(const Duration(milliseconds: 210));
     await t.pumpAndSettle();
     expect(ctrl.ai.drafts.map((d) => d.food.name), ['牛肉面', '卤蛋']);
-    await tap(t, find.text('查库'));
-    await tap(t, find.text('AI 估算'));
+    await tap(t, find.text('相机'));
+    await tap(t, find.text('输入'));
     expect(find.text('来源 · 本机模拟数据'), findsOneWidget);
     await tap(t, find.text('只吃了半份'));
     await t.pump(const Duration(milliseconds: 210));
@@ -238,6 +283,164 @@ void main() {
     await t.pumpAndSettle();
     expect(t.widget<TextField>(field('热量（kcal）')).controller!.text, '77');
     expect(find.textContaining('旧品牌标签'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('一页融通输入台：贴纸氛围头切餐次、实时搜库与手动弹窗实时合计', (t) async {
+    final ctrl = _Session(demo: true);
+    await open(
+      t,
+      ctrl,
+      const QuickCaptureScreen(openAi: true, initialMealType: MealType.breakfast),
+    );
+    expect(find.text('记一顿早餐'), findsOneWidget);
+
+    // 切换餐次 -> 贴纸氛围头与文案同步更新
+    await tap(t, find.byTooltip('晚餐'));
+    expect(find.text('记一顿晚餐'), findsOneWidget);
+
+    // 万能框直接搜库 -> 个人库与成分表即时响应
+    await t.enterText(
+      find.byKey(const ValueKey('capture_omnibox_input')),
+      '米饭',
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pumpAndSettle();
+    expect(find.text('个人食物库匹配'), findsOneWidget);
+    expect(find.text('中国食物成分表'), findsOneWidget);
+    await tap(t, find.byTooltip('清空搜索'));
+
+    // 打开手动记一笔弹窗 -> 预设填充 + 实时计算总热量 + 写入晚餐
+    await tap(t, find.text('手动记一笔'));
+    expect(find.text('本份预计摄入'), findsOneWidget);
+    expect(find.text('330'), findsOneWidget);
+    await tap(t, find.text('鲜肉生煎包 · 120g'));
+    expect(find.text('319.2'), findsOneWidget);
+    final before = ctrl.state.summary!.allEntries.length;
+    await tap(t, find.text('确认贴进今日晚餐'));
+    expect(ctrl.state.summary!.allEntries.length, before + 1);
+    expect(ctrl.state.summary!.allEntries.last.mealType, MealType.dinner);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('AI 报错不锁死实时查库；AI 对话态追问不误发成分表请求', (t) async {
+    final adapter = _Delayed();
+    final api = _TrackingApi();
+    final ctrl = _Session(client: adapter, api: api);
+    await ctrl.setAiConfig(
+      DeepSeekConfig(userId: 'owner', apiKey: 'widget-only-value'),
+    );
+    await open(
+      t,
+      ctrl,
+      const QuickCaptureScreen(openAi: true, initialMealType: MealType.lunch),
+    );
+
+    // 模拟首次 AI 估算报错（无历史对话与草稿）
+    ctrl.ai.input = '牛肉面';
+    ctrl.ai.error = 'DeepSeek 暂时不可用';
+    ctrl.notifyAi();
+    await t.pumpAndSettle();
+    expect(find.text('DeepSeek 暂时不可用'), findsOneWidget);
+
+    // 用户放弃 AI 改在万能框搜「鸡蛋」 -> 旧错误自动清除且正常展开实时查库并展示分类
+    await t.enterText(
+      find.byKey(const ValueKey('capture_omnibox_input')),
+      '鸡蛋',
+    );
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pumpAndSettle();
+    expect(find.text('DeepSeek 暂时不可用'), findsNothing);
+    expect(find.text('个人食物库匹配'), findsOneWidget);
+    expect(find.textContaining('蛋类 · 每 100g'), findsOneWidget);
+    expect(api.referenceQueries, ['鸡蛋']);
+
+    // 进入已有草稿的 AI 会话态后，输入追问不应再触发 /api/v1/foods/reference
+    api.referenceQueries.clear();
+    ctrl.ai.drafts = [
+      NutritionDraft(
+        food: const FoodCreatePayload(name: '牛肉面', calories: 135),
+        grams: 300,
+      ),
+    ];
+    ctrl.notifyAi();
+    await t.pumpAndSettle();
+    await t.enterText(
+      find.byKey(const ValueKey('capture_omnibox_input')),
+      '只吃了一半',
+    );
+    await t.pump(const Duration(milliseconds: 350));
+    expect(api.referenceQueries, isEmpty);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('手动记一笔校验三大营养素范围，DeepSeek 探测中阻止误关', (t) async {
+    final adapter = _Delayed()..probe = Completer<void>();
+    final ctrl = _Session(client: adapter);
+    await open(
+      t,
+      ctrl,
+      const QuickCaptureScreen(openAi: true, initialMealType: MealType.breakfast),
+    );
+
+    // 1. DeepSeek 探测忙态阻止返回关闭
+    await tap(t, find.text('配置 DeepSeek Key 开启估算'));
+    await t.enterText(field('API Key'), 'sk-test-key');
+    await t.tap(find.text('测试连接'));
+    await t.pump();
+    await t.binding.handlePopRoute();
+    await t.pump();
+    expect(find.text('DeepSeek 本机 API Key'), findsOneWidget);
+    adapter.probe!.complete();
+    await t.pumpAndSettle();
+    await tap(t, find.byTooltip('关闭').last);
+
+    // 2. 手动记一笔校验非法/负数/超上限营养素，留空按 0 正常入账
+    final demo = _Session(demo: true);
+    await open(
+      t,
+      demo,
+      const QuickCaptureScreen(openAi: true, initialMealType: MealType.breakfast),
+    );
+    await tap(t, find.text('手动记一笔'));
+    await t.enterText(
+      find.byKey(const ValueKey('manual_name_input')),
+      '自制杂粮饼',
+    );
+
+    // 蛋白质框（第一个紧凑营养输入框）填超上限 205 -> 阻断提交
+    final macroFields = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(TextField),
+    );
+    await t.enterText(macroFields.at(3), '205');
+    await tap(t, find.text('确认贴进今日早餐'));
+    expect(
+      find.text('每 100g 蛋白、碳水、脂肪请填写 0–200 之间的数值。'),
+      findsOneWidget,
+    );
+
+    // 填非法格式 12..3 -> 阻断提交
+    await t.enterText(macroFields.at(3), '12..3');
+    await tap(t, find.text('确认贴进今日早餐'));
+    expect(
+      find.text('每 100g 蛋白、碳水、脂肪请填写 0–200 之间的数值。'),
+      findsOneWidget,
+    );
+
+    // 留空选填 -> 按 0 正常保存关闭
+    await t.enterText(macroFields.at(3), '');
+    final beforeBreakfast = demo.state.summary!.byMeal
+        .firstWhere((g) => g.mealType == MealType.breakfast)
+        .entries
+        .length;
+    await tap(t, find.text('确认贴进今日早餐'));
+    final afterBreakfast = demo.state.summary!.byMeal
+        .firstWhere((g) => g.mealType == MealType.breakfast)
+        .entries;
+    expect(afterBreakfast.length, beforeBreakfast + 1);
+    expect(afterBreakfast.last.name, '自制杂粮饼');
+    expect(afterBreakfast.last.protein, 0);
     expect(t.takeException(), isNull);
   });
 }

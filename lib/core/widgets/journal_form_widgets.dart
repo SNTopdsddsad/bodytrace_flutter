@@ -1,0 +1,523 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../theme/app_theme.dart';
+import '../theme/bodytrace_tokens.dart';
+
+/// Borderless soft-pill text field with an external top micro-label so floating
+/// Material labels never clip or collide with surrounding content.
+class BodyTraceLabeledField extends StatelessWidget {
+  const BodyTraceLabeledField({
+    super.key,
+    required this.label,
+    this.controller,
+    this.initialValue,
+    this.fieldKey,
+    this.hintText,
+    this.suffixText,
+    this.suffixIcon,
+    this.errorText,
+    this.enabled = true,
+    this.obscureText = false,
+    this.enableSuggestions = true,
+    this.autocorrect = true,
+    this.keyboardType,
+    this.textInputAction,
+    this.onChanged,
+    this.onSubmitted,
+    this.fontSize = 14.5,
+    this.fontWeight = FontWeight.w500,
+    this.tabularNumbers = false,
+    this.compact = false,
+  });
+
+  final String label;
+  final TextEditingController? controller;
+  final String? initialValue;
+  final Key? fieldKey;
+  final String? hintText;
+  final String? suffixText;
+  final Widget? suffixIcon;
+  final String? errorText;
+  final bool enabled;
+  final bool obscureText;
+  final bool enableSuggestions;
+  final bool autocorrect;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final double fontSize;
+  final FontWeight fontWeight;
+  final bool tabularNumbers;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final style = TextStyle(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: enabled ? tokens.inkPrimary : tokens.inkMuted,
+      fontFeatures: tabularNumbers ? AppTheme.tabularNums : null,
+    );
+    final decoration = InputDecoration(
+      hintText: hintText,
+      suffixText: suffixText,
+      suffixStyle: TextStyle(
+        fontSize: compact ? 11.5 : 12.5,
+        color: tokens.inkMuted,
+        fontWeight: FontWeight.w400,
+      ),
+      suffixIcon: suffixIcon,
+      errorText: errorText,
+      filled: true,
+      fillColor: tokens.pill,
+      isDense: compact,
+      contentPadding: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : 15,
+        vertical: compact ? 11 : 13,
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: tokens.charcoal.withValues(alpha: 0.22),
+          width: 1.2,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: tokens.coral.withValues(alpha: 0.65),
+          width: 1.2,
+        ),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: tokens.coral, width: 1.2),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: tokens.inkMuted,
+            ),
+          ),
+        ),
+        if (controller != null)
+          TextField(
+            key: fieldKey,
+            controller: controller,
+            enabled: enabled,
+            obscureText: obscureText,
+            enableSuggestions: enableSuggestions,
+            autocorrect: autocorrect,
+            keyboardType: keyboardType,
+            textInputAction: textInputAction,
+            onChanged: onChanged,
+            onSubmitted: onSubmitted,
+            style: style,
+            decoration: decoration,
+          )
+        else
+          TextFormField(
+            key: fieldKey,
+            initialValue: initialValue,
+            enabled: enabled,
+            obscureText: obscureText,
+            enableSuggestions: enableSuggestions,
+            autocorrect: autocorrect,
+            keyboardType: keyboardType,
+            textInputAction: textInputAction,
+            onChanged: onChanged,
+            style: style,
+            decoration: decoration,
+          ),
+      ],
+    );
+  }
+}
+
+/// Unified bottom-sheet frame with a soft drag handle, safe bottom inset, and
+/// smooth keyboard avoidance.
+class BodyTraceSheetFrame extends StatelessWidget {
+  const BodyTraceSheetFrame({
+    super.key,
+    required this.child,
+    this.backgroundColor,
+    this.padding = const EdgeInsets.fromLTRB(20, 10, 20, 22),
+  });
+
+  final Widget child;
+  final Color? backgroundColor;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: backgroundColor ?? tokens.card,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: tokens.pillMuted,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+                child,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Editorial borderless text tabs with a subtle bottom indicator bar.
+/// Replaces nested charcoal pills for secondary filtering.
+class BodyTraceUnderlineTabs<T> extends StatelessWidget {
+  const BodyTraceUnderlineTabs({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onChanged,
+    this.trailing,
+  });
+
+  final List<(T value, String label)> items;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 18),
+                  _UnderlineTabItem(
+                    label: items[i].$2,
+                    active: items[i].$1 == selected,
+                    onTap: () {
+                      if (items[i].$1 != selected) {
+                        HapticFeedback.selectionClick();
+                        onChanged(items[i].$1);
+                      }
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: 8),
+          DefaultTextStyle.merge(
+            style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+            child: trailing!,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _UnderlineTabItem extends StatelessWidget {
+  const _UnderlineTabItem({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 38),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: active ? tokens.inkPrimary : tokens.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  height: 2,
+                  width: active ? 18 : 0,
+                  decoration: BoxDecoration(
+                    color: tokens.charcoal,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Borderless soft capsule button/chip adhering strictly to v2 design rules.
+class BodyTraceSoftChip extends StatelessWidget {
+  const BodyTraceSoftChip({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.selected = false,
+    this.backgroundColor,
+    this.foregroundColor,
+    this.icon,
+    this.padding = const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+    this.fontSize = 12.5,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final bool selected;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+  final IconData? icon;
+  final EdgeInsetsGeometry padding;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final bg = selected
+        ? tokens.charcoal
+        : (backgroundColor ?? tokens.pill);
+    final fg = selected
+        ? tokens.inkOnDark
+        : (foregroundColor ?? tokens.inkPrimary);
+    return Material(
+      color: onTap == null ? tokens.pillMuted : bg,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onTap!();
+              },
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: padding,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: fontSize + 1.5,
+                  color: onTap == null ? tokens.inkMuted : fg,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: onTap == null ? tokens.inkMuted : fg,
+                  fontFeatures: AppTheme.tabularNums,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Accessible circular sheet close button with a 40x40pt hit target around a
+/// refined 30x30pt visual pill circle.
+class BodyTraceSheetCloseButton extends StatelessWidget {
+  const BodyTraceSheetCloseButton({
+    super.key,
+    required this.onTap,
+    this.backgroundColor,
+  });
+
+  final VoidCallback? onTap;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: '关闭',
+      child: Tooltip(
+        message: '关闭',
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: backgroundColor ?? tokens.pill,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: onTap == null ? tokens.inkMuted : tokens.inkSecondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Borderless 4-column open-air nutrition summary strip (`热量 / 蛋白 / 碳水 / 脂肪`).
+class BodyTraceNutritionStrip extends StatelessWidget {
+  const BodyTraceNutritionStrip({
+    super.key,
+    required this.calories,
+    required this.protein,
+    required this.carbs,
+    required this.fat,
+    this.caloriesLabel = '热量 kcal',
+    this.backgroundColor,
+  });
+
+  final String calories;
+  final String protein;
+  final String carbs;
+  final String fat;
+  final String caloriesLabel;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final cells = [
+      (caloriesLabel, calories, true),
+      ('蛋白 g', protein, false),
+      ('碳水 g', carbs, false),
+      ('脂肪 g', fat, false),
+    ];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+      decoration: BoxDecoration(
+        color: backgroundColor ?? tokens.canvas,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          for (final (label, value, highlight) in cells)
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: highlight ? 16 : 15,
+                      fontWeight: highlight ? FontWeight.w700 : FontWeight.w600,
+                      color: tokens.inkPrimary,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

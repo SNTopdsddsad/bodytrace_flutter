@@ -1,21 +1,24 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/ai/deepseek_config.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 
 Future<void> showDeepSeekConfig(BuildContext context) =>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: context.tokens.card,
+      backgroundColor: Colors.transparent,
       builder: (_) => const _ConfigSheet(),
     );
 
 class _ConfigSheet extends ConsumerStatefulWidget {
   const _ConfigSheet();
+
   @override
   ConsumerState<_ConfigSheet> createState() => _ConfigState();
 }
@@ -26,7 +29,9 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
   late final AiConversation original;
   CancelToken? request;
   String message = '';
+  bool messageIsError = false;
   bool visible = false, busy = false;
+
   @override
   void initState() {
     super.initState();
@@ -62,6 +67,7 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
     setState(() {
       busy = true;
       message = '';
+      messageIsError = false;
     });
     final token = CancelToken();
     request = token;
@@ -83,12 +89,14 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
           message = ref.read(bodyTraceControllerProvider).isDemo
               ? '本机演示配置有效'
               : '连接成功 · ${c.chatUrl} · ${c.model}';
+          messageIsError = false;
         }
         if (save) await ctrl.setAiConfig(c);
       }
       if (mounted && (clear || save)) Navigator.pop(context);
     } catch (e) {
       message = e is AiError ? e.message : '配置操作失败，请重试。';
+      messageIsError = true;
     } finally {
       if (mounted) {
         setState(() {
@@ -101,106 +109,208 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(bodyTraceControllerProvider),
-        ctrl = ref.read(bodyTraceControllerProvider.notifier);
+    final tokens = context.tokens;
+    final state = ref.watch(bodyTraceControllerProvider);
+    final ctrl = ref.read(bodyTraceControllerProvider.notifier);
     if (state.user?.id != owner ||
         !state.isAuthenticated ||
         ctrl.ai != original) {
       return const SizedBox.shrink();
     }
     final stored = ctrl.aiConfig;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'DeepSeek 本机 API Key',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              Text(
-                state.isDemo
-                    ? '演示模式使用离线示例，无需真实密钥。'
-                    : '密钥加密保存在本机，退出账号时清除。饮食描述与相关食物资料将直发 DeepSeek。',
-              ),
-              if (ctrl.legacyAiKey) const Text('旧密钥未绑定账号，请重新配置。'),
-              TextField(
-                controller: url,
-                enabled: !busy,
-                decoration: const InputDecoration(labelText: '官方 Base URL'),
-              ),
-              TextField(
-                controller: keyInput,
-                enabled: !busy,
-                obscureText: !visible,
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: InputDecoration(
-                  labelText: 'API Key',
-                  floatingLabelBehavior: FloatingLabelBehavior.always,
-                  hintText: stored == null
-                      ? '输入 API Key'
-                      : maskApiKey(stored.apiKey),
-                  suffixIcon: IconButton(
-                    tooltip: visible ? '隐藏密钥' : '显示密钥',
-                    onPressed: busy
-                        ? null
-                        : () => setState(() {
-                            visible = !visible;
-                            if (visible &&
-                                keyInput.text.isEmpty &&
-                                stored != null) {
-                              keyInput.text = stored.apiKey;
-                            }
-                          }),
-                    icon: Icon(
-                      visible ? Icons.visibility_off : Icons.visibility,
+
+    return PopScope(
+      canPop: !busy,
+      child: BodyTraceSheetFrame(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'DeepSeek 本机 API Key',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.inkPrimary,
+                      letterSpacing: -0.2,
                     ),
                   ),
                 ),
+                BodyTraceSheetCloseButton(
+                  onTap: busy ? null : () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+          const SizedBox(height: 6),
+          Text(
+            state.isDemo
+                ? '演示模式使用离线示例，无需真实密钥。'
+                : '密钥仅加密保存在本机，退出账号时清除。饮食描述与相关食物资料将直发 DeepSeek 官方。',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.55,
+              color: tokens.inkSecondary,
+            ),
+          ),
+          if (ctrl.legacyAiKey) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: tokens.coralSoft,
+                borderRadius: BorderRadius.circular(14),
               ),
-              TextField(
-                controller: model,
-                enabled: !busy,
-                decoration: const InputDecoration(labelText: '模型名称'),
+              child: Text(
+                '旧密钥未绑定账号，请重新配置。',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.coral,
+                ),
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('网页搜索有结果按次计费，模型按 token 用量计费。'),
+            ),
+          ],
+          const SizedBox(height: 16),
+          BodyTraceLabeledField(
+            fieldKey: const ValueKey('deepseek_base_url'),
+            label: '官方 Base URL',
+            controller: url,
+            enabled: !busy,
+            hintText: officialDeepSeek,
+            textInputAction: TextInputAction.next,
+            fontSize: 13.5,
+          ),
+          const SizedBox(height: 12),
+          BodyTraceLabeledField(
+            fieldKey: const ValueKey('deepseek_api_key'),
+            label: 'API Key',
+            controller: keyInput,
+            enabled: !busy,
+            obscureText: !visible,
+            enableSuggestions: false,
+            autocorrect: false,
+            hintText: stored == null
+                ? '输入 sk- 开头的密钥'
+                : maskApiKey(stored.apiKey),
+            textInputAction: TextInputAction.next,
+            fontSize: 13.5,
+            suffixIcon: IconButton(
+              tooltip: visible ? '隐藏密钥' : '显示密钥',
+              onPressed: busy
+                  ? null
+                  : () => setState(() {
+                      visible = !visible;
+                      if (visible &&
+                          keyInput.text.isEmpty &&
+                          stored != null) {
+                        keyInput.text = stored.apiKey;
+                      }
+                    }),
+              icon: Icon(
+                visible
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 19,
+                color: tokens.inkSecondary,
               ),
-              if (busy) const LinearProgressIndicator(),
-              if (message.isNotEmpty) Text(message),
-              FilledButton(
-                onPressed: busy ? null : () => submit(test: true, save: true),
-                child: const Text('测试并保存'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          BodyTraceLabeledField(
+            fieldKey: const ValueKey('deepseek_model'),
+            label: '模型名称',
+            controller: model,
+            enabled: !busy,
+            hintText: defaultDeepSeekModel,
+            textInputAction: TextInputAction.done,
+            fontSize: 13.5,
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '网页搜索有结果按次计费，模型按 token 用量计费。',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.5,
+                color: tokens.inkMuted,
               ),
-              Wrap(
-                alignment: WrapAlignment.center,
-                children: [
-                  TextButton(
-                    onPressed: busy ? null : () => submit(test: true),
-                    child: const Text('测试连接'),
+            ),
+          ),
+          if (busy) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                minHeight: 4,
+                backgroundColor: tokens.pill,
+                valueColor: AlwaysStoppedAnimation<Color>(tokens.charcoal),
+              ),
+            ),
+          ],
+          if (message.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: messageIsError ? tokens.coralSoft : tokens.sageSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.45,
+                  color: messageIsError ? tokens.coral : tokens.sage,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: busy ? null : () => submit(test: true, save: true),
+            child: const Text('测试并保存'),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              BodyTraceSoftChip(
+                label: '测试连接',
+                onTap: busy ? null : () => submit(test: true),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+              ),
+              BodyTraceSoftChip(
+                label: '仅保存',
+                onTap: busy ? null : () => submit(save: true),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+              ),
+              if (stored != null)
+                BodyTraceSoftChip(
+                  label: '清除本地密钥',
+                  backgroundColor: tokens.coralSoft,
+                  foregroundColor: tokens.coral,
+                  onTap: busy ? null : () => submit(clear: true),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
                   ),
-                  TextButton(
-                    onPressed: busy ? null : () => submit(save: true),
-                    child: const Text('仅保存'),
-                  ),
-                  if (stored != null)
-                    TextButton(
-                      onPressed: busy ? null : () => submit(clear: true),
-                      child: const Text('清除本地密钥'),
-                    ),
-                ],
-              ),
+                ),
             ],
           ),
-        ),
+        ],
+      ),
       ),
     );
   }
