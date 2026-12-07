@@ -50,9 +50,9 @@ class _AppShellState extends ConsumerState<AppShell>
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      unawaited(
-        ref.read(bodyTraceControllerProvider.notifier).flushPendingMealDeletion(),
-      );
+      final ctrl = ref.read(bodyTraceControllerProvider.notifier);
+      unawaited(ctrl.flushPendingMealDeletion());
+      unawaited(ctrl.flushPendingMeasurementDeletion());
     }
   }
 

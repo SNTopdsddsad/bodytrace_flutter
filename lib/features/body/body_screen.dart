@@ -1,22 +1,21 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/measurement_models.dart';
+import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
-import '../../core/widgets/open_air_stat.dart';
-import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../workouts/workouts_screen.dart';
+import 'body_editor_sheets.dart';
+import 'body_trend_chart.dart';
 
-/// Screen 05 · 身体变化（体重 `wash-sage` / 体脂率 `wash-peach` / 血压 `wash-blue`）.
-class BodyScreen extends ConsumerWidget {
+/// Screen 05 · 身体变化（方案 C：身体总览口袋，体重 `wash-sage` / 体脂率 `wash-peach` / 血压 `wash-blue`）.
+class BodyScreen extends ConsumerStatefulWidget {
   const BodyScreen({
     super.key,
     required this.selectedKind,
@@ -27,336 +26,780 @@ class BodyScreen extends ConsumerWidget {
   final ValueChanged<MeasurementKind> onKindChanged;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BodyScreen> createState() => _BodyScreenState();
+}
+
+class _BodyScreenState extends ConsumerState<BodyScreen> {
+  String? _selectedChartDate;
+  BpChartFilter _bpFilter = BpChartFilter.all;
+  bool _showAllHistory = false;
+
+  @override
+  void didUpdateWidget(covariant BodyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedKind != widget.selectedKind) {
+      _selectedChartDate = null;
+      _showAllHistory = false;
+    }
+  }
+
+  Color _accentFor(BodyTraceTokens tokens, MeasurementKind kind) =>
+      switch (kind) {
+        MeasurementKind.weight => tokens.sage,
+        MeasurementKind.bodyFat => tokens.peach,
+        MeasurementKind.bloodPressure => tokens.blue,
+      };
+
+  Color _accentSoftFor(BodyTraceTokens tokens, MeasurementKind kind) =>
+      switch (kind) {
+        MeasurementKind.weight => tokens.sageSoft,
+        MeasurementKind.bodyFat => tokens.peachSoft,
+        MeasurementKind.bloodPressure => tokens.blueSoft,
+      };
+
+  String _stickerFor(MeasurementKind kind) => switch (kind) {
+    MeasurementKind.weight => StickerAssets.scale,
+    MeasurementKind.bodyFat => StickerAssets.bodyFat,
+    MeasurementKind.bloodPressure => StickerAssets.bloodPressure,
+  };
+
+  void _showFloatingFeedback(String message, {bool isError = false}) {
+    if (!mounted) return;
+    final tokens = context.tokens;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final dockOffset =
+        (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(20, 0, 20, dockOffset),
+          backgroundColor: isError ? tokens.coral : tokens.charcoal,
+          shape: const StadiumBorder(),
+          duration: const Duration(seconds: 3),
+          content: Text(
+            message,
+            style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _openCreateSheet({
+    String? initialDate,
+    BpPeriod initialBpPeriod = BpPeriod.morning,
+  }) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    if (state.measurementWriteBusy) return;
+    final kind = widget.selectedKind;
+    final latest = state.measurements?.latestFor(kind);
+
+    final payload = await showMeasurementEditorSheet(
+      context: context,
+      kind: kind,
+      today: state.today,
+      referenceLatest: latest,
+      initialDate: initialDate,
+      initialBpPeriod: initialBpPeriod,
+    );
+    if (payload == null || !mounted) return;
+    HapticFeedback.lightImpact();
+    final beforeNoticeId = ref
+        .read(bodyTraceControllerProvider)
+        .measurementNotice
+        ?.id;
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .recordMeasurement(payload);
+      if (!mounted) return;
+      setState(() => _selectedChartDate = payload.date);
+      final afterNoticeId = ref
+          .read(bodyTraceControllerProvider)
+          .measurementNotice
+          ?.id;
+      if (afterNoticeId == beforeNoticeId) {
+        _showFloatingFeedback(
+          '已保存 ${BizDate.displayMonthDay(payload.date)} 的${kind.label}记录',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '保存失败：$error';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  Future<void> _openEditSheet(MeasurementEntry entry) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    if (state.measurementWriteBusy) return;
+
+    final payload = await showMeasurementEditorSheet(
+      context: context,
+      kind: entry.kind,
+      today: state.today,
+      existing: entry,
+    );
+    if (payload == null || !mounted) return;
+    HapticFeedback.lightImpact();
+    final beforeNoticeId = ref
+        .read(bodyTraceControllerProvider)
+        .measurementNotice
+        ?.id;
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .updateMeasurement(existing: entry, payload: payload);
+      if (!mounted) return;
+      setState(() => _selectedChartDate = payload.date);
+      final afterNoticeId = ref
+          .read(bodyTraceControllerProvider)
+          .measurementNotice
+          ?.id;
+      if (afterNoticeId == beforeNoticeId) {
+        _showFloatingFeedback(
+          '已更新 ${BizDate.displayMonthDay(payload.date)} 的${entry.kind.label}记录',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '更新失败：$error';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  Future<void> _openTargetWeightSheet() async {
+    final initialState = ref.read(bodyTraceControllerProvider);
+    if (initialState.measurementWriteBusy) return;
+    final currentTarget =
+        initialState.measurements?.targetWeightKg ??
+        initialState.profile.targetWeightKg;
+    final latestWeight = initialState.measurements?.latestWeight?.numericValue;
+
+    final choice = await showTargetWeightSheet(
+      context: context,
+      currentTargetKg: currentTarget,
+      latestWeightKg: latestWeight,
+    );
+    if (choice == null || !mounted) return;
+    final freshProfile = ref.read(bodyTraceControllerProvider).profile;
+    HapticFeedback.lightImpact();
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .saveProfile(
+            freshProfile.copyWith(targetWeightKg: choice.targetWeightKg),
+          );
+      if (!mounted) return;
+      final msg = choice.targetWeightKg == null
+          ? '已清除目标体重'
+          : '目标体重已更新为 ${choice.targetWeightKg!.toStringAsFixed(1)} kg';
+      _showFloatingFeedback(msg);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '保存目标失败：$error';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  Future<void> _changeRange(String range) async {
+    setState(() => _selectedChartDate = null);
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .setMeasurementRange(range);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is ApiException ? error.message : '切换时间范围失败，请重试。';
+      _showFloatingFeedback(message, isError: true);
+    }
+  }
+
+  void _stageDelete(MeasurementEntry entry) {
+    HapticFeedback.lightImpact();
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    final staged = ref
+        .read(bodyTraceControllerProvider.notifier)
+        .stageDeleteMeasurement(entry);
+    if (staged && _selectedChartDate == entry.date) {
+      setState(() => _selectedChartDate = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<MeasurementNotice?>(
+      bodyTraceControllerProvider.select((s) => s.measurementNotice),
+      (prev, next) {
+        if (next == null || next.id == prev?.id) return;
+        _showFloatingFeedback(next.message, isError: next.isError);
+      },
+    );
+
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
+    final kind = widget.selectedKind;
     final dash = state.measurements;
-    final latest = dash?.latestFor(selectedKind);
-    final previous = dash?.previousFor(selectedKind);
-    final kindEntries = dash?.entriesFor(selectedKind) ?? const [];
+    final latest = dash?.latestFor(kind);
+    final previous = dash?.previousFor(kind);
+    final kindEntries = dash?.entriesFor(kind) ?? const <MeasurementEntry>[];
+    final todayLatest = kindEntries
+        .where((e) => e.date == state.today)
+        .firstOrNull;
+    final targetWeightKg =
+        dash?.targetWeightKg ?? state.profile.targetWeightKg;
+    final busy = state.measurementWriteBusy;
 
-    final accentColor = switch (selectedKind) {
-      MeasurementKind.weight => tokens.sage,
-      MeasurementKind.bodyFat => tokens.peach,
-      MeasurementKind.bloodPressure => tokens.blue,
-    };
+    final accentColor = _accentFor(tokens, kind);
+    final accentSoftColor = _accentSoftFor(tokens, kind);
+    final topFadeColor = tokens.ambientGradient(kind.wash).colors.first;
+    final pendingDelete = state.pendingMeasurementDeletion;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final undoBottom =
+        (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
 
-    return RefreshIndicator(
-      color: tokens.charcoal,
-      onRefresh: () =>
-          ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
-        children: [
-          Row(
+    final visibleHistory = _showAllHistory || kindEntries.length <= 5
+        ? kindEntries
+        : kindEntries.take(5).toList();
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          color: tokens.charcoal,
+          onRefresh: () =>
+              ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              BodyTraceTokens.pagePaddingH,
+              12,
+              BodyTraceTokens.pagePaddingH,
+              118,
+            ),
             children: [
-              Expanded(child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              // Clean single-CTA header: zero subtitle clutter or mismatched buttons.
+              Row(
                 children: [
-                  Text(
-                    '身体变化',
-                    style: Theme.of(context).textTheme.headlineMedium,
+                  Expanded(
+                    child: Semantics(
+                      container: true,
+                      header: true,
+                      child: Text(
+                        '身体变化',
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '缺失日期折线自然断开，不补零误导趋势',
-                    style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+                  _HeaderActionPill(
+                    label: '+ 记一笔',
+                    enabled: !busy,
+                    onTap: () => _openCreateSheet(),
                   ),
                 ],
-              )),
-              TextButton(
-                style: TextButton.styleFrom(backgroundColor: tokens.card),
-                onPressed: () => openWorkouts(context),
-                child: const Text('力量训练'),
               ),
-              const SizedBox(width: 6),
-              GestureDetector(
-                onTap: () => _openPrecisionSheet(context, ref, state.today),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.charcoal,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '+ 记一笔',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkOnDark,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-          Center(
-            child: SegmentedPill<MeasurementKind>(
-              selected: selectedKind,
-              onChanged: onKindChanged,
-              items: const [
-                (MeasurementKind.weight, '体重'),
-                (MeasurementKind.bodyFat, '体脂率'),
-                (MeasurementKind.bloodPressure, '血压'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Hero sticker + primary reading
-          Center(
-            child: Column(
-              children: [
-                const StickerHero(
-                  assetPath: StickerAssets.scale,
-                  size: 112,
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      latest?.displayPrimaryValue ?? '--',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.inkPrimary,
-                        fontFeatures: AppTheme.tabularNums,
+              // Proposal C · 3-Column Multi-Metric Bento Pocket
+              Row(
+                children: [
+                  for (var i = 0; i < MeasurementKind.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 9),
+                    Expanded(
+                      child: _MetricPocketCard(
+                        kind: MeasurementKind.values[i],
+                        active: MeasurementKind.values[i] == kind,
+                        latest: dash?.latestFor(MeasurementKind.values[i]),
+                        previous: dash?.previousFor(MeasurementKind.values[i]),
+                        accentColor: _accentFor(
+                          tokens,
+                          MeasurementKind.values[i],
+                        ),
+                        onTap: () {
+                          final tapped = MeasurementKind.values[i];
+                          if (tapped != kind) {
+                            HapticFeedback.selectionClick();
+                            widget.onKindChanged(tapped);
+                          }
+                        },
                       ),
                     ),
-                    const SizedBox(width: 5),
-                    Text(
-                      selectedKind.unit,
-                      style: TextStyle(fontSize: 14, color: tokens.inkMuted),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Unified Focus Hero + Safe Actions + Interactive Trend Chart Card
+              AiryCard(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        StickerHero(
+                          assetPath: _stickerFor(kind),
+                          size: 64,
+                          sparkleColor: accentColor.withValues(alpha: 0.52),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        latest?.displayPrimaryValue ?? '--',
+                                        style: TextStyle(
+                                          fontSize: 28,
+                                          height: 1.08,
+                                          fontWeight: FontWeight.w700,
+                                          color: tokens.inkPrimary,
+                                          fontFeatures: AppTheme.tabularNums,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    kind.unit,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: latest == null
+                                      ? tokens.pill
+                                      : accentSoftColor,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  _deltaDescription(kind, latest, previous),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: latest == null
+                                        ? tokens.inkSecondary
+                                        : accentColor,
+                                    fontFeatures: AppTheme.tabularNums,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              _buildMicroMetaLine(
+                                context: context,
+                                kind: kind,
+                                latest: latest,
+                                entries: kindEntries,
+                                targetWeightKg: targetWeightKg,
+                                range: state.measurementRange,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Contextual safe action pills (never silently write on stray taps)
+                    _buildActionRow(
+                      tokens: tokens,
+                      kind: kind,
+                      todayLatest: todayLatest,
+                      accentColor: accentColor,
+                      accentSoftColor: accentSoftColor,
+                      busy: busy,
+                      today: state.today,
+                    ),
+
+                    const SizedBox(height: 12),
+                    const Divider(),
+                    const SizedBox(height: 12),
+
+                    BodyTrendChart(
+                      today: state.today,
+                      range: state.measurementRange,
+                      kind: kind,
+                      entries: kindEntries,
+                      accentColor: accentColor,
+                      accentSoftColor: accentSoftColor,
+                      targetWeightKg: targetWeightKg,
+                      rangeBusy: state.measurementRangeBusy,
+                      selectedDate: _selectedChartDate,
+                      onSelectDate: (d) =>
+                          setState(() => _selectedChartDate = d),
+                      onRangeChanged: _changeRange,
+                      bpFilter: _bpFilter,
+                      onBpFilterChanged: (f) => setState(() {
+                        _bpFilter = f;
+                        _selectedChartDate = null;
+                      }),
+                      onCreateFirst: () => _openCreateSheet(),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.pill,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    _deltaDescription(latest, previous),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.inkSecondary,
-                      fontFeatures: AppTheme.tabularNums,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
+              ),
+              const SizedBox(height: 12),
 
-          // Borderless 3-column summary
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OpenAirStat(
-                    label: selectedKind == MeasurementKind.weight
-                        ? '目标体重'
-                        : (selectedKind == MeasurementKind.bloodPressure
-                            ? '最新时段'
-                            : '30天均值'),
-                    value: _leftStat(dash, kindEntries),
-                    align: CrossAxisAlignment.center,
-                  ),
-                ),
-                Expanded(
-                  child: OpenAirStat(
-                    label: selectedKind == MeasurementKind.weight
-                        ? '距离目标'
-                        : '最近日期',
-                    value: _middleStat(dash, latest),
-                    align: CrossAxisAlignment.center,
-                  ),
-                ),
-                Expanded(
-                  child: OpenAirStat(
-                    label: '30天记录',
-                    value: '${kindEntries.length} 笔',
-                    align: CrossAxisAlignment.center,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
+              // Dedicated Breathing Workout Entry Card (visible above the fold)
+              _WorkoutEntryCard(onTap: () => openWorkouts(context)),
+              const SizedBox(height: 12),
 
-          // Single-hand quick step pills
-          if (selectedKind != MeasurementKind.bloodPressure)
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _QuickPillButton(
-                  label: '-0.15 ${selectedKind.unit}',
-                  bg: tokens.pill,
-                  fg: tokens.inkPrimary,
-                  onTap: () => _quickStep(context, ref, latest, -0.15, state.today),
-                ),
-                _QuickPillButton(
-                  label: '+0.15 ${selectedKind.unit}',
-                  bg: tokens.pill,
-                  fg: tokens.inkPrimary,
-                  onTap: () => _quickStep(context, ref, latest, 0.15, state.today),
-                ),
-                _QuickPillButton(
-                  label: '精准录入',
-                  bg: tokens.sageSoft,
-                  fg: tokens.sage,
-                  onTap: () => _openPrecisionSheet(context, ref, state.today),
-                ),
-              ],
-            )
-          else
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                _QuickPillButton(
-                  label: '记晨间血压',
-                  bg: tokens.card,
-                  fg: tokens.inkPrimary,
-                  onTap: () => _openPrecisionSheet(
-                    context,
-                    ref,
-                    state.today,
-                    initialBpPeriod: BpPeriod.morning,
-                  ),
-                ),
-                _QuickPillButton(
-                  label: '记夜间血压',
-                  bg: tokens.card,
-                  fg: tokens.inkPrimary,
-                  onTap: () => _openPrecisionSheet(
-                    context,
-                    ref,
-                    state.today,
-                    initialBpPeriod: BpPeriod.evening,
-                  ),
-                ),
-              ],
-            ),
-          const SizedBox(height: 16),
-
-          // 30-day trend chart (missing dates break lines!)
-          AiryCard(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+              // Hairline-separated History Card with tap-to-edit & undoable delete
+              AiryCard(
+                padding: const EdgeInsets.fromLTRB(16, 14, 14, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      '近 14 天走势',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          '${kind.label}记录',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${kindEntries.length} 笔',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: tokens.inkMuted,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (kindEntries.isNotEmpty)
+                          Text(
+                            '点按可编辑',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                      ],
                     ),
-                    const Spacer(),
-                    Text(
-                      selectedKind == MeasurementKind.bloodPressure
-                          ? '蓝线收缩压 · 浅蓝舒张压'
-                          : '无记录日自动断开',
-                      style: TextStyle(fontSize: 11, color: tokens.inkMuted),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 132,
-                  width: double.infinity,
-                  child: kindEntries.isEmpty
-                      ? Center(
+                    const SizedBox(height: 6),
+                    if (kindEntries.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        child: Center(
                           child: Text(
-                            '记满 2 天后呈现走势曲线',
+                            '还没有${kind.label}记录，点上方「+ 记一笔」开始。',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: tokens.inkMuted,
                             ),
                           ),
-                        )
-                      : CustomPaint(
-                          painter: _GapAwareTrendPainter(
-                            today: state.today,
-                            days: 14,
-                            kind: selectedKind,
-                            entries: kindEntries,
-                            lineColor: accentColor,
-                            secondaryLineColor:
-                                tokens.blue.withValues(alpha: 0.45),
-                            gridColor: tokens.hairline,
-                            labelColor: tokens.inkMuted,
+                        ),
+                      )
+                    else ...[
+                      for (var i = 0; i < visibleHistory.length; i++) ...[
+                        if (i > 0) const Divider(),
+                        _MeasurementRow(
+                          entry: visibleHistory[i],
+                          enabled: !busy,
+                          onTap: () => _openEditSheet(visibleHistory[i]),
+                          onDelete: () => _stageDelete(visibleHistory[i]),
+                        ),
+                      ],
+                      if (kindEntries.length > 5) ...[
+                        const Divider(),
+                        TextButton(
+                          onPressed: () => setState(
+                            () => _showAllHistory = !_showAllHistory,
+                          ),
+                          style: TextButton.styleFrom(
+                            foregroundColor: tokens.inkSecondary,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            minimumSize: const Size(0, 36),
+                          ),
+                          child: Text(
+                            _showAllHistory
+                                ? '收起记录'
+                                : '展开全部 ${kindEntries.length} 笔记录',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Hairline-separated history list
-          AiryCard(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            child: kindEntries.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: Text(
-                        '还没有${selectedKind.label}记录，点上方「+ 记一笔」开始。',
-                        style: TextStyle(fontSize: 13, color: tokens.inkMuted),
-                      ),
-                    ),
-                  )
-                : Column(
-                    children: [
-                      for (var i = 0; i < kindEntries.length; i++) ...[
-                        _MeasurementRow(
-                          entry: kindEntries[i],
-                          onDelete: () => ref
-                              .read(bodyTraceControllerProvider.notifier)
-                              .deleteMeasurement(kindEntries[i]),
-                        ),
-                        if (i < kindEntries.length - 1) const Divider(),
                       ],
                     ],
-                  ),
+                  ],
+                ),
+              ),
+            ],
           ),
+        ),
+
+        // Subtle 12pt top pastel dissolve matching SupplementsScreen
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 12,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [topFadeColor, topFadeColor.withValues(alpha: 0)],
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        // Floating Charcoal Undo Bar for staged measurement deletion
+        if (pendingDelete != null)
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: undoBottom,
+            child: _MeasurementUndoBar(
+              entry: pendingDelete.entry,
+              onUndo: () {
+                HapticFeedback.selectionClick();
+                ref
+                    .read(bodyTraceControllerProvider.notifier)
+                    .undoPendingMeasurementDeletion();
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMicroMetaLine({
+    required BuildContext context,
+    required MeasurementKind kind,
+    required MeasurementEntry? latest,
+    required List<MeasurementEntry> entries,
+    required double? targetWeightKg,
+    required String range,
+  }) {
+    final tokens = context.tokens;
+
+    if (kind == MeasurementKind.weight) {
+      final curr = latest?.numericValue;
+      final diffText = (curr != null && targetWeightKg != null)
+          ? () {
+              final d = curr - targetWeightKg;
+              final sign = d > 0 ? '+' : '';
+              return '距目标 $sign${d.toStringAsFixed(1)} kg';
+            }()
+          : null;
+
+      return Wrap(
+        spacing: 8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            button: true,
+            excludeSemantics: true,
+            label: targetWeightKg == null
+                ? '设置目标体重'
+                : '修改目标体重，当前 ${targetWeightKg.toStringAsFixed(1)} kg',
+            child: GestureDetector(
+              onTap: _openTargetWeightSheet,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      targetWeightKg == null
+                          ? '设置目标体重'
+                          : '目标 ${targetWeightKg.toStringAsFixed(1)} kg',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.inkSecondary,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      Icons.edit_outlined,
+                      size: 12,
+                      color: tokens.inkMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (diffText != null)
+            Text(
+              '·  $diffText',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: tokens.inkMuted,
+                fontFeatures: AppTheme.tabularNums,
+              ),
+            ),
         ],
+      );
+    }
+
+    if (kind == MeasurementKind.bodyFat) {
+      final nums = entries
+          .map((e) => e.numericValue)
+          .whereType<double>()
+          .toList();
+      final avgStr = nums.isEmpty
+          ? '--'
+          : '${(nums.reduce((a, b) => a + b) / nums.length).toStringAsFixed(1)}%';
+      return Text(
+        '$range天均值 $avgStr  ·  共 ${entries.length} 笔',
+        style: TextStyle(
+          fontSize: 11.5,
+          color: tokens.inkMuted,
+          fontFeatures: AppTheme.tabularNums,
+        ),
+      );
+    }
+
+    final morningList = entries
+        .where((e) => e.period == BpPeriod.morning)
+        .toList();
+    final eveningList = entries
+        .where((e) => e.period == BpPeriod.evening)
+        .toList();
+    String avgPair(List<MeasurementEntry> list) {
+      final valid = list
+          .where((e) => e.systolic != null && e.diastolic != null)
+          .toList();
+      if (valid.isEmpty) return '--';
+      final s =
+          (valid.map((e) => e.systolic!).reduce((a, b) => a + b) / valid.length)
+              .round();
+      final d =
+          (valid.map((e) => e.diastolic!).reduce((a, b) => a + b) /
+                  valid.length)
+              .round();
+      return '$s/$d';
+    }
+
+    return Text(
+      '晨均 ${avgPair(morningList)}  ·  夜均 ${avgPair(eveningList)}',
+      style: TextStyle(
+        fontSize: 11.5,
+        color: tokens.inkMuted,
+        fontFeatures: AppTheme.tabularNums,
       ),
     );
   }
 
+  Widget _buildActionRow({
+    required BodyTraceTokens tokens,
+    required MeasurementKind kind,
+    required MeasurementEntry? todayLatest,
+    required Color accentColor,
+    required Color accentSoftColor,
+    required bool busy,
+    required String today,
+  }) {
+    if (kind == MeasurementKind.bloodPressure) {
+      return Row(
+        children: [
+          Expanded(
+            child: _ActionCapsule(
+              label: '记晨间血压',
+              bg: tokens.pill,
+              fg: tokens.inkPrimary,
+              enabled: !busy,
+              onTap: () => _openCreateSheet(initialBpPeriod: BpPeriod.morning),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _ActionCapsule(
+              label: '记夜间血压',
+              bg: tokens.blueSoft,
+              fg: tokens.blue,
+              enabled: !busy,
+              onTap: () => _openCreateSheet(initialBpPeriod: BpPeriod.evening),
+            ),
+          ),
+        ],
+      );
+    }
+
+    final yesterday = BizDate.shift(today, -1);
+    return Row(
+      children: [
+        if (todayLatest != null) ...[
+          Expanded(
+            child: _ActionCapsule(
+              label: '修改今日',
+              bg: tokens.pill,
+              fg: tokens.inkPrimary,
+              enabled: !busy,
+              onTap: () => _openEditSheet(todayLatest),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: _ActionCapsule(
+            label: '精准录入',
+            bg: accentSoftColor,
+            fg: accentColor,
+            enabled: !busy,
+            onTap: () => _openCreateSheet(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _ActionCapsule(
+          label: todayLatest == null ? '补记往日' : '补记',
+          bg: tokens.pill,
+          fg: tokens.inkSecondary,
+          enabled: !busy,
+          horizontalPadding: 14,
+          onTap: () => _openCreateSheet(initialDate: yesterday),
+        ),
+      ],
+    );
+  }
+
   String _deltaDescription(
+    MeasurementKind kind,
     MeasurementEntry? latest,
     MeasurementEntry? previous,
   ) {
     if (latest == null) return '尚无记录';
-    if (previous == null) return '首笔记录 · ${BizDate.displayMonthDay(latest.date)}';
+    if (previous == null) {
+      return '首笔记录 · ${BizDate.displayMonthDay(latest.date)}';
+    }
 
-    if (selectedKind == MeasurementKind.bloodPressure) {
+    if (kind == MeasurementKind.bloodPressure) {
       final dSys = (latest.systolic ?? 0) - (previous.systolic ?? 0);
       final dDia = (latest.diastolic ?? 0) - (previous.diastolic ?? 0);
       final periodLabel = latest.period?.label ?? '同时段';
@@ -366,302 +809,346 @@ class BodyScreen extends ConsumerWidget {
     final curr = latest.numericValue;
     final prev = previous.numericValue;
     if (curr == null || prev == null) return '已记录';
-    final diff = curr - prev;
-    final sign = diff > 0 ? '+' : '';
-    return '较上次 $sign${diff.toStringAsFixed(2)} ${selectedKind.unit}';
+    final rounded = ((curr - prev) * 100).round() / 100;
+    if (rounded == 0) return '与上次持平';
+    final sign = rounded > 0 ? '+' : '-';
+    final absVal = rounded.abs();
+    final formatted = kind == MeasurementKind.weight
+        ? absVal.toStringAsFixed(2)
+        : MeasurementEntry.formatBodyFatValue(absVal);
+    return '较上次 $sign$formatted ${kind.unit}';
   }
 
   String _signedInt(int v) => v > 0 ? '+$v' : '$v';
+}
 
-  String _leftStat(
-    MeasurementDashboard? dash,
-    List<MeasurementEntry> entries,
-  ) {
-    if (selectedKind == MeasurementKind.weight) {
-      final target = dash?.targetWeightKg;
-      return target == null ? '未设置' : '${target.toStringAsFixed(1)} kg';
-    }
-    if (selectedKind == MeasurementKind.bloodPressure) {
-      return dash?.latestBloodPressure?.period?.label ?? '未标记';
-    }
-    final nums = entries
-        .map((e) => e.numericValue)
-        .whereType<double>()
-        .toList();
-    if (nums.isEmpty) return '--';
-    final avg = nums.reduce((a, b) => a + b) / nums.length;
-    return '${avg.toStringAsFixed(1)}%';
-  }
+class _HeaderActionPill extends StatelessWidget {
+  const _HeaderActionPill({
+    required this.label,
+    required this.enabled,
+    required this.onTap,
+  });
 
-  String _middleStat(MeasurementDashboard? dash, MeasurementEntry? latest) {
-    if (selectedKind == MeasurementKind.weight) {
-      final target = dash?.targetWeightKg;
-      final curr = latest?.numericValue;
-      if (target == null || curr == null) return '未设置';
-      final diff = curr - target;
-      final sign = diff > 0 ? '+' : '';
-      return '$sign${diff.toStringAsFixed(1)} kg';
-    }
-    return latest == null ? '--' : BizDate.displayMonthDay(latest.date);
-  }
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
 
-  Future<void> _quickStep(
-    BuildContext context,
-    WidgetRef ref,
-    MeasurementEntry? latest,
-    double delta,
-    String today,
-  ) async {
-    final base = latest?.numericValue;
-    if (base == null) {
-      await _openPrecisionSheet(context, ref, today);
-      return;
-    }
-    final next = base + delta;
-    final maxValue = selectedKind == MeasurementKind.weight ? 500 : 100;
-    if (!next.isFinite || next <= 0 || next > maxValue) {
-      await _openPrecisionSheet(context, ref, today);
-      return;
-    }
-    final payload = selectedKind == MeasurementKind.weight
-        ? MeasurementWritePayload.weight(date: today, kg: next)
-        : MeasurementWritePayload.bodyFat(date: today, percent: next);
-    HapticFeedback.lightImpact();
-    try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .recordMeasurement(payload);
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$error')),
-      );
-    }
-  }
-
-  Future<void> _openPrecisionSheet(
-    BuildContext context,
-    WidgetRef ref,
-    String today, {
-    BpPeriod initialBpPeriod = BpPeriod.morning,
-  }) async {
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final valCtrl = TextEditingController();
-    final sysCtrl = TextEditingController();
-    final diaCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    var bpPeriod = initialBpPeriod;
-    String? inputError;
-
-    final payload = await showModalBottomSheet<MeasurementWritePayload>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: tokens.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      excludeSemantics: true,
+      label: label,
+      child: Material(
+        color: enabled ? tokens.charcoal : tokens.pillMuted,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: enabled
+              ? () {
+                  HapticFeedback.selectionClick();
+                  onTap();
+                }
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: enabled ? tokens.inkOnDark : tokens.inkMuted,
+              ),
+            ),
+          ),
+        ),
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                MediaQuery.viewInsetsOf(ctx).bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '记录${selectedKind.label}（${BizDate.displayMonthDay(today)}）',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (selectedKind == MeasurementKind.bloodPressure) ...[
-                    Center(
-                      child: SegmentedPill<BpPeriod>(
-                        selected: bpPeriod,
-                        onChanged: (p) => setModalState(() => bpPeriod = p),
-                        items: const [
-                          (BpPeriod.morning, '晨间'),
-                          (BpPeriod.evening, '夜间'),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: sysCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '收缩压（高压）',
-                              suffixText: 'mmHg',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: diaCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '舒张压（低压）',
-                              suffixText: 'mmHg',
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else
-                    TextField(
-                      controller: valCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: selectedKind.label,
-                        hintText: selectedKind == MeasurementKind.weight
-                            ? '例如 68.40'
-                            : '例如 21.4',
-                        suffixText: selectedKind.unit,
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteCtrl,
-                    decoration: const InputDecoration(
-                      hintText: '备注（选填，例如：晨起空腹）',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (inputError != null)
-                    Text(inputError!, style: TextStyle(color: tokens.coral)),
-                  FilledButton(
-                    onPressed: () {
-                      if (selectedKind == MeasurementKind.bloodPressure) {
-                        final sys = int.tryParse(sysCtrl.text.trim());
-                        final dia = int.tryParse(diaCtrl.text.trim());
-                        if (sys == null ||
-                            dia == null ||
-                            sys <= dia ||
-                            sys > 400 ||
-                            dia < 1) {
-                          setModalState(() {
-                            inputError = '请输入 1–400 之间的整数，且高压应大于低压。';
-                          });
-                          return;
-                        }
-                        Navigator.of(ctx).pop(
-                          MeasurementWritePayload.bloodPressure(
-                            date: today,
-                            systolic: sys,
-                            diastolic: dia,
-                            period: bpPeriod,
-                            note: noteCtrl.text,
-                          ),
-                        );
-                      } else {
-                        final val = double.tryParse(valCtrl.text.trim());
-                        final maxVal =
-                            selectedKind == MeasurementKind.weight ? 500 : 100;
-                        if (val == null ||
-                            !val.isFinite ||
-                            val <= 0 ||
-                            val > maxVal ||
-                            val != double.parse(val.toStringAsFixed(2))) {
-                          setModalState(() {
-                            inputError = '请输入大于 0 且不超过 $maxVal 的数值，最多两位小数。';
-                          });
-                          return;
-                        }
-                        Navigator.of(ctx).pop(
-                          selectedKind == MeasurementKind.weight
-                              ? MeasurementWritePayload.weight(
-                                  date: today,
-                                  kg: val,
-                                  note: noteCtrl.text,
-                                )
-                              : MeasurementWritePayload.bodyFat(
-                                  date: today,
-                                  percent: val,
-                                  note: noteCtrl.text,
-                                ),
-                        );
-                      }
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: tokens.charcoal,
-                      foregroundColor: tokens.inkOnDark,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text('保存记录'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
     );
-
-    if (payload == null || !context.mounted) return;
-    HapticFeedback.lightImpact();
-    try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .recordMeasurement(payload);
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$error')),
-      );
-    }
   }
 }
 
-class _QuickPillButton extends StatelessWidget {
-  const _QuickPillButton({
+class _MetricPocketCard extends StatelessWidget {
+  const _MetricPocketCard({
+    required this.kind,
+    required this.active,
+    required this.latest,
+    required this.previous,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final MeasurementKind kind;
+  final bool active;
+  final MeasurementEntry? latest;
+  final MeasurementEntry? previous;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  String _shortTag() {
+    if (latest == null) return '待记';
+    if (kind == MeasurementKind.bloodPressure) {
+      return latest!.period?.label ?? '已记';
+    }
+    if (previous == null) return '首笔';
+    final c = latest!.numericValue;
+    final p = previous!.numericValue;
+    if (c == null || p == null) return '已记';
+    final rounded = ((c - p) * 10).round() / 10;
+    if (rounded == 0) return '持平';
+    final sign = rounded > 0 ? '+' : '-';
+    return '$sign${rounded.abs().toStringAsFixed(1)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final bg = active ? tokens.card : tokens.card.withValues(alpha: 0.62);
+    final dotColor = active
+        ? accentColor
+        : tokens.inkMuted.withValues(alpha: 0.35);
+
+    return Semantics(
+      button: true,
+      selected: active,
+      excludeSemantics: true,
+      label: '${kind.label} ${latest?.displayCompactValue ?? '尚无记录'}',
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(BodyTraceTokens.miniCardRadius),
+          boxShadow: active ? BodyTraceTokens.airyCardShadow : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: BorderRadius.circular(BodyTraceTokens.miniCardRadius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 11, 11, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          kind.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: active
+                                ? tokens.inkPrimary
+                                : tokens.inkSecondary,
+                          ),
+                        ),
+                      ),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 22,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        latest?.displayCompactValue ?? '--',
+                        style: TextStyle(
+                          fontSize: 17.5,
+                          height: 1.15,
+                          fontWeight: FontWeight.w700,
+                          color: active
+                              ? tokens.inkPrimary
+                              : tokens.inkSecondary,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text(
+                        kind.unit,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _shortTag(),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: active ? accentColor : tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ActionCapsule extends StatelessWidget {
+  const _ActionCapsule({
     required this.label,
     required this.bg,
     required this.fg,
+    required this.enabled,
     required this.onTap,
+    this.horizontalPadding = 12,
   });
 
   final String label;
   final Color bg;
   final Color fg;
+  final bool enabled;
+  final VoidCallback onTap;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Material(
+      color: enabled ? bg : tokens.pillMuted,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled
+            ? () {
+                HapticFeedback.selectionClick();
+                onTap();
+              }
+            : null,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 9,
+          ),
+          child: Center(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: enabled ? fg : tokens.inkMuted,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkoutEntryCard extends StatelessWidget {
+  const _WorkoutEntryCard({required this.onTap});
+
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: fg,
-            fontFeatures: AppTheme.tabularNums,
+    final tokens = context.tokens;
+    return AiryCard(
+      radius: BodyTraceTokens.miniCardRadius,
+      gradient: tokens.mealPouchGradient('lunch'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Row(
+        children: [
+          const StickerHero(
+            assetPath: StickerAssets.workout,
+            size: 46,
+            showSparkles: false,
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '力量训练',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.sageSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '训练手账',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.sage,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '记录动作组数、容量走势与周复盘',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 20,
+            color: tokens.inkMuted,
+          ),
+        ],
       ),
     );
   }
@@ -670,225 +1157,146 @@ class _QuickPillButton extends StatelessWidget {
 class _MeasurementRow extends StatelessWidget {
   const _MeasurementRow({
     required this.entry,
+    required this.enabled,
+    required this.onTap,
     required this.onDelete,
   });
 
   final MeasurementEntry entry;
+  final bool enabled;
+  final VoidCallback onTap;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final subParts = <String>[
-      if (entry.time != null) entry.time!,
+      if (entry.time != null && entry.time!.isNotEmpty) entry.time!,
       if (entry.period != null) entry.period!.label,
       if (entry.note != null && entry.note!.isNotEmpty) entry.note!,
     ];
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 11),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  BizDate.displayHeader(entry.date),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
-                    color: tokens.inkPrimary,
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          BizDate.displayHeader(entry.date),
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        if (subParts.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            subParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-                if (subParts.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(width: 8),
                   Text(
-                    subParts.join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+                    '${entry.displayPrimaryValue} ${entry.kind.unit}',
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkPrimary,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
-          Text(
-            '${entry.displayPrimaryValue} ${entry.kind.unit}',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: tokens.inkPrimary,
-              fontFeatures: AppTheme.tabularNums,
-            ),
+        ),
+        const SizedBox(width: 2),
+        IconButton(
+          onPressed: enabled ? onDelete : null,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            Icons.delete_outline_rounded,
+            size: 18,
+            color: tokens.inkMuted,
           ),
-          const SizedBox(width: 4),
-          IconButton(
-            onPressed: onDelete,
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: tokens.inkMuted,
-            ),
-            tooltip: '删除这条记录',
-          ),
-        ],
-      ),
+          tooltip: '删除这条记录',
+        ),
+      ],
     );
   }
 }
 
-/// Custom trend painter that strictly breaks segments across missing dates
-/// instead of zero-filling or bridging gaps dishonestly.
-class _GapAwareTrendPainter extends CustomPainter {
-  const _GapAwareTrendPainter({
-    required this.today,
-    required this.days,
-    required this.kind,
-    required this.entries,
-    required this.lineColor,
-    required this.secondaryLineColor,
-    required this.gridColor,
-    required this.labelColor,
-  });
+class _MeasurementUndoBar extends StatelessWidget {
+  const _MeasurementUndoBar({required this.entry, required this.onUndo});
 
-  final String today;
-  final int days;
-  final MeasurementKind kind;
-  final List<MeasurementEntry> entries;
-  final Color lineColor;
-  final Color secondaryLineColor;
-  final Color gridColor;
-  final Color labelColor;
+  final MeasurementEntry entry;
+  final VoidCallback onUndo;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final dates = [
-      for (var i = -(days - 1); i <= 0; i++) BizDate.shift(today, i),
-    ];
-
-    // Pick latest entry per day within the window.
-    final byDate = <String, MeasurementEntry>{};
-    for (final entry in entries) {
-      byDate.putIfAbsent(entry.date, () => entry);
-    }
-
-    final primaryValues = <double?>[
-      for (final d in dates)
-        kind == MeasurementKind.bloodPressure
-            ? byDate[d]?.systolic?.toDouble()
-            : byDate[d]?.numericValue,
-    ];
-    final secondaryValues = <double?>[
-      for (final d in dates)
-        kind == MeasurementKind.bloodPressure
-            ? byDate[d]?.diastolic?.toDouble()
-            : null,
-    ];
-
-    final allNums = <double>[
-      ...primaryValues.whereType<double>(),
-      ...secondaryValues.whereType<double>(),
-    ];
-    if (allNums.isEmpty) return;
-
-    final rawMin = allNums.reduce(math.min);
-    final rawMax = allNums.reduce(math.max);
-    final pad = math.max((rawMax - rawMin) * 0.25, 0.8);
-    final minVal = rawMin - pad;
-    final maxVal = rawMax + pad;
-
-    const topPad = 10.0;
-    const bottomPad = 22.0;
-    final chartHeight = size.height - topPad - bottomPad;
-
-    // Subtle hairline grid
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (final ratio in const [0.0, 0.5, 1.0]) {
-      final y = topPad + chartHeight * ratio;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    Offset pointAt(int index, double value) {
-      final x = dates.length <= 1
-          ? size.width / 2
-          : (index / (dates.length - 1)) * (size.width - 16) + 8;
-      final norm = ((value - minVal) / (maxVal - minVal)).clamp(0.0, 1.0);
-      final y = topPad + chartHeight * (1 - norm);
-      return Offset(x, y);
-    }
-
-    void drawSeries(List<double?> series, Color color) {
-      final stroke = Paint()
-        ..color = color
-        ..strokeWidth = 2.4
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      final dotFill = Paint()..color = color;
-      final dotHalo = Paint()..color = Colors.white;
-
-      // Break path whenever a day is null (missing date).
-      Path? segment;
-      int segCount = 0;
-      for (var i = 0; i < series.length; i++) {
-        final v = series[i];
-        if (v == null) {
-          if (segment != null && segCount >= 2) {
-            canvas.drawPath(segment, stroke);
-          }
-          segment = null;
-          segCount = 0;
-          continue;
-        }
-        final pt = pointAt(i, v);
-        if (segment == null) {
-          segment = Path()..moveTo(pt.dx, pt.dy);
-          segCount = 1;
-        } else {
-          segment.lineTo(pt.dx, pt.dy);
-          segCount++;
-        }
-      }
-      if (segment != null && segCount >= 2) {
-        canvas.drawPath(segment, stroke);
-      }
-
-      for (var i = 0; i < series.length; i++) {
-        final v = series[i];
-        if (v == null) continue;
-        final pt = pointAt(i, v);
-        canvas.drawCircle(pt, 4.8, dotHalo);
-        canvas.drawCircle(pt, 3.2, dotFill);
-      }
-    }
-
-    if (kind == MeasurementKind.bloodPressure) {
-      drawSeries(secondaryValues, secondaryLineColor);
-    }
-    drawSeries(primaryValues, lineColor);
-
-    // Date ticks (start, mid, today)
-    for (final idx in [0, dates.length ~/ 2, dates.length - 1]) {
-      final dt = BizDate.parse(dates[idx]);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${dt.month}/${dt.day}',
-          style: TextStyle(fontSize: 10, color: labelColor),
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Material(
+      color: tokens.charcoal,
+      borderRadius: BorderRadius.circular(999),
+      elevation: 0,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: tokens.charcoal,
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: BodyTraceTokens.floatingDockShadow,
         ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final x = (idx / (dates.length - 1)) * (size.width - tp.width);
-      tp.paint(canvas, Offset(x, size.height - 14));
-    }
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '已删除 ${BizDate.displayMonthDay(entry.date)} 的${entry.kind.label}记录',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.inkOnDark,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: onUndo,
+              style: TextButton.styleFrom(
+                foregroundColor: tokens.honey,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                '撤销',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
-
-  @override
-  bool shouldRepaint(_GapAwareTrendPainter oldDelegate) =>
-      oldDelegate.entries != entries ||
-      oldDelegate.kind != kind ||
-      oldDelegate.today != today;
 }

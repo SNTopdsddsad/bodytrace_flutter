@@ -15,6 +15,9 @@ class StickerAssets {
   static const String mealSnack = 'assets/stickers/meal_snack.png';
   static const String supplements = 'assets/stickers/supplements.png';
   static const String scale = 'assets/stickers/scale.png';
+  static const String bodyFat = 'assets/stickers/body_fat.png';
+  static const String bloodPressure = 'assets/stickers/blood_pressure.png';
+  static const String workout = 'assets/stickers/workout.png';
   static const String profile = 'assets/stickers/profile.png';
 
   static String forMealType(String mealType) {

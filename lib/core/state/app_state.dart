@@ -38,6 +38,7 @@ part 'food_library_actions.dart';
 part 'meal_copy_actions.dart';
 part 'meal_delete_actions.dart';
 part 'meal_photo_actions.dart';
+part 'measurement_actions.dart';
 part 'demo_food_library.dart';
 
 class MealSaveUnconfirmed extends ApiException {
@@ -68,6 +69,11 @@ class BodyTraceState {
     this.profile = const UserProfile(),
     this.deepSeekKeyConfigured = false,
     this.busy = false,
+    this.measurementRange = '30',
+    this.measurementWriteBusy = false,
+    this.measurementRangeBusy = false,
+    this.pendingMeasurementDeletion,
+    this.measurementNotice,
     this.supplementWriteBusy = false,
     this.trendsRevision = 0,
     this.workoutRevision = 0,
@@ -104,6 +110,11 @@ class BodyTraceState {
   final UserProfile profile;
   final bool deepSeekKeyConfigured;
   final bool busy;
+  final String measurementRange;
+  final bool measurementWriteBusy;
+  final bool measurementRangeBusy;
+  final PendingMeasurementDeletion? pendingMeasurementDeletion;
+  final MeasurementNotice? measurementNotice;
   final bool supplementWriteBusy;
   final int trendsRevision;
   final int workoutRevision;
@@ -153,6 +164,11 @@ class BodyTraceState {
     UserProfile? profile,
     bool? deepSeekKeyConfigured,
     bool? busy,
+    String? measurementRange,
+    bool? measurementWriteBusy,
+    bool? measurementRangeBusy,
+    Object? pendingMeasurementDeletion = _unset,
+    Object? measurementNotice = _unset,
     bool? supplementWriteBusy,
     int? trendsRevision,
     int? workoutRevision,
@@ -195,6 +211,15 @@ class BodyTraceState {
       deepSeekKeyConfigured:
           deepSeekKeyConfigured ?? this.deepSeekKeyConfigured,
       busy: busy ?? this.busy,
+      measurementRange: measurementRange ?? this.measurementRange,
+      measurementWriteBusy: measurementWriteBusy ?? this.measurementWriteBusy,
+      measurementRangeBusy: measurementRangeBusy ?? this.measurementRangeBusy,
+      pendingMeasurementDeletion: identical(pendingMeasurementDeletion, _unset)
+          ? this.pendingMeasurementDeletion
+          : pendingMeasurementDeletion as PendingMeasurementDeletion?,
+      measurementNotice: identical(measurementNotice, _unset)
+          ? this.measurementNotice
+          : measurementNotice as MeasurementNotice?,
       supplementWriteBusy: supplementWriteBusy ?? this.supplementWriteBusy,
       trendsRevision: trendsRevision ?? this.trendsRevision,
       workoutRevision: workoutRevision ?? this.workoutRevision,
@@ -286,6 +311,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void>? _pendingMealDeleteFlush;
   int _pendingMealDeleteToken = 0;
   int _mealNoticeId = 0;
+  int _measurementRangeLoad = 0;
+  Timer? _pendingMeasurementDeleteTimer;
+  PendingMeasurementDeletion? _pendingMeasurementDelete;
+  Future<void>? _pendingMeasurementDeleteFlush;
+  int _pendingMeasurementDeleteToken = 0;
+  int _measurementNoticeId = 0;
+  final _demoMeasurements = <MeasurementEntry>[];
   final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
   Future<void> _photoCacheQueue = Future.value();
@@ -329,6 +361,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   @override
   void dispose() {
     _cancelPendingMealDeleteLocal();
+    _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
     _aiClient.close();
     _invalidatePhotoWork();
@@ -345,11 +378,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   void _resetSession({String? baseUrl, String? message}) {
     _cancelPendingMealDeleteLocal();
+    _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
     _demoDays.clear();
     _demoIntakes.clear();
+    _demoMeasurements.clear();
     _clearingRecords = false;
     _resetSupplementWrites();
     _resetWorkoutSession();
@@ -545,6 +580,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   /// Launches rich interactive demo preview matching `docs/design.md`.
   void enterDemoMode() {
     if (state.mode == AppSessionMode.live) unawaited(_changeAuthStorage(_deleteSessionKeys));
+    _cancelPendingMealDeleteLocal();
+    _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
@@ -557,6 +594,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final fixtures = _DemoFixtures.build(today);
     _demoDays.clear();
     _demoIntakes.clear();
+    _demoMeasurements
+      ..clear()
+      ..addAll(fixtures.measurements.entries);
     for (final entry in fixtures.supplements.windowIntakes) {
       _demoIntakes[entry.id] = entry;
     }
@@ -631,8 +671,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final live = state.mode == AppSessionMode.live;
     if (live) {
       await flushPendingMealDeletion().catchError((Object _) {});
+      await flushPendingMeasurementDeletion().catchError((Object _) {});
     } else {
       _cancelPendingMealDeleteLocal();
+      _cancelPendingMeasurementDeleteLocal();
     }
     final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
     _resetSession();
@@ -681,19 +723,24 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await flushPendingMealDeletion();
       if (state.mode != AppSessionMode.live) return;
     }
+    if (hasPendingMeasurementDeletion) {
+      await flushPendingMeasurementDeletion();
+      if (state.mode != AppSessionMode.live) return;
+    }
 
     final session = _sessionEpoch;
     final load = ++_dayLoad;
     final fullLoad = ++_fullLoad;
     final mealRevision = _mealWriteRevision;
     final priorSupplements = state.supplements;
+    final range = state.measurementRange;
     state = state.copyWith(busy: true, errorMessage: null);
     final history = loadRecentMeals();
     try {
       final date = state.selectedDate;
       final results = await Future.wait<dynamic>([
         _repo.getSummary(date),
-        _repo.getMeasurements(range: '30'),
+        _repo.getMeasurements(range: range),
         _repo.getSupplements(date),
         _repo.getGoals(),
         _repo.getProfile(),
@@ -1017,76 +1064,6 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   // ---------------------------------------------------------------------------
-  // Measurement Actions
-  // ---------------------------------------------------------------------------
-
-  Future<void> recordMeasurement(MeasurementWritePayload payload) async {
-    if (state.mode == AppSessionMode.demo) {
-      final current = state.measurements;
-      if (current == null) return;
-      final newEntry = MeasurementEntry(
-        id: _uuid.v4(),
-        kind: payload.kind,
-        date: payload.date,
-        time: payload.time ?? '08:15',
-        value: payload.value,
-        systolic: payload.systolic,
-        diastolic: payload.diastolic,
-        period: payload.period,
-        note: payload.note,
-        version: 1,
-      );
-      final nextEntries = [newEntry, ...current.entries];
-      final nextProfile = payload.kind == MeasurementKind.weight &&
-              newEntry.numericValue != null
-          ? state.profile.copyWith(weightKg: newEntry.numericValue)
-          : state.profile;
-      state = state.copyWith(
-        measurements: _rebuildDemoMeasurements(
-          current,
-          nextEntries,
-          targetWeightKg: nextProfile.targetWeightKg,
-        ),
-        profile: nextProfile,
-      );
-      return;
-    }
-
-    final session = _sessionEpoch;
-    await _repo.createMeasurement(payload: payload);
-    if (!_currentSession(session)) return;
-    final fresh = await _repo.getMeasurements(range: '30');
-    if (!_currentSession(session)) return;
-    final nextProfile = await _repo.getProfile();
-    if (!_currentSession(session)) return;
-    state = state.copyWith(measurements: fresh, profile: nextProfile);
-  }
-
-  Future<void> deleteMeasurement(MeasurementEntry entry) async {
-    if (state.mode == AppSessionMode.demo) {
-      final current = state.measurements;
-      if (current == null) return;
-      final nextEntries =
-          current.entries.where((e) => e.id != entry.id).toList();
-      state = state.copyWith(
-        measurements: _rebuildDemoMeasurements(
-          current,
-          nextEntries,
-          targetWeightKg: state.profile.targetWeightKg,
-        ),
-      );
-      return;
-    }
-
-    final session = _sessionEpoch;
-    await _repo.deleteMeasurement(id: entry.id, version: entry.version);
-    if (!_currentSession(session)) return;
-    final fresh = await _repo.getMeasurements(range: '30');
-    if (!_currentSession(session)) return;
-    state = state.copyWith(measurements: fresh);
-  }
-
-  // ---------------------------------------------------------------------------
   // Supplement Actions
   // ---------------------------------------------------------------------------
 
@@ -1364,31 +1341,43 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   Future<void> saveProfile(UserProfile nextProfile) async {
+    final session = _sessionEpoch;
+    if (hasPendingMeasurementDeletion) {
+      await flushPendingMeasurementDeletion();
+      if (!_currentSession(session)) return;
+    }
     if (state.mode == AppSessionMode.demo) {
       final measurements = state.measurements;
       state = state.copyWith(
         profile: nextProfile,
         measurements: measurements == null
             ? null
-            : _rebuildDemoMeasurements(
-                measurements,
-                measurements.entries,
+            : _buildMeasurementDashboard(
+                range: state.measurementRange,
+                today: measurements.today.isNotEmpty
+                    ? measurements.today
+                    : state.today,
+                allEntries: _demoMeasurements,
                 targetWeightKg: nextProfile.targetWeightKg,
+                legacyWeightKg: measurements.legacyWeightKg,
+                timeZone: measurements.timeZone,
               ),
       );
       return;
     }
 
-    final session = _sessionEpoch;
     final saved = await _repo.saveProfile(nextProfile);
     if (!_currentSession(session)) return;
-    final measurements = await _repo.getMeasurements(range: '30');
+    final measurements = await _repo.getMeasurements(
+      range: state.measurementRange,
+    );
     if (!_currentSession(session)) return;
     state = state.copyWith(profile: saved, measurements: measurements);
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
     if (_clearingRecords ||
+        state.measurementWriteBusy ||
         state.workoutWriteBusy ||
         state.supplementWriteBusy ||
         state.foodWriteBusy ||
@@ -1398,12 +1387,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       throw const ApiException(message: '请等待正在进行的操作完成后再清空。');
     }
     _cancelPendingMealDeleteLocal();
+    _cancelPendingMeasurementDeleteLocal();
     final epoch = _sessionEpoch;
     final owner = photoOwner;
     _clearingRecords = true;
     _invalidatePhotoWork();
     state = state.copyWith(
       pendingMealDeletion: null,
+      pendingMeasurementDeletion: null,
       photoClearing: true,
       photoGeneration: _photoGeneration,
       pendingPhotos: const [],
@@ -1440,12 +1431,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       final result = ClearRecordsResult(
         mealEntries: meals.expand((meal) => meal.entries).length,
         mealPhotos: meals.expand((meal) => meal.photos).length,
-        measurements: state.measurements?.entries.length ?? 0,
+        measurements: _demoMeasurements.length,
         supplementIntakes: _demoIntakes.length,
         workoutLogs: _demoWorkouts.logs.length,
       );
       _demoDays.clear();
       _demoIntakes.clear();
+      _demoMeasurements.clear();
       _demoWorkouts.logs.clear();
       _discardWorkoutHistory();
       _clearIntakeRequests();
@@ -1461,10 +1453,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         uncertainMealCopy: null,
         measurements: meas == null
             ? null
-            : _rebuildDemoMeasurements(
-                meas,
-                const [],
+            : _buildMeasurementDashboard(
+                range: state.measurementRange,
+                today: meas.today.isNotEmpty ? meas.today : state.today,
+                allEntries: const [],
                 targetWeightKg: state.profile.targetWeightKg,
+                legacyWeightKg: meas.legacyWeightKg,
+                timeZone: meas.timeZone,
               ),
         supplements: dash == null
             ? null
@@ -1503,46 +1498,6 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await Future.wait([refreshAll(), _readRecentFoods(session).catchError((Object _) {})]);
     }
     return result;
-  }
-
-  MeasurementDashboard _rebuildDemoMeasurements(
-    MeasurementDashboard current,
-    List<MeasurementEntry> entries, {
-    double? targetWeightKg,
-  }) {
-    final sorted = [...entries]..sort((a, b) => b.date.compareTo(a.date));
-    MeasurementEntry? latest(MeasurementKind k) {
-      for (final e in sorted) {
-        if (e.kind == k) return e;
-      }
-      return null;
-    }
-
-    MeasurementEntry? previous(MeasurementKind k) {
-      final first = latest(k);
-      if (first == null) return null;
-      for (final e in sorted) {
-        if (e.kind != k || e.id == first.id) continue;
-        if (k == MeasurementKind.bloodPressure && e.period != first.period) {
-          continue;
-        }
-        return e;
-      }
-      return null;
-    }
-
-    return MeasurementDashboard(
-      range: current.range,
-      entries: sorted,
-      latestWeight: latest(MeasurementKind.weight),
-      latestBodyFat: latest(MeasurementKind.bodyFat),
-      latestBloodPressure: latest(MeasurementKind.bloodPressure),
-      previousWeight: previous(MeasurementKind.weight),
-      previousBodyFat: previous(MeasurementKind.bodyFat),
-      previousBloodPressure: previous(MeasurementKind.bloodPressure),
-      targetWeightKg: targetWeightKg,
-      today: current.today,
-    );
   }
 
   SupplementDashboard _withSupplementIntakes(

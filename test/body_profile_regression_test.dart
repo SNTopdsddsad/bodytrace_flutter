@@ -93,7 +93,7 @@ void main() {
   });
 
   for (final kind in [MeasurementKind.weight, MeasurementKind.bodyFat]) {
-    testWidgets('${kind.label}首次微调要求输入，之后基于实测值调整', (tester) async {
+    testWidgets('${kind.label}空值不可保存，录入后支持编辑与删除撤销', (tester) async {
       final controller = BodyTraceController(
         secureStore: MemoryKeyValueStore(),
         stickerCache: StickerCacheStore.memory(),
@@ -109,25 +109,102 @@ void main() {
           .read(bodyTraceControllerProvider)
           .measurements!
           .entriesFor(kind);
-      final step = find.text('+0.15 ${kind.unit}');
-      await tester.ensureVisible(step);
-      await tester.tap(step);
+
+      // 1. Open precision entry sheet when empty -> empty submit rejected.
+      final entryBtn = find.text('精准录入');
+      await tester.ensureVisible(entryBtn);
+      await tester.tap(entryBtn);
       await tester.pumpAndSettle();
       final field = find.byType(TextField).first;
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-      expect(entries(), isEmpty);
       await tester.tap(find.text('保存记录'));
       await tester.pumpAndSettle();
       expect(entries(), isEmpty);
+
+      // 2. Fill real measurement and save.
       await tester.enterText(field, '42.50');
       await tester.tap(find.text('保存记录'));
       await tester.pumpAndSettle();
       expect(entries().single.value, '42.50');
-      await tester.tap(step);
+      expect(entries().single.version, 1);
+
+      // 3. Edit today's record via 「修改今日」 -> updates in-place with version+1.
+      final editBtn = find.text('修改今日');
+      await tester.ensureVisible(editBtn);
+      await tester.tap(editBtn);
       await tester.pumpAndSettle();
-      expect(entries().map((entry) => entry.value), ['42.65', '42.50']);
+      final editField = find.byType(TextField).first;
+      await tester.enterText(editField, '42.80');
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      expect(entries().length, 1);
+      expect(entries().single.value, '42.80');
+      expect(entries().single.version, 2);
+
+      // 4. Staged delete shows Undo capsule and restores cleanly on tap.
+      final deleteBtn = find.byTooltip('删除这条记录');
+      await tester.ensureVisible(deleteBtn);
+      await tester.tap(deleteBtn);
+      await tester.pumpAndSettle();
+      expect(entries(), isEmpty);
+      expect(find.text('撤销'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(entries().single.value, '42.80');
     });
   }
+
+  testWidgets('身体口袋切换指标、量程切换与目标体重调整联动', (tester) async {
+    final controller = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    var currentKind = MeasurementKind.weight;
+    final container = await _show(
+      tester,
+      controller,
+      StatefulBuilder(
+        builder: (context, setState) => BodyScreen(
+          selectedKind: currentKind,
+          onKindChanged: (k) => setState(() => currentKind = k),
+        ),
+      ),
+    );
+
+    // All three metrics visible simultaneously in the multi-metric pocket.
+    expect(find.text('体重'), findsOneWidget);
+    expect(find.text('体脂率'), findsOneWidget);
+    expect(find.text('血压'), findsOneWidget);
+    expect(find.text('力量训练'), findsOneWidget);
+
+    // Switch chart range to 7天 and back to 90天.
+    await tester.tap(find.text('7天'));
+    await tester.pumpAndSettle();
+    expect(container.read(bodyTraceControllerProvider).measurementRange, '7');
+    await tester.tap(find.text('90天'));
+    await tester.pumpAndSettle();
+    expect(container.read(bodyTraceControllerProvider).measurementRange, '90');
+
+    // Tap target weight to open inline target weight sheet & update.
+    await tester.tap(find.textContaining('目标 65.0 kg'));
+    await tester.pumpAndSettle();
+    final targetField = find.byType(TextField).first;
+    await tester.enterText(targetField, '63.5');
+    await tester.tap(find.text('保存目标'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(bodyTraceControllerProvider).profile.targetWeightKg,
+      63.5,
+    );
+
+    // Switch to BP via Bento Pocket card.
+    await tester.tap(find.text('血压'));
+    await tester.pumpAndSettle();
+    expect(currentKind, MeasurementKind.bloodPressure);
+    expect(find.text('记晨间血压'), findsOneWidget);
+    expect(find.text('记夜间血压'), findsOneWidget);
+  });
 
   testWidgets('空白血压不能保存，填写实测值后再记录', (tester) async {
     final controller = BodyTraceController(

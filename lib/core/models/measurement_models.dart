@@ -74,7 +74,60 @@ class MeasurementEntry {
     if (kind == MeasurementKind.bloodPressure) {
       return '${systolic ?? '--'}/${diastolic ?? '--'}';
     }
+    if (kind == MeasurementKind.bodyFat) {
+      final n = numericValue;
+      if (n != null) return formatBodyFatValue(n);
+    }
     return value ?? '--';
+  }
+
+  /// Concise readout for compact multi-metric pocket cards.
+  String get displayCompactValue {
+    if (kind == MeasurementKind.bloodPressure) {
+      return '${systolic ?? '--'}/${diastolic ?? '--'}';
+    }
+    final n = numericValue;
+    if (n == null) return '--';
+    return kind == MeasurementKind.weight
+        ? n.toStringAsFixed(1)
+        : formatBodyFatValue(n);
+  }
+
+  static String formatBodyFatValue(double value) {
+    final fixed2 = value.toStringAsFixed(2);
+    return fixed2.endsWith('0') ? value.toStringAsFixed(1) : fixed2;
+  }
+
+  MeasurementEntry copyWith({
+    String? date,
+    Object? time = _entryUnset,
+    Object? value = _entryUnset,
+    Object? systolic = _entryUnset,
+    Object? diastolic = _entryUnset,
+    Object? period = _entryUnset,
+    Object? note = _entryUnset,
+    int? version,
+  }) {
+    return MeasurementEntry(
+      id: id,
+      kind: kind,
+      date: date ?? this.date,
+      time: identical(time, _entryUnset) ? this.time : time as String?,
+      timeZone: timeZone,
+      value: identical(value, _entryUnset) ? this.value : value as String?,
+      systolic: identical(systolic, _entryUnset)
+          ? this.systolic
+          : systolic as int?,
+      diastolic: identical(diastolic, _entryUnset)
+          ? this.diastolic
+          : diastolic as int?,
+      period: identical(period, _entryUnset)
+          ? this.period
+          : period as BpPeriod?,
+      note: identical(note, _entryUnset) ? this.note : note as String?,
+      version: version ?? this.version,
+      createdAt: createdAt,
+    );
   }
 
   factory MeasurementEntry.fromJson(Map<String, dynamic> json) {
@@ -118,7 +171,7 @@ class MeasurementWritePayload {
     return MeasurementWritePayload._(
       kind: MeasurementKind.weight,
       date: date,
-      time: time,
+      time: _cleanTime(time),
       value: kg.toStringAsFixed(2),
       note: _cleanNote(note),
     );
@@ -133,7 +186,7 @@ class MeasurementWritePayload {
     return MeasurementWritePayload._(
       kind: MeasurementKind.bodyFat,
       date: date,
-      time: time,
+      time: _cleanTime(time),
       value: percent.toStringAsFixed(2),
       note: _cleanNote(note),
     );
@@ -150,7 +203,7 @@ class MeasurementWritePayload {
     return MeasurementWritePayload._(
       kind: MeasurementKind.bloodPressure,
       date: date,
-      time: time,
+      time: _cleanTime(time),
       systolic: systolic,
       diastolic: diastolic,
       period: period,
@@ -188,7 +241,29 @@ class MeasurementWritePayload {
     final trimmed = raw?.trim();
     return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
   }
+
+  static String? _cleanTime(String? raw) {
+    final trimmed = raw?.trim();
+    return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  static bool isValidOptionalTime(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return true;
+    final match = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(trimmed);
+    if (match == null) return false;
+    final hour = int.tryParse(match.group(1)!);
+    final minute = int.tryParse(match.group(2)!);
+    return hour != null &&
+        minute != null &&
+        hour >= 0 &&
+        hour <= 23 &&
+        minute >= 0 &&
+        minute <= 59;
+  }
 }
+
+const Object _entryUnset = Object();
 
 class MeasurementDashboard {
   const MeasurementDashboard({
