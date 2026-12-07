@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/domain/workout_helper.dart';
 import '../../core/models/workout_models.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import 'workout_widgets.dart';
 
 /// Returns true when the edited exercise was deleted.
@@ -15,6 +18,7 @@ Future<bool?> showWorkoutExerciseEditor(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
+  backgroundColor: Colors.transparent,
   builder: (_) => WorkoutRouteGuard(
     child: WorkoutExerciseEditorSheet(exercise: exercise, template: template),
   ),
@@ -24,22 +28,26 @@ class WorkoutExerciseEditorSheet extends ConsumerStatefulWidget {
   const WorkoutExerciseEditorSheet({super.key, this.exercise, this.template});
   final WorkoutExercise? exercise;
   final (String, String)? template;
+
   @override
   ConsumerState<WorkoutExerciseEditorSheet> createState() => _Editor();
 }
 
 class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
-  late final TextEditingController name, note;
+  late final TextEditingController name;
+  late final TextEditingController note;
   late final int owner;
   BodyTraceController get ctrl =>
       ref.read(bodyTraceControllerProvider.notifier);
   bool busy = false;
   String? error;
+
   @override
   void initState() {
     super.initState();
     owner = ctrl.sessionGeneration;
-    final exercise = widget.exercise, draft = ctrl.pendingExerciseDraft;
+    final exercise = widget.exercise;
+    final draft = ctrl.pendingExerciseDraft;
     final initial = exercise != null
         ? (exercise.name, exercise.note)
         : draft != null
@@ -98,6 +106,7 @@ class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
       if (mounted &&
           ctrl.sessionGeneration == owner &&
           ModalRoute.of(context)?.isCurrent == true) {
+        HapticFeedback.lightImpact();
         Navigator.pop(context, delete);
       }
     } catch (e) {
@@ -108,51 +117,108 @@ class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => WorkoutSheetFrame(
-    title: widget.exercise == null ? '新建动作' : '编辑动作',
-    label: busy ? '正在保存…' : '保存动作',
-    error: error,
-    save: busy ? null : () => save(),
-    fields: [
-      if (widget.exercise == null) ...[
-        if (ctrl.pendingExerciseDraft != null) const Text('上次提交待确认，保存时将核对原动作。'),
-        Wrap(
-          spacing: 6,
-          children: [
-            for (final p in workoutExerciseTemplates)
-              ActionChip(
-                label: Text(p.$1),
-                side: BorderSide.none,
-                onPressed: busy
-                    ? null
-                    : () {
-                        name.text = p.$1;
-                        note.text = p.$2;
-                        remember();
-                      },
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isCreate = widget.exercise == null;
+
+    return WorkoutSheetFrame(
+      title: isCreate ? '新建动作' : '编辑动作',
+      subtitle: isCreate ? '选常用健身房模板或自定义名称' : '改名后历史走势依然连续保留',
+      label: busy ? '正在保存…' : '保存动作',
+      error: error,
+      save: busy ? null : () => save(),
+      fields: [
+        if (isCreate) ...[
+          if (ctrl.pendingExerciseDraft != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: tokens.honeySoft,
+                borderRadius: BorderRadius.circular(14),
               ),
+              child: Text(
+                '上次提交待确认，保存时将核对原动作。',
+                style: TextStyle(fontSize: 12, color: tokens.inkPrimary),
+              ),
+            ),
           ],
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 7),
+            child: Text(
+              '快捷模板',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: name,
+            builder: (_, val, _) => Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: [
+                for (final p in workoutExerciseTemplates)
+                  BodyTraceSoftChip(
+                    label: p.$1,
+                    selected: val.text.trim() == p.$1,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    fontSize: 12,
+                    onTap: busy
+                        ? null
+                        : () {
+                            name.text = p.$1;
+                            note.text = p.$2;
+                            remember();
+                          },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        BodyTraceLabeledField(
+          label: '动作名称',
+          controller: name,
+          enabled: !busy,
+          maxLength: 100,
+          hintText: '例如：杠铃平板卧推',
+          onChanged: (_) => remember(),
         ),
+        const SizedBox(height: 12),
+        BodyTraceLabeledField(
+          label: '动作备注',
+          controller: note,
+          enabled: !busy,
+          maxLength: 255,
+          hintText: '例如：杠铃总重、单只哑铃、固定器械',
+          onChanged: (_) => remember(),
+        ),
+        if (!isCreate) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: TextButton(
+              onPressed: busy ? null : () => save(delete: true),
+              style: TextButton.styleFrom(
+                foregroundColor: tokens.coral,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+              ),
+              child: const Text(
+                '删除动作',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
       ],
-      TextField(
-        controller: name,
-        enabled: !busy,
-        maxLength: 100,
-        decoration: const InputDecoration(labelText: '动作名称'),
-        onChanged: (_) => remember(),
-      ),
-      TextField(
-        controller: note,
-        enabled: !busy,
-        maxLength: 255,
-        decoration: const InputDecoration(labelText: '动作备注'),
-        onChanged: (_) => remember(),
-      ),
-      if (widget.exercise != null)
-        TextButton(
-          onPressed: busy ? null : () => save(delete: true),
-          child: Text('删除动作', style: TextStyle(color: context.tokens.coral)),
-        ),
-    ],
-  );
+    );
+  }
 }
