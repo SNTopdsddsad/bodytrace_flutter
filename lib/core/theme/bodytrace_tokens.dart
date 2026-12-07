@@ -78,6 +78,15 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Legible warm coral highlight inside dark charcoal overlays.
   Color get coralOnDark => Color.lerp(coral, inkOnDark, 0.42)!;
 
+  /// Deep warm bronze ink legible on warm parchment/gold membership strips.
+  Color get proGoldInk => Color.lerp(inkPrimary, honey, 0.24)!;
+
+  /// Muted warm bronze secondary ink on parchment/gold membership strips.
+  Color get proGoldMutedInk => Color.lerp(inkSecondary, honey, 0.22)!;
+
+  /// Rich warm gold accent for stars and membership highlights.
+  Color get proGoldAccent => Color.lerp(honey, const Color(0xFF9E6B18), 0.38)!;
+
   /// Ambient pastel wash corresponding to a meal slot.
   AmbientWash mealAmbientWash(String mealType) => switch (mealType) {
     'breakfast' => AmbientWash.yellow,
@@ -194,6 +203,26 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
       colors: [topLeft, Color.lerp(topLeft, card, 0.62)!, card],
     );
   }
+
+  /// Soft lavender-tinted header surface for the Profile Passport identity card.
+  LinearGradient get passportHeaderGradient => LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    stops: const [0.0, 0.56, 1.0],
+    colors: [Color.lerp(card, lavender, 0.08)!, card, card],
+  );
+
+  /// Warm parchment-gold bookmark gradient for the BodyTrace Pro strip.
+  LinearGradient get proBookmarkGradient => LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    stops: const [0.0, 0.52, 1.0],
+    colors: [
+      Color.lerp(card, honey, 0.22)!,
+      Color.lerp(card, honey, 0.36)!,
+      Color.lerp(Color.lerp(card, honey, 0.40)!, peach, 0.12)!,
+    ],
+  );
 
   @override
   BodyTraceTokens copyWith({

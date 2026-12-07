@@ -30,6 +30,8 @@ class BodyTraceLabeledField extends StatelessWidget {
     this.tabularNumbers = false,
     this.compact = false,
     this.maxLength,
+    this.validator,
+    this.onSaved,
   });
 
   final String label;
@@ -53,6 +55,8 @@ class BodyTraceLabeledField extends StatelessWidget {
   final bool tabularNumbers;
   final bool compact;
   final int? maxLength;
+  final FormFieldValidator<String>? validator;
+  final FormFieldSetter<String>? onSaved;
 
   @override
   Widget build(BuildContext context) {
@@ -126,7 +130,7 @@ class BodyTraceLabeledField extends StatelessWidget {
             ),
           ),
         ),
-        if (controller != null)
+        if (controller != null && validator == null && onSaved == null)
           TextField(
             key: fieldKey,
             controller: controller,
@@ -145,7 +149,8 @@ class BodyTraceLabeledField extends StatelessWidget {
         else
           TextFormField(
             key: fieldKey,
-            initialValue: initialValue,
+            controller: controller,
+            initialValue: controller == null ? initialValue : null,
             enabled: enabled,
             maxLength: maxLength,
             obscureText: obscureText,
@@ -154,6 +159,8 @@ class BodyTraceLabeledField extends StatelessWidget {
             keyboardType: keyboardType,
             textInputAction: textInputAction,
             onChanged: onChanged,
+            validator: validator,
+            onSaved: onSaved,
             style: style,
             decoration: decoration,
           ),

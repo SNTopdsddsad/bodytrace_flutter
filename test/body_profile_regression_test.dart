@@ -1,3 +1,4 @@
+import 'package:bodytrace_flutter/core/config/app_config.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/measurement_models.dart';
 import 'package:bodytrace_flutter/core/models/profile_models.dart';
@@ -7,15 +8,42 @@ import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
 import 'package:bodytrace_flutter/features/body/body_screen.dart';
 import 'package:bodytrace_flutter/features/profile/profile_screen.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+BodyTraceApiClient _offlineApiClient() {
+  final dio = Dio();
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (request, handler) => handler.resolve(
+        Response(
+          requestOptions: request,
+          data: const {'ok': true},
+          statusCode: 200,
+        ),
+      ),
+    ),
+  );
+  return BodyTraceApiClient(baseUrl: AppConfig.defaultBaseUrl(), dio: dio);
+}
+
 class _ProfileController extends BodyTraceController {
-  _ProfileController()
-    : super(secureStore: MemoryKeyValueStore(), autoBootstrap: false);
+  _ProfileController({SecureKeyValueStore? secureStore})
+    : super(
+        apiClient: _offlineApiClient(),
+        secureStore: secureStore ?? MemoryKeyValueStore(),
+        stickerCache: StickerCacheStore.memory(),
+        autoBootstrap: false,
+      );
 
   bool failSave = false;
+
+  void enterLivePreview() {
+    enterDemoMode();
+    state = state.copyWith(mode: AppSessionMode.live);
+  }
 
   @override
   Future<void> saveProfile(UserProfile nextProfile) async {
@@ -60,12 +88,16 @@ void main() {
     BodyTraceState state() => container.read(bodyTraceControllerProvider);
     final initialUrl = state().baseUrl;
     const newUrl = 'https://other.example';
-    await tester.tap(find.text('档案与设置'));
+    await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
 
     Future<void> editUrl(String url) async {
       final setting = find.text('BodyTrace 服务端地址');
-      await tester.ensureVisible(setting);
+      await tester.scrollUntilVisible(
+        setting,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(setting);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), url);
@@ -256,7 +288,7 @@ void main() {
     UserProfile profile() =>
         container.read(bodyTraceControllerProvider).profile;
     final previous = profile();
-    final edit = find.text('编辑');
+    final edit = find.text('编辑身体档案');
     final save = find.text('保存资料');
     final fields = find.byType(TextFormField);
     await tester.ensureVisible(edit);
@@ -297,5 +329,221 @@ void main() {
     await tester.pumpAndSettle();
     expect(profile().heightCm, isNull);
     expect(profile().targetWeightKg, isNull);
+  });
+
+  testWidgets('每日目标配方弹层支持一键配比、非法校验与体重直达身体页', (tester) async {
+    final controller = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    var openedBody = false;
+    final container = await _show(
+      tester,
+      controller,
+      ProfileScreen(onOpenBody: () => openedBody = true),
+    );
+
+    // 1. Tap Pro warm-gold bookmark -> preview sheet renders free promise.
+    await tester.tap(find.textContaining('BodyTrace Pro'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('永久免费'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+
+    // 2. Open unified Daily Goals sheet -> reject out-of-range kcal, apply preset & save.
+    await tester.tap(find.text('调配方案'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('goals_calories_input')),
+      '100',
+    );
+    await tester.tap(find.text('保存每日目标'));
+    await tester.pumpAndSettle();
+    expect(find.text('每日热量需填写 500–8,000 之间的整数。'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('goals_calories_input')),
+      '1800',
+    );
+    await tester.tap(find.text('高蛋白减脂 40/35/25'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存每日目标'));
+    await tester.pumpAndSettle();
+
+    final saved = container.read(bodyTraceControllerProvider).goals;
+    expect(saved.calories, 1800);
+    expect(saved.carbs, 180);
+    expect(saved.protein, 158);
+    expect(saved.fat, 50);
+
+    // 3. Tap weight journey strip -> invokes onOpenBody callback.
+    final weightStrip = find.textContaining('当前 ');
+    await tester.scrollUntilVisible(
+      weightStrip,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(weightStrip);
+    await tester.pumpAndSettle();
+    expect(openedBody, isTrue);
+  });
+
+  testWidgets('高热量一键配比与按热量对齐自动限幅，目标体重达成时进度条满格', (tester) async {
+    final controller = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    final container = await _show(tester, controller, const ProfileScreen());
+
+    // 1. 8,000 kcal + high-protein preset clamps protein to 600g and saves cleanly.
+    await tester.tap(find.text('调配方案'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('goals_calories_input')),
+      '8000',
+    );
+    await tester.tap(find.text('高蛋白减脂 40/35/25'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存每日目标'));
+    await tester.pumpAndSettle();
+
+    final saved = container.read(bodyTraceControllerProvider).goals;
+    expect(saved.calories, 8000);
+    expect(saved.protein, 600);
+    expect(saved.carbs, lessThanOrEqualTo(1200));
+    expect(saved.fat, lessThanOrEqualTo(500));
+
+    // 2. Wait out save toast so "按热量对齐" is unobstructed, then verify bounded align.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    final alignBtn = find.text('按热量对齐');
+    expect(alignBtn.hitTestable(), findsOneWidget);
+    await tester.tap(alignBtn);
+    await tester.pumpAndSettle();
+    final aligned = container.read(bodyTraceControllerProvider).goals;
+    expect(aligned.carbs, greaterThan(saved.carbs));
+    expect(aligned.protein, lessThanOrEqualTo(600));
+    expect(aligned.carbs, lessThanOrEqualTo(1200));
+    expect(aligned.fat, lessThanOrEqualTo(500));
+
+    // 3. When target weight matches latest weight, weight bar reaches 1.0.
+    final latestWeight = container
+        .read(bodyTraceControllerProvider)
+        .measurements!
+        .latestWeight!
+        .numericValue!;
+    await controller.saveProfile(
+      container
+          .read(bodyTraceControllerProvider)
+          .profile
+          .copyWith(targetWeightKg: latestWeight),
+    );
+    await tester.pumpAndSettle();
+    final achieved = find.text('已达成目标 ✦');
+    await tester.scrollUntilVisible(
+      achieved,
+      150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(achieved, findsOneWidget);
+    final bars = tester
+        .widgetList<AnimatedFractionallySizedBox>(
+          find.byType(AnimatedFractionallySizedBox),
+        )
+        .toList();
+    expect(bars.last.widthFactor, 1.0);
+  });
+
+  testWidgets('设置页正式账号退出需二次确认、清空历史可取消并确认、服务端空值有提示', (tester) async {
+    final store = MemoryKeyValueStore();
+    await store.write(StorageKeys.deepSeekConfig, 'live-key');
+    final controller = _ProfileController(secureStore: store)
+      ..enterLivePreview();
+    final container = await _show(tester, controller, const ProfileScreen());
+    BodyTraceState state() => container.read(bodyTraceControllerProvider);
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    // 1. Server URL empty submit displays validation error instead of silently closing.
+    final serverRow = find.text('BodyTrace 服务端地址');
+    await tester.scrollUntilVisible(
+      serverRow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(serverRow);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('请输入完整的 HTTP 或 HTTPS 服务端地址。'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 2. Live account sign out requires confirmation.
+    final signOutRow = find.text('退出当前账号');
+    await tester.scrollUntilVisible(
+      signOutRow,
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(signOutRow);
+    await tester.pumpAndSettle();
+    expect(find.text('退出当前账号？'), findsOneWidget);
+    await tester.tap(find.text('先不退出'));
+    await tester.pumpAndSettle();
+    expect(state().isAuthenticated, isTrue);
+    expect(await store.read(StorageKeys.deepSeekConfig), 'live-key');
+
+    await tester.tap(signOutRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认退出'));
+    await tester.pumpAndSettle();
+    expect(state().isAuthenticated, isFalse);
+    expect(await store.read(StorageKeys.deepSeekConfig), isNull);
+  });
+
+  testWidgets('设置页清空全部历史记录支持取消保留与确认清空', (tester) async {
+    final controller = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      stickerCache: StickerCacheStore.memory(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    final container = await _show(tester, controller, const ProfileScreen());
+    expect(
+      container.read(bodyTraceControllerProvider).measurements!.entries,
+      isNotEmpty,
+    );
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    final clearRow = find.text('清空全部历史记录');
+    await tester.scrollUntilVisible(
+      clearRow,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(clearRow);
+    await tester.pumpAndSettle();
+    expect(find.text('清空全部历史记录？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(bodyTraceControllerProvider).measurements!.entries,
+      isNotEmpty,
+    );
+
+    await tester.tap(clearRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认清空'));
+    await tester.pumpAndSettle();
+    expect(
+      container.read(bodyTraceControllerProvider).measurements!.entries,
+      isEmpty,
+    );
   });
 }

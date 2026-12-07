@@ -227,7 +227,10 @@ class _AppShellState extends ConsumerState<AppShell>
                       onKindChanged: (kind) =>
                           setState(() => _activeBodyKind = kind),
                     ),
-                    const ProfileScreen(),
+                    ProfileScreen(
+                      onOpenBody: () =>
+                          setState(() => _currentTab = AppTab.body),
+                    ),
                   ],
                 ),
               ),

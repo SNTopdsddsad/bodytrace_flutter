@@ -59,13 +59,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('身体变化'), findsOneWidget);
 
-    await tester.tap(find.text('我的'));
+    await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    expect(find.text('每日热量目标（基础目标）'), findsOneWidget);
+    expect(find.text('每日热量目标'), findsOneWidget);
 
     // A save confirmation stays above the dock while the next capture opens.
     ScaffoldMessenger.of(
-      tester.element(find.text('每日热量目标（基础目标）')),
+      tester.element(find.text('每日热量目标')),
     ).showSnackBar(const SnackBar(content: Text('餐食已保存')));
     await tester.pumpAndSettle();
     final capture = find.byIcon(Icons.add_rounded).last;
