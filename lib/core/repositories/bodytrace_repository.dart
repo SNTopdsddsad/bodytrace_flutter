@@ -472,6 +472,31 @@ class BodyTraceRepository {
     return results;
   }
 
+  Future<SupplementIntake> updateSupplementIntake({
+    required String id,
+    required int version,
+    required String date,
+    required SupplementSlot slot,
+    required double quantity,
+    String? takenTime,
+    String? note,
+  }) async {
+    final data = await _api.patch(
+      '/api/v1/supplements/intakes/$id',
+      data: {
+        'version': version,
+        'intake': {
+          'date': date,
+          'slot': slot.apiValue,
+          'quantity': quantity,
+          'takenTime': takenTime,
+          'note': note,
+        },
+      },
+    );
+    return SupplementIntake.fromJson(_asMap(_asMap(data)['entry']));
+  }
+
   Future<void> deleteSupplementIntake({
     required String id,
     required int version,

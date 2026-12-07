@@ -4,21 +4,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/domain/supplement_helper.dart';
-import 'supplement_editor_sheet.dart';
-import 'supplement_habit_matrix.dart';
 import '../../core/models/supplement_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
-
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
+import 'supplement_editor_sheet.dart';
+import 'supplement_habit_matrix.dart';
+import 'supplement_style.dart';
 
 enum _SupplementsView { today, library, calendar }
 
-/// Screen 06 · 每日补剂（`wash-yellow`）.
+const _adhocPresets = [
+  (name: '维 C 泡腾片', qty: '1', unit: '片'),
+  (name: '电解质冲剂', qty: '1', unit: '袋'),
+  (name: '益生菌', qty: '1', unit: '粒'),
+];
+
+/// Screen 06 · 每日补剂（`wash-yellow`，昼夜节律流方案）.
 class SupplementsScreen extends ConsumerStatefulWidget {
   const SupplementsScreen({super.key});
 
@@ -28,6 +35,7 @@ class SupplementsScreen extends ConsumerStatefulWidget {
 
 class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
   _SupplementsView _view = _SupplementsView.today;
+  bool _regularLogsExpanded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -37,9 +45,8 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
     final date = state.selectedDate;
     final canWrite =
         dash?.date == date && !state.busy && !state.supplementWriteBusy;
-    final dayLabel = date == state.today
-        ? '今日打卡'
-        : '${BizDate.displayMonthDay(date)}补记';
+    final isToday = date == state.today;
+    final dayLabel = isToday ? '今日打卡' : '${BizDate.displayMonthDay(date)}补记';
     final weekday = BizDate.weekdayMonday0(date);
 
     // Group active scheduled supplements by slot.
@@ -64,24 +71,6 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
       }
     }
 
-    // Find first slot with pending items for the signature batch CTA pill.
-    SupplementSlot? nextBatchSlot;
-    List<(SupplementItem, double)> nextBatchPending = const [];
-    for (final slot in SupplementSlot.values) {
-      final list = slotPlan[slot];
-      if (list == null || dash == null) continue;
-      final pending = list.where((pair) {
-        return !dash.intakes.any(
-          (i) => i.supplementId == pair.$1.id && i.slot == slot,
-        );
-      }).toList();
-      if (pending.isNotEmpty) {
-        nextBatchSlot = slot;
-        nextBatchPending = pending;
-        break;
-      }
-    }
-
     final recent7 = dash == null
         ? const <SupplementRecentDay>[]
         : (dash.recentDays.length > 7
@@ -89,367 +78,237 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
               : dash.recentDays);
 
     final ctrl = ref.read(bodyTraceControllerProvider.notifier);
-    final library = _view == _SupplementsView.library;
     final asNeeded =
         dash?.supplements
             .where((s) => s.isActive && s.mode == SupplementMode.asNeeded)
             .toList() ??
-        [];
+        const <SupplementItem>[];
     final logs = dash?.intakes ?? const <SupplementIntake>[];
 
-    return RefreshIndicator(
-      color: tokens.charcoal,
-      onRefresh: () =>
-          ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
-        children: [
-          Row(
+    // Split logs into supplementary (adhoc / as-needed / deleted snapshots) vs
+    // regular scheduled check-ins already toggleable inside the slot cards.
+    bool isCoveredBySlotCard(SupplementIntake intake) {
+      if (intake.isAdhoc || intake.supplementId == null) return false;
+      final list = slotPlan[intake.slot];
+      if (list == null) return false;
+      return list.any((pair) => pair.$1.id == intake.supplementId);
+    }
+
+    final extraLogs = <SupplementIntake>[];
+    final regularLogs = <SupplementIntake>[];
+    for (final intake in logs) {
+      if (isCoveredBySlotCard(intake)) {
+        regularLogs.add(intake);
+      } else {
+        extraLogs.add(intake);
+      }
+    }
+
+    final topFadeColor = tokens
+        .ambientGradient(AmbientWash.yellow)
+        .colors
+        .first;
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          color: tokens.charcoal,
+          onRefresh: () =>
+              ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              // Top bar: page title + persistent lightweight `临时` & `+ 新建`.
+              Row(
                 children: [
-                  Text(
-                    '每日补剂',
-                    style: Theme.of(context).textTheme.headlineMedium,
+                  Expanded(
+                    child: Text(
+                      '每日补剂',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '不计入热量统计 · 按时段轻松打完',
-                    style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+                  _TopActionPill(
+                    label: '临时',
+                    filled: false,
+                    onTap: canWrite
+                        ? () => _openAdhocSheet(
+                            context,
+                            date: date,
+                            isToday: isToday,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 8),
+                  _TopActionPill(
+                    label: '+ 新建',
+                    filled: true,
+                    onTap: canWrite ? () => showSupplementEditor(context) : null,
                   ),
                 ],
               ),
-              const Spacer(),
-              GestureDetector(
-                onTap: canWrite
-                    ? () => library
-                          ? showSupplementEditor(context)
-                          : _openAdhocSheet(context, date, dayLabel)
-                    : null,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: library ? tokens.charcoal : tokens.card,
-                    borderRadius: BorderRadius.circular(999),
-                    boxShadow: BodyTraceTokens.airyCardShadow,
-                  ),
-                  child: Text(
-                    library ? '+ 新建补剂' : '+ 临时服用',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: library ? tokens.inkOnDark : tokens.inkPrimary,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
+              const SizedBox(height: 14),
 
-          Center(
-            child: SegmentedPill<_SupplementsView>(
-              selected: _view,
-              onChanged: (next) => setState(() => _view = next),
-              items: [
-                (_SupplementsView.today, dayLabel),
-                (_SupplementsView.library, '补剂库'),
-                (_SupplementsView.calendar, '习惯月历'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          Center(
-            child: Column(
-              children: [
-                StickerHero(
-                  assetPath: StickerAssets.supplements,
-                  size: 114,
-                  sparkleColor: tokens.honey,
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      '$completedTotal',
-                      style: TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.inkPrimary,
-                        fontFeatures: AppTheme.tabularNums,
-                      ),
-                    ),
-                    Text(
-                      ' / $plannedTotal 已服用',
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: tokens.inkMuted,
-                        fontFeatures: AppTheme.tabularNums,
-                      ),
-                    ),
+              // 3-way top segmented switch.
+              Center(
+                child: SegmentedPill<_SupplementsView>(
+                  selected: _view,
+                  onChanged: (next) => setState(() => _view = next),
+                  items: [
+                    (_SupplementsView.today, dayLabel),
+                    (_SupplementsView.library, '补剂库'),
+                    (_SupplementsView.calendar, '习惯月历'),
                   ],
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          if (_view == _SupplementsView.today) ...[
-            // 7-day honey dot strip + batch CTA
-            AiryCard(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (final day in recent7)
-                        Column(
-                          children: [
-                            Text(
-                              BizDate.shortWeekday(day.date),
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              width: 14,
-                              height: 14,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: day.isFullyDone
-                                    ? tokens.honey
-                                    : day.isPartial
-                                    ? tokens.honey.withValues(alpha: 0.42)
-                                    : tokens.hairline,
-                              ),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
-                  if (nextBatchSlot != null) ...[
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: !canWrite
-                            ? null
-                            : () {
-                                HapticFeedback.mediumImpact();
-                                _submit(
-                                  () => ref
-                                      .read(
-                                        bodyTraceControllerProvider.notifier,
-                                      )
-                                      .completeSlotSupplements(
-                                        nextBatchSlot!,
-                                        nextBatchPending,
-                                        date: date,
-                                      ),
-                                );
-                              },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: tokens.charcoal,
-                          foregroundColor: tokens.inkOnDark,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: const StadiumBorder(),
-                        ),
-                        child: Text(
-                          '一键打完${nextBatchSlot.label}（${nextBatchPending.length} 项）',
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 14),
 
-            // Grouped pure-white slot cards
-            for (final slot in SupplementSlot.values)
-              if (slotPlan[slot] != null && slotPlan[slot]!.isNotEmpty) ...[
-                _SupplementSlotCard(
-                  slot: slot,
-                  items: slotPlan[slot]!,
-                  intakes: dash?.intakes ?? const [],
-                  onToggle: !canWrite
-                      ? null
-                      : (supp, qty, existing) {
-                          HapticFeedback.lightImpact();
-                          _submit(
-                            () => ref
-                                .read(bodyTraceControllerProvider.notifier)
-                                .toggleSupplementCheckIn(
+              if (_view == _SupplementsView.today) ...[
+                // Compact horizontal Hero Banner: sticker + 4pt honey progress
+                // thread + integrated 7-day rhythm strip.
+                _RhythmHeroBanner(
+                  completed: completedTotal,
+                  planned: plannedTotal,
+                  recent7: recent7,
+                  todayDate: dash?.today ?? state.today,
+                  selectedDate: date,
+                ),
+                const SizedBox(height: 14),
+
+                // Grouped rhythm slot cards with inline batch CTA pills.
+                for (final slot in SupplementSlot.values)
+                  if (slotPlan[slot] != null && slotPlan[slot]!.isNotEmpty) ...[
+                    _SupplementSlotCard(
+                      slot: slot,
+                      items: slotPlan[slot]!,
+                      intakes: logs,
+                      onToggle: !canWrite
+                          ? null
+                          : (supp, qty, existing) {
+                              HapticFeedback.lightImpact();
+                              _submit(
+                                () => ctrl.toggleSupplementCheckIn(
                                   date: date,
                                   supplement: supp,
                                   slot: slot,
                                   quantity: qty,
                                   existingIntake: existing,
                                 ),
-                          );
-                        },
-                ),
-                const SizedBox(height: 12),
-              ],
-
-            if (asNeeded.isNotEmpty)
-              AiryCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '按需常备',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    ...asNeeded.map((s) {
-                      final retry = ctrl.hasPendingAsNeeded(s.id, date);
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(s.name),
-                        subtitle: Text(
-                          '${formatSupplementDose(s.defaultQuantity, s.unit, s.spec)} · 已服 ${logs.where((e) => e.supplementId == s.id).length} 次',
-                        ),
-                        trailing: TextButton(
-                          onPressed: canWrite
-                              ? () => _submit(
-                                  () => ctrl.recordAsNeeded(
-                                    s,
-                                    date,
-                                    retry: retry,
-                                  ),
-                                )
-                              : null,
-                          child: Text(retry ? '重试上次' : '+ 记一次'),
-                        ),
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            if (logs.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              AiryCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '服用记录',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    for (final e in logs)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(e.name),
-                        subtitle: Text(
-                          '${e.slot.label} · ${formatSupplementDose(e.quantity, e.unit, e.spec)}',
-                        ),
-                        trailing: TextButton(
-                          onPressed: canWrite
-                              ? () =>
-                                    _submit(() => ctrl.undoSupplementIntake(e))
-                              : null,
-                          child: const Text('撤销'),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ] else if (dash != null && library) ...[
-            if (dash.supplements.isEmpty)
-              AiryCard(
-                child: Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final p in supplementTemplates)
-                      ActionChip(
-                        label: Text(p.name),
-                        side: BorderSide.none,
-                        onPressed: () =>
-                            showSupplementEditor(context, template: p),
-                      ),
-                  ],
-                ),
-              ),
-            for (final group in ['常规计划', '按需常备', '已暂停'])
-              if (dash.supplements.any((s) => _group(s) == group))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: AiryCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          group,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        for (final s in dash.supplements.where(
-                          (s) => _group(s) == group,
-                        ))
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(s.name),
-                            subtitle: Text(
-                              [
-                                formatSupplementDose(
-                                  s.defaultQuantity,
-                                  s.unit,
-                                  s.spec,
+                              );
+                            },
+                      onBatchComplete: !canWrite
+                          ? null
+                          : (pending) {
+                              HapticFeedback.mediumImpact();
+                              _submit(
+                                () => ctrl.completeSlotSupplements(
+                                  slot,
+                                  pending,
+                                  date: date,
                                 ),
-                                if (s.mode == SupplementMode.scheduled) ...[
-                                  s.schedule
-                                      .map((e) => e.slot.label)
-                                      .join(' · '),
-                                  formatWeekdaysLabel(s.weekdays),
-                                ],
-                              ].join('\n'),
-                            ),
-                            onTap: canWrite
-                                ? () => showSupplementEditor(context, item: s)
-                                : null,
-                            trailing: TextButton(
-                              onPressed: canWrite
-                                  ? () => _submit(
-                                      () => ctrl.setSupplementPaused(
-                                        s,
-                                        s.isActive,
-                                      ),
-                                    )
-                                  : null,
-                              child: Text(s.isActive ? '暂停' : '恢复'),
-                            ),
-                          ),
-                      ],
+                              );
+                            },
                     ),
+                    const SizedBox(height: 12),
+                  ],
+
+                // Empty guidance when no scheduled items exist for this day.
+                if (dash != null &&
+                    slotPlan.isEmpty &&
+                    asNeeded.isEmpty &&
+                    logs.isEmpty) ...[
+                  _EmptySupplementsCard(
+                    enabled: canWrite,
+                    onPickTemplate: (template) =>
+                        showSupplementEditor(context, template: template),
                   ),
+                  const SizedBox(height: 12),
+                ],
+
+                // As-needed quick check-in card (custom hairline rows).
+                if (asNeeded.isNotEmpty) ...[
+                  _AsNeededCard(
+                    items: asNeeded,
+                    logs: logs,
+                    canWrite: canWrite,
+                    hasPendingRetry: (id) => ctrl.hasPendingAsNeeded(id, date),
+                    onRecord: (s, retry) {
+                      HapticFeedback.lightImpact();
+                      _submit(() => ctrl.recordAsNeeded(s, date, retry: retry));
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
+                // Supplementary (adhoc / as-needed / orphaned snapshot) logs.
+                if (extraLogs.isNotEmpty) ...[
+                  _IntakeLogCard(
+                    title: '今日补充记录',
+                    logs: extraLogs,
+                    canWrite: canWrite,
+                    onUndo: (intake) {
+                      HapticFeedback.lightImpact();
+                      _submit(() => ctrl.undoSupplementIntake(intake));
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
+                // Regular scheduled check-ins collapsed into a whisper-light
+                // drawer so they never visually duplicate the slot cards above.
+                if (regularLogs.isNotEmpty)
+                  _CollapsibleRegularLogsCard(
+                    logs: regularLogs,
+                    expanded: _regularLogsExpanded,
+                    canWrite: canWrite,
+                    onToggleExpand: () => setState(
+                      () => _regularLogsExpanded = !_regularLogsExpanded,
+                    ),
+                    onUndo: (intake) {
+                      HapticFeedback.lightImpact();
+                      _submit(() => ctrl.undoSupplementIntake(intake));
+                    },
+                  ),
+              ] else if (dash != null &&
+                  _view == _SupplementsView.library) ...[
+                _SupplementLibraryView(
+                  supplements: dash.supplements,
+                  canWrite: canWrite,
+                  onCreateFromTemplate: (template) =>
+                      showSupplementEditor(context, template: template),
+                  onEdit: (item) => showSupplementEditor(context, item: item),
+                  onTogglePause: (item) {
+                    HapticFeedback.selectionClick();
+                    _submit(() => ctrl.setSupplementPaused(item, item.isActive));
+                  },
                 ),
-          ] else if (dash != null)
-            SupplementHabitMatrix(dashboard: dash),
-        ],
-      ),
+              ] else if (dash != null) ...[
+                SupplementHabitMatrix(dashboard: dash),
+              ],
+            ],
+          ),
+        ),
+        // Subtle top pastel fade so scrolled cards dissolve softly instead of
+        // clipping flat under the status bar.
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 12,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [topFadeColor, topFadeColor.withValues(alpha: 0)],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
-
-  String _group(SupplementItem s) => !s.isActive
-      ? '已暂停'
-      : s.mode == SupplementMode.asNeeded
-      ? '按需常备'
-      : '常规计划';
 
   Future<void> _submit(Future<void> Function() save) async {
     try {
@@ -464,101 +323,423 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
   }
 
   Future<void> _openAdhocSheet(
-    BuildContext context,
-    String date,
-    String dayLabel,
-  ) async {
+    BuildContext context, {
+    required String date,
+    required bool isToday,
+  }) async {
     final tokens = context.tokens;
     final nameCtrl = TextEditingController();
     final qtyCtrl = TextEditingController(text: '1');
     final unitCtrl = TextEditingController(text: '片');
+    final dayText = isToday ? '今天' : BizDate.displayMonthDay(date);
 
-    final confirmed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: tokens.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        return SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            MediaQuery.viewInsetsOf(ctx).bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '记录临时服用 · $dayLabel',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(hintText: '补剂名称，例如：维 C 泡腾片'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: qtyCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
+    bool? confirmed;
+    try {
+      confirmed = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) {
+          String? errorText;
+          return StatefulBuilder(
+            builder: (sheetCtx, setSheetState) {
+              return BodyTraceSheetFrame(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '记录临时服用',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '$dayText · 不改动常规计划清单',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        BodyTraceSheetCloseButton(
+                          onTap: () => Navigator.of(sheetCtx).pop(false),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4, bottom: 7),
+                      child: Text(
+                        '快捷填充',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.inkMuted,
+                        ),
                       ),
-                      decoration: const InputDecoration(labelText: '数量'),
+                    ),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: [
+                        for (final preset in _adhocPresets)
+                          BodyTraceSoftChip(
+                            label: preset.name,
+                            selected: nameCtrl.text.trim() == preset.name,
+                            onTap: () => setSheetState(() {
+                              nameCtrl.text = preset.name;
+                              qtyCtrl.text = preset.qty;
+                              unitCtrl.text = preset.unit;
+                              errorText = null;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    BodyTraceLabeledField(
+                      label: '补剂名称',
+                      controller: nameCtrl,
+                      hintText: '例如：维 C 泡腾片、电解质',
+                      maxLength: 80,
+                      onChanged: (_) {
+                        if (errorText != null) {
+                          setSheetState(() => errorText = null);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: BodyTraceLabeledField(
+                            label: '数量',
+                            controller: qtyCtrl,
+                            tabularNumbers: true,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            onChanged: (_) {
+                              if (errorText != null) {
+                                setSheetState(() => errorText = null);
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: BodyTraceLabeledField(
+                            label: '单位',
+                            controller: unitCtrl,
+                            maxLength: 16,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        errorText!,
+                        style: TextStyle(fontSize: 12, color: tokens.coral),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: () {
+                        final name = nameCtrl.text.trim();
+                        final qty = double.tryParse(qtyCtrl.text.trim());
+                        if (name.isEmpty) {
+                          setSheetState(() => errorText = '请填写补剂名称。');
+                          return;
+                        }
+                        if (qty == null || !qty.isFinite || qty <= 0) {
+                          setSheetState(() => errorText = '请填写大于 0 的数量。');
+                          return;
+                        }
+                        Navigator.of(sheetCtx).pop(true);
+                      },
+                      child: const Text('记录本次服用'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+
+      if (confirmed != true || !mounted) return;
+      final name = nameCtrl.text.trim();
+      final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
+      final unit = unitCtrl.text.trim().isEmpty ? '粒' : unitCtrl.text.trim();
+      if (name.isEmpty || qty <= 0) return;
+
+      await _submit(
+        () => ref
+            .read(bodyTraceControllerProvider.notifier)
+            .recordAdhocSupplement(
+              date: date,
+              name: name,
+              quantity: qty,
+              unit: unit,
+            ),
+      );
+    } finally {
+      nameCtrl.dispose();
+      qtyCtrl.dispose();
+      unitCtrl.dispose();
+    }
+  }
+}
+
+class _TopActionPill extends StatelessWidget {
+  const _TopActionPill({
+    required this.label,
+    required this.filled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool filled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final enabled = onTap != null;
+    final bg = !enabled
+        ? tokens.pillMuted
+        : filled
+        ? tokens.charcoal
+        : tokens.card;
+    final fg = !enabled
+        ? tokens.inkMuted
+        : filled
+        ? tokens.inkOnDark
+        : tokens.inkPrimary;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: filled || !enabled ? null : BodyTraceTokens.airyCardShadow,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onTap!();
+                },
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7.5),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: filled ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact open-air horizontal Hero combining the die-cut supplement sticker,
+/// today's primary ratio, a 4pt honey progress thread, and the 7-day dot strip.
+class _RhythmHeroBanner extends StatelessWidget {
+  const _RhythmHeroBanner({
+    required this.completed,
+    required this.planned,
+    required this.recent7,
+    required this.todayDate,
+    required this.selectedDate,
+  });
+
+  final int completed;
+  final int planned;
+  final List<SupplementRecentDay> recent7;
+  final String todayDate;
+  final String selectedDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final ratio = planned > 0 ? (completed / planned).clamp(0.0, 1.0) : 0.0;
+    final pct = (ratio * 100).round();
+    final allDone = planned > 0 && completed >= planned;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          StickerHero(
+            assetPath: StickerAssets.supplements,
+            size: 74,
+            sparkleColor: tokens.honey,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      '$completed',
+                      style: TextStyle(
+                        fontSize: 28,
+                        height: 1.05,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.inkPrimary,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                    Text(
+                      ' / $planned 已服',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: tokens.inkMuted,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      allDone
+                          ? '今日达成 ✦'
+                          : planned > 0
+                          ? '完成 $pct%'
+                          : '暂无计划',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: allDone ? FontWeight.w600 : FontWeight.w500,
+                        color: allDone ? tokens.sage : tokens.inkMuted,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // 4pt ultra-thin honey progress thread (`docs/design.md`).
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 4,
+                    width: double.infinity,
+                    color: tokens.card.withValues(alpha: 0.85),
+                    alignment: Alignment.centerLeft,
+                    child: AnimatedFractionallySizedBox(
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                      widthFactor: ratio,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: allDone ? tokens.sage : tokens.honey,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: unitCtrl,
-                      decoration: const InputDecoration(labelText: '单位'),
-                    ),
+                ),
+                if (recent7.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (final day in recent7)
+                        _MiniDayDot(
+                          day: day,
+                          isToday: day.date == todayDate,
+                          isSelected: day.date == selectedDate,
+                        ),
+                    ],
                   ),
                 ],
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                style: FilledButton.styleFrom(
-                  backgroundColor: tokens.charcoal,
-                  foregroundColor: tokens.inkOnDark,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('记录服用'),
-              ),
-            ],
+              ],
+            ),
           ),
-        );
-      },
+        ],
+      ),
     );
+  }
+}
 
-    if (confirmed != true || !mounted) return;
-    final name = nameCtrl.text.trim();
-    final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1;
-    final unit = unitCtrl.text.trim().isEmpty ? '粒' : unitCtrl.text.trim();
-    if (name.isEmpty || qty <= 0) return;
+class _MiniDayDot extends StatelessWidget {
+  const _MiniDayDot({
+    required this.day,
+    required this.isToday,
+    required this.isSelected,
+  });
 
-    await _submit(
-      () => ref
-          .read(bodyTraceControllerProvider.notifier)
-          .recordAdhocSupplement(
-            date: date,
-            name: name,
-            quantity: qty,
-            unit: unit,
+  final SupplementRecentDay day;
+  final bool isToday;
+  final bool isSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final dotColor = day.isFullyDone
+        ? tokens.honey
+        : day.isPartial
+        ? tokens.honey.withValues(alpha: 0.48)
+        : tokens.inkMuted.withValues(alpha: 0.22);
+    final highlight = isSelected || isToday;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          padding: EdgeInsets.all(highlight ? 1.5 : 2),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: isSelected
+                ? Border.all(color: tokens.charcoal, width: 1.4)
+                : isToday
+                ? Border.all(
+                    color: tokens.charcoal.withValues(alpha: 0.45),
+                    width: 1.2,
+                  )
+                : null,
           ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          isToday ? '今' : BizDate.shortWeekday(day.date),
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: highlight ? FontWeight.w700 : FontWeight.w400,
+            color: highlight ? tokens.inkPrimary : tokens.inkMuted,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -569,6 +750,7 @@ class _SupplementSlotCard extends StatelessWidget {
     required this.items,
     required this.intakes,
     required this.onToggle,
+    required this.onBatchComplete,
   });
 
   final SupplementSlot slot;
@@ -580,18 +762,256 @@ class _SupplementSlotCard extends StatelessWidget {
     SupplementIntake? existing,
   )?
   onToggle;
+  final void Function(List<(SupplementItem, double)> pending)? onBatchComplete;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final dotColor = slot == SupplementSlot.bedtime
-        ? tokens.lavender
-        : slot == SupplementSlot.breakfast
-        ? tokens.honey
-        : tokens.sage;
+    final visual = SupplementSlotStyle.of(slot, tokens);
+
+    final pending = <(SupplementItem, double)>[];
+    for (final pair in items) {
+      final done = intakes.any(
+        (e) => e.supplementId == pair.$1.id && e.slot == slot,
+      );
+      if (!done) pending.add(pair);
+    }
+    final doneCount = items.length - pending.length;
+    final allDone = pending.isEmpty;
 
     return AiryCard(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Soft horizontal pastel slot header with inline batch CTA pill.
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 11, 14, 11),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                stops: const [0.0, 0.72, 1.0],
+                colors: [visual.soft, tokens.card, tokens.card],
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: tokens.card,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(visual.icon, size: 13.5, color: visual.accent),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  slot.label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '$doneCount/${items.length}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: tokens.inkMuted,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
+                ),
+                const Spacer(),
+                if (!allDone)
+                  Material(
+                    color: onBatchComplete == null
+                        ? tokens.pillMuted
+                        : tokens.charcoal,
+                    borderRadius: BorderRadius.circular(999),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: onBatchComplete == null
+                          ? null
+                          : () => onBatchComplete!(pending),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5.5,
+                        ),
+                        child: Text(
+                          '打完本段 (${pending.length})',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: onBatchComplete == null
+                                ? tokens.inkMuted
+                                : tokens.inkOnDark,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.sageSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '已全部完成',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.sage,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
+          // Checklist rows separated by #F1EFEA hairlines.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  Builder(
+                    builder: (_) {
+                      final (supp, qty) = items[i];
+                      final existing = intakes
+                          .where(
+                            (e) => e.supplementId == supp.id && e.slot == slot,
+                          )
+                          .firstOrNull;
+                      final done = existing != null;
+                      final spec = existing == null ? supp.spec : existing.spec;
+
+                      return InkWell(
+                        onTap: onToggle == null
+                            ? null
+                            : () => onToggle!(supp, qty, existing),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 11.5),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 180),
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: done ? tokens.charcoal : tokens.pill,
+                                  ),
+                                  child: done
+                                      ? Icon(
+                                          Icons.check_rounded,
+                                          size: 14,
+                                          color: tokens.inkOnDark,
+                                        )
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      existing?.name ?? supp.name,
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.35,
+                                        color: done
+                                            ? tokens.inkMuted
+                                            : tokens.inkPrimary,
+                                        decoration: done
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                      ),
+                                    ),
+                                    if (spec != null &&
+                                        spec.trim().isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        spec,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          height: 1.45,
+                                          color: tokens.inkMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Text(
+                                  '${formatQuantity(existing?.quantity ?? qty)} ${existing?.unit ?? supp.unit}',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                    color: done
+                                        ? tokens.inkMuted
+                                        : tokens.inkSecondary,
+                                    fontFeatures: AppTheme.tabularNums,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  if (i < items.length - 1) const Divider(),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AsNeededCard extends StatelessWidget {
+  const _AsNeededCard({
+    required this.items,
+    required this.logs,
+    required this.canWrite,
+    required this.hasPendingRetry,
+    required this.onRecord,
+  });
+
+  final List<SupplementItem> items;
+  final List<SupplementIntake> logs;
+  final bool canWrite;
+  final bool Function(String id) hasPendingRetry;
+  final void Function(SupplementItem item, bool retry) onRecord;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return AiryCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -601,13 +1021,13 @@ class _SupplementSlotCard extends StatelessWidget {
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
-                  color: dotColor,
+                  color: tokens.sage,
                   shape: BoxShape.circle,
                 ),
               ),
               const SizedBox(width: 8),
               Text(
-                slot.label,
+                '按需常备',
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -620,81 +1040,59 @@ class _SupplementSlotCard extends StatelessWidget {
           for (var i = 0; i < items.length; i++) ...[
             Builder(
               builder: (_) {
-                final (supp, qty) = items[i];
-                final existing = intakes
-                    .where((e) => e.supplementId == supp.id && e.slot == slot)
-                    .firstOrNull;
-                final done = existing != null;
-
-                return InkWell(
-                  onTap: onToggle == null
-                      ? null
-                      : () => onToggle!(supp, qty, existing),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    child: Row(
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: done ? tokens.charcoal : tokens.pill,
-                          ),
-                          child: done
-                              ? Icon(
-                                  Icons.check_rounded,
-                                  size: 14,
-                                  color: tokens.inkOnDark,
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                existing?.name ?? supp.name,
-                                style: TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: done
-                                      ? tokens.inkMuted
-                                      : tokens.inkPrimary,
-                                  decoration: done
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
+                final s = items[i];
+                final retry = hasPendingRetry(s.id);
+                final takenCount = logs
+                    .where((e) => e.supplementId == s.id)
+                    .length;
+                final doseText = formatSupplementDose(
+                  s.defaultQuantity,
+                  s.unit,
+                  s.spec,
+                );
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.name,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w500,
+                                color: tokens.inkPrimary,
                               ),
-                              if ((existing == null ? supp.spec : existing.spec)
-                                      ?.isNotEmpty ==
-                                  true)
-                                Text(
-                                  (existing == null
-                                      ? supp.spec
-                                      : existing.spec)!,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: tokens.inkMuted,
-                                  ),
-                                ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              takenCount > 0
+                                  ? '$doseText · 今日已服 $takenCount 次'
+                                  : doseText,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: tokens.inkMuted,
+                                fontFeatures: AppTheme.tabularNums,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          '${formatQuantity(existing?.quantity ?? qty)} ${existing?.unit ?? supp.unit}',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: tokens.inkSecondary,
-                            fontFeatures: AppTheme.tabularNums,
-                          ),
+                      ),
+                      const SizedBox(width: 10),
+                      BodyTraceSoftChip(
+                        label: retry ? '重试上次' : '+ 记一次',
+                        backgroundColor: retry ? tokens.honeySoft : tokens.pill,
+                        foregroundColor: tokens.inkPrimary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6.5,
                         ),
-                      ],
-                    ),
+                        fontSize: 12,
+                        onTap: canWrite ? () => onRecord(s, retry) : null,
+                      ),
+                    ],
                   ),
                 );
               },
@@ -702,6 +1100,526 @@ class _SupplementSlotCard extends StatelessWidget {
             if (i < items.length - 1) const Divider(),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _IntakeLogCard extends StatelessWidget {
+  const _IntakeLogCard({
+    required this.title,
+    required this.logs,
+    required this.canWrite,
+    required this.onUndo,
+  });
+
+  final String title;
+  final List<SupplementIntake> logs;
+  final bool canWrite;
+  final ValueChanged<SupplementIntake> onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return AiryCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (var i = 0; i < logs.length; i++) ...[
+            _IntakeLogRow(
+              intake: logs[i],
+              canWrite: canWrite,
+              onUndo: () => onUndo(logs[i]),
+            ),
+            if (i < logs.length - 1) const Divider(),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CollapsibleRegularLogsCard extends StatelessWidget {
+  const _CollapsibleRegularLogsCard({
+    required this.logs,
+    required this.expanded,
+    required this.canWrite,
+    required this.onToggleExpand,
+    required this.onUndo,
+  });
+
+  final List<SupplementIntake> logs;
+  final bool expanded;
+  final bool canWrite;
+  final VoidCallback onToggleExpand;
+  final ValueChanged<SupplementIntake> onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return AiryCard(
+      radius: BodyTraceTokens.miniCardRadius,
+      padding: EdgeInsets.fromLTRB(16, 10, 16, expanded ? 6 : 10),
+      child: Column(
+        children: [
+          GestureDetector(
+            onTap: onToggleExpand,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Text(
+                    '已打卡明细（${logs.length} 条）',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.inkSecondary,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    expanded ? '收起' : '展开核对',
+                    style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: tokens.inkMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 8),
+            const Divider(),
+            for (var i = 0; i < logs.length; i++) ...[
+              _IntakeLogRow(
+                intake: logs[i],
+                canWrite: canWrite,
+                onUndo: () => onUndo(logs[i]),
+              ),
+              if (i < logs.length - 1) const Divider(),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _IntakeLogRow extends StatelessWidget {
+  const _IntakeLogRow({
+    required this.intake,
+    required this.canWrite,
+    required this.onUndo,
+  });
+
+  final SupplementIntake intake;
+  final bool canWrite;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final tag = intake.isAdhoc ? '临时服用' : intake.slot.label;
+    final subtitle =
+        '$tag · ${formatSupplementDose(intake.quantity, intake.unit, intake.spec)}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  intake.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: tokens.inkMuted,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          BodyTraceSoftChip(
+            label: '撤销',
+            backgroundColor: tokens.pill,
+            foregroundColor: tokens.inkSecondary,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5.5),
+            fontSize: 11.5,
+            onTap: canWrite ? onUndo : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptySupplementsCard extends StatelessWidget {
+  const _EmptySupplementsCard({
+    required this.enabled,
+    required this.onPickTemplate,
+  });
+
+  final bool enabled;
+  final ValueChanged<SupplementCreatePayload> onPickTemplate;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return AiryCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '常用模板 · 轻点快速创建',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: tokens.inkPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '挑选常吃的补剂，自动带入推荐剂量与时段',
+            style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final p in supplementTemplates)
+                BodyTraceSoftChip(
+                  label: p.name,
+                  onTap: enabled ? () => onPickTemplate(p) : null,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SupplementLibraryView extends StatelessWidget {
+  const _SupplementLibraryView({
+    required this.supplements,
+    required this.canWrite,
+    required this.onCreateFromTemplate,
+    required this.onEdit,
+    required this.onTogglePause,
+  });
+
+  final List<SupplementItem> supplements;
+  final bool canWrite;
+  final ValueChanged<SupplementCreatePayload> onCreateFromTemplate;
+  final ValueChanged<SupplementItem> onEdit;
+  final ValueChanged<SupplementItem> onTogglePause;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    if (supplements.isEmpty) {
+      return _EmptySupplementsCard(
+        enabled: canWrite,
+        onPickTemplate: onCreateFromTemplate,
+      );
+    }
+
+    final scheduled = supplements
+        .where((s) => s.isActive && s.mode == SupplementMode.scheduled)
+        .toList();
+    final asNeeded = supplements
+        .where((s) => s.isActive && s.mode == SupplementMode.asNeeded)
+        .toList();
+    final paused = supplements.where((s) => !s.isActive).toList();
+
+    final groups = [
+      ('常规计划', scheduled),
+      ('按需常备', asNeeded),
+      ('已暂停', paused),
+    ].where((g) => g.$2.isNotEmpty).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 0, 2, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '共 ${supplements.length} 项 · 常规 ${scheduled.length} · 按需 ${asNeeded.length}${paused.isNotEmpty ? ' · 暂停 ${paused.length}' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: tokens.inkSecondary,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
+                ),
+              ),
+              Text(
+                '轻点条目编辑',
+                style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
+              ),
+            ],
+          ),
+        ),
+        for (final (title, list) in groups) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Row(
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${list.length} 项',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: tokens.inkMuted,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          AiryCard(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Column(
+              children: [
+                for (var i = 0; i < list.length; i++) ...[
+                  _SupplementLibraryRow(
+                    key: ValueKey('supplement-library-row-${list[i].id}'),
+                    item: list[i],
+                    canWrite: canWrite,
+                    onTap: canWrite ? () => onEdit(list[i]) : null,
+                    onTogglePause: canWrite
+                        ? () => onTogglePause(list[i])
+                        : null,
+                  ),
+                  if (i < list.length - 1) const Divider(),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+      ],
+    );
+  }
+}
+
+class _SupplementLibraryRow extends StatelessWidget {
+  const _SupplementLibraryRow({
+    super.key,
+    required this.item,
+    required this.canWrite,
+    required this.onTap,
+    required this.onTogglePause,
+  });
+
+  final SupplementItem item;
+  final bool canWrite;
+  final VoidCallback? onTap;
+  final VoidCallback? onTogglePause;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final paused = !item.isActive;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: paused ? tokens.inkMuted : tokens.inkPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                BodyTraceSoftChip(
+                  label: item.isActive ? '暂停' : '恢复',
+                  backgroundColor: item.isActive
+                      ? tokens.pill
+                      : tokens.sageSoft,
+                  foregroundColor: item.isActive
+                      ? tokens.inkSecondary
+                      : tokens.sage,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  fontSize: 11.5,
+                  onTap: onTogglePause,
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (item.mode == SupplementMode.scheduled) ...[
+                  for (final sc in item.schedule)
+                    _SlotMetaPill(
+                      slot: sc.slot,
+                      quantity: sc.quantity,
+                      unit: item.unit,
+                      muted: paused,
+                    ),
+                  _NeutralMetaPill(label: formatWeekdaysLabel(item.weekdays)),
+                ] else
+                  _NeutralMetaPill(
+                    label:
+                        '按需 · ${formatQuantity(item.defaultQuantity)} ${item.unit}',
+                  ),
+              ],
+            ),
+            if (item.spec != null && item.spec!.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                item.spec!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.4,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SlotMetaPill extends StatelessWidget {
+  const _SlotMetaPill({
+    required this.slot,
+    required this.quantity,
+    required this.unit,
+    required this.muted,
+  });
+
+  final SupplementSlot slot;
+  final double quantity;
+  final String unit;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final visual = SupplementSlotStyle.of(slot, tokens);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: muted ? tokens.pill : visual.soft,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(
+              color: muted ? tokens.inkMuted : visual.accent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            '${visual.shortLabel} ${formatQuantity(quantity)}$unit',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: muted ? tokens.inkMuted : tokens.inkPrimary,
+              fontFeatures: AppTheme.tabularNums,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NeutralMetaPill extends StatelessWidget {
+  const _NeutralMetaPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: tokens.pill,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          color: tokens.inkSecondary,
+          fontFeatures: AppTheme.tabularNums,
+        ),
       ),
     );
   }

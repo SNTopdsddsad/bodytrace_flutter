@@ -29,6 +29,7 @@ class BodyTraceLabeledField extends StatelessWidget {
     this.fontWeight = FontWeight.w500,
     this.tabularNumbers = false,
     this.compact = false,
+    this.maxLength,
   });
 
   final String label;
@@ -51,6 +52,7 @@ class BodyTraceLabeledField extends StatelessWidget {
   final FontWeight fontWeight;
   final bool tabularNumbers;
   final bool compact;
+  final int? maxLength;
 
   @override
   Widget build(BuildContext context) {
@@ -73,6 +75,7 @@ class BodyTraceLabeledField extends StatelessWidget {
       errorText: errorText,
       filled: true,
       fillColor: tokens.pill,
+      counterText: maxLength == null ? null : '',
       isDense: compact,
       contentPadding: EdgeInsets.symmetric(
         horizontal: compact ? 12 : 15,
@@ -128,6 +131,7 @@ class BodyTraceLabeledField extends StatelessWidget {
             key: fieldKey,
             controller: controller,
             enabled: enabled,
+            maxLength: maxLength,
             obscureText: obscureText,
             enableSuggestions: enableSuggestions,
             autocorrect: autocorrect,
@@ -143,6 +147,7 @@ class BodyTraceLabeledField extends StatelessWidget {
             key: fieldKey,
             initialValue: initialValue,
             enabled: enabled,
+            maxLength: maxLength,
             obscureText: obscureText,
             enableSuggestions: enableSuggestions,
             autocorrect: autocorrect,

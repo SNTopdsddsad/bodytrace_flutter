@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:bodytrace_flutter/core/config/app_config.dart';
+import 'package:bodytrace_flutter/core/models/supplement_models.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
+import 'package:bodytrace_flutter/core/widgets/journal_form_widgets.dart';
 import 'package:bodytrace_flutter/features/journal/journal_screen.dart';
 import 'package:bodytrace_flutter/features/supplements/supplements_screen.dart';
 import 'package:bodytrace_flutter/features/trends/diet_trends_chart.dart';
@@ -96,7 +98,7 @@ void registerD1Scenarios({bool device = false}) {
 
   Future<void> tap(WidgetTester t, String label, {bool last = false}) async {
     final found = find.text(label);
-    if (['补剂库', '今日打卡', '+ 新建补剂', '习惯月历'].contains(label)) {
+    if (['补剂库', '今日打卡', '+ 新建', '习惯月历'].contains(label)) {
       t
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position
@@ -118,14 +120,19 @@ void registerD1Scenarios({bool device = false}) {
     await t.pumpAndSettle();
   }
 
+  Finder labeledField(String label) => find.descendant(
+    of: find.byWidgetPredicate(
+      (w) => w is BodyTraceLabeledField && w.label == label,
+    ),
+    matching: find.byType(TextField),
+  );
+
   testWidgets('D1 补剂模板、软键盘保存、快记撤销、暂停恢复与快照删除', (t) async {
     final ctrl = await open(t, const SupplementsScreen());
     await tap(t, '补剂库');
-    await tap(t, '+ 新建补剂');
+    await tap(t, '+ 新建');
     await tap(t, '维生素 C');
-    final name = find.byWidgetPredicate(
-      (w) => w is TextField && w.decoration?.labelText == '名称',
-    );
+    final name = labeledField('名称');
     await enter(t, name, 'D1 测试补剂');
     await t.pumpAndSettle();
     if (!device) {
@@ -175,7 +182,16 @@ void registerD1Scenarios({bool device = false}) {
           scrollable: find.byType(Scrollable).first,
         );
       }
-      final row = find.ancestor(of: name, matching: find.byType(ListTile));
+      final row = find.ancestor(
+        of: name,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith(
+                'supplement-library-row-',
+              ),
+        ),
+      );
       final btn = find.descendant(of: row, matching: find.text(label));
       await t.ensureVisible(btn);
       await t.pumpAndSettle();
@@ -199,13 +215,10 @@ void registerD1Scenarios({bool device = false}) {
   testWidgets('D1 常规补剂多时段份数、星期频率与输入精度', (t) async {
     final ctrl = await open(t, const SupplementsScreen());
     await tap(t, '补剂库');
-    await tap(t, '+ 新建补剂');
+    await tap(t, '+ 新建');
     await tap(t, '复合维生素');
-    Finder input(String label) => find.byWidgetPredicate(
-      (w) => w is TextField && w.decoration?.labelText == label,
-    );
     Future<void> type(String label, String value) async {
-      final f = input(label);
+      final f = labeledField(label);
       await enter(t, f, value);
     }
 
@@ -231,6 +244,71 @@ void registerD1Scenarios({bool device = false}) {
       ('breakfast', 1.0),
       ('bedtime', 2.0),
     ]);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('方案B 临时服用快捷填充、常规明细折叠展开与月历点阵查日期', (t) async {
+    final ctrl = await open(t, const SupplementsScreen());
+    // Ad-hoc sheet header shows clean date copy (never tab label "今日打卡").
+    await tap(t, '临时');
+    expect(find.text('记录临时服用'), findsOneWidget);
+    expect(find.text('今天 · 不改动常规计划清单'), findsOneWidget);
+    await tap(t, '维 C 泡腾片');
+    await tap(t, '记录本次服用');
+    expect(find.text('今日补充记录'), findsOneWidget);
+    expect(find.text('维 C 泡腾片'), findsOneWidget);
+
+    // Collapsible regular check-in drawer expands and shows details cleanly.
+    await tap(t, '展开核对');
+    expect(find.text('收起'), findsOneWidget);
+
+    // Habit calendar displays visual legend and supports inspecting a dot date.
+    await tap(t, '习惯月历');
+    expect(find.text('轻点圆点查日期'), findsOneWidget);
+    expect(find.text('未开始/休息'), findsOneWidget);
+    await tap(t, '30 天');
+    expect(find.text('近 30 天服用规律点阵'), findsOneWidget);
+    expect(ctrl.state.supplements, isNotNull);
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('多选提示清晰且已打卡补剂改时段后自动迁移今日打卡无重复', (t) async {
+    final ctrl = await open(t, const SupplementsScreen());
+    final dash = ctrl.state.supplements!;
+    // Find a scheduled supplement already checked in today (single slot).
+    final checkedIntake = dash.intakes.firstWhere(
+      (e) => e.supplementId != null && !e.isAdhoc,
+    );
+    final targetSupp = dash.supplements.firstWhere(
+      (s) => s.id == checkedIntake.supplementId,
+    );
+    final oldSlot = checkedIntake.slot;
+    final newSlot = oldSlot == SupplementSlot.dinner
+        ? SupplementSlot.bedtime
+        : SupplementSlot.dinner;
+
+    await tap(t, '补剂库');
+    await tap(t, targetSupp.name);
+    expect(find.text('每日 1 次'), findsOneWidget);
+
+    // Add a second slot -> multi-select warning pill appears immediately.
+    await tap(t, newSlot.label);
+    expect(find.text('每日 2 次 · 点已选可取消'), findsOneWidget);
+
+    // Remove the old slot -> migration toggle appears automatically.
+    await tap(t, oldSlot.label);
+    expect(
+      find.text('同步将今日已打卡记录移至「${newSlot.label}」'),
+      findsOneWidget,
+    );
+
+    await tap(t, '保存补剂');
+    await tap(t, '今日打卡');
+
+    final updatedIntakes = ctrl.state.supplements!.intakes
+        .where((e) => e.supplementId == targetSupp.id)
+        .toList();
+    expect(updatedIntakes, hasLength(1));
+    expect(updatedIntakes.single.slot, newSlot);
+    expect(find.text('今日补充记录'), findsNothing);
     expect(t.takeException(), isNull);
   });
   testWidgets('D1 日记进入趋势、切换三个周期、滑选日期并回看餐卡', (t) async {

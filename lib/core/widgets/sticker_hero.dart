@@ -68,31 +68,38 @@ class StickerHero extends StatelessWidget {
       return SizedBox(width: size, height: size, child: Center(child: image));
     }
 
+    final isCompact = size < 90;
+    final extraW = isCompact ? 20.0 : 44.0;
+    final extraH = isCompact ? 8.0 : 16.0;
+
     return SizedBox(
-      width: size + 44,
-      height: size + 16,
+      width: size + extraW,
+      height: size + extraH,
       child: Stack(
         alignment: Alignment.center,
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            top: 8,
-            right: 8,
-            child: _FourPointSparkle(size: 13, color: sparkleColor),
+            top: isCompact ? 2 : 8,
+            right: isCompact ? 2 : 8,
+            child: _FourPointSparkle(
+              size: isCompact ? 10 : 13,
+              color: sparkleColor,
+            ),
           ),
           Positioned(
-            bottom: 14,
-            left: 10,
+            bottom: isCompact ? 4 : 14,
+            left: isCompact ? 3 : 10,
             child: _FourPointSparkle(
-              size: 10,
+              size: isCompact ? 8 : 10,
               color: sparkleColor.withValues(alpha: 0.55),
             ),
           ),
           Positioned(
             top: size * 0.42,
-            left: 2,
+            left: isCompact ? 0 : 2,
             child: _FourPointSparkle(
-              size: 7,
+              size: isCompact ? 5.5 : 7,
               color: sparkleColor.withValues(alpha: 0.42),
             ),
           ),

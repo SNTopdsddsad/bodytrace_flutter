@@ -57,8 +57,13 @@ extension SupplementLibraryActions on BodyTraceController {
   }
 
   Future<void> _libraryWrite(
-    Future<({String id, SupplementItem? item})> Function(int epoch) write,
-  ) async {
+    Future<({String id, SupplementItem? item})> Function(int epoch) write, {
+    Future<Map<String, SupplementIntake>> Function(
+      int epoch,
+      SupplementItem? saved,
+    )?
+    afterWrite,
+  }) async {
     if (!_data.isAuthenticated ||
         _clearingRecords ||
         _activeSupplementWrite != null) {
@@ -69,6 +74,10 @@ extension SupplementLibraryActions on BodyTraceController {
     _data = _data.copyWith(supplementWriteBusy: true);
     try {
       final result = await write(epoch);
+      if (!_currentSession(epoch)) return;
+      final migrated = afterWrite == null
+          ? const <String, SupplementIntake>{}
+          : await afterWrite(epoch, result.item);
       if (!_currentSession(epoch)) return;
       final dash = _data.supplements,
           date = _data.selectedDate,
@@ -122,8 +131,12 @@ extension SupplementLibraryActions on BodyTraceController {
             today: dash.today,
             timeZone: dash.timeZone,
             supplements: items,
-            intakes: dash.intakes,
-            windowIntakes: dash.windowIntakes,
+            intakes: [
+              for (final e in dash.intakes) migrated[e.id] ?? e,
+            ],
+            windowIntakes: [
+              for (final e in dash.windowIntakes) migrated[e.id] ?? e,
+            ],
             recentDays: dash.recentDays,
           ),
         );
@@ -202,32 +215,92 @@ extension SupplementLibraryActions on BodyTraceController {
 
   Future<void> updateSupplement(
     SupplementItem item,
-    SupplementCreatePayload edited,
-  ) async {
+    SupplementCreatePayload edited, {
+    List<({SupplementIntake intake, SupplementSlot targetSlot})>
+        migrateIntakes =
+        const [],
+  }) async {
     final fields = edited
         .changesFrom(SupplementCreatePayload.fromItem(item))
         .keys;
-    if (fields.isEmpty && !_uncertainSupplementFields.containsKey(item.id)) {
+    if (fields.isEmpty &&
+        !_uncertainSupplementFields.containsKey(item.id) &&
+        migrateIntakes.isEmpty) {
       return;
     }
-    await _libraryWrite((epoch) async {
-      var current = item;
-      if (_uncertainSupplementFields.containsKey(item.id)) {
-        final dash = await _repo.getSupplements(_data.selectedDate);
-        if (!_currentSession(epoch)) {
-          throw const ApiException(message: '账号已切换。');
+    String? migrationWarning;
+    await _libraryWrite(
+      (epoch) async {
+        var current = item;
+        if (_uncertainSupplementFields.containsKey(item.id)) {
+          final dash = await _repo.getSupplements(_data.selectedDate);
+          if (!_currentSession(epoch)) {
+            throw const ApiException(message: '账号已切换。');
+          }
+          current = dash.supplements.firstWhere(
+            (s) => s.id == item.id,
+            orElse: () => throw const ApiException(
+              statusCode: 404,
+              message: '这项补剂已删除。',
+            ),
+          );
         }
-        current = dash.supplements.firstWhere(
-          (s) => s.id == item.id,
-          orElse: () =>
-              throw const ApiException(statusCode: 404, message: '这项补剂已删除。'),
+        return (
+          id: item.id,
+          item: await _saveSupplementEdits(epoch, current, edited, fields),
         );
-      }
-      return (
-        id: item.id,
-        item: await _saveSupplementEdits(epoch, current, edited, fields),
-      );
-    });
+      },
+      afterWrite: migrateIntakes.isEmpty
+          ? null
+          : (epoch, _) async {
+              final updated = <String, SupplementIntake>{};
+              for (final m in migrateIntakes) {
+                if (!_currentSession(epoch)) return updated;
+                final entry = m.intake;
+                if (entry.slot == m.targetSlot) continue;
+                if (_data.isDemo) {
+                  final existing = _demoIntakes[entry.id];
+                  if (existing != null) {
+                    final next = SupplementIntake(
+                      id: existing.id,
+                      supplementId: existing.supplementId,
+                      date: existing.date,
+                      slot: m.targetSlot,
+                      takenTime: existing.takenTime,
+                      name: existing.name,
+                      quantity: existing.quantity,
+                      unit: existing.unit,
+                      spec: existing.spec,
+                      note: existing.note,
+                      isAdhoc: existing.isAdhoc,
+                      version: existing.version + 1,
+                    );
+                    _demoIntakes[entry.id] = next;
+                    updated[entry.id] = next;
+                  }
+                  continue;
+                }
+                try {
+                  final next = await _repo.updateSupplementIntake(
+                    id: entry.id,
+                    version: entry.version,
+                    date: entry.date,
+                    slot: m.targetSlot,
+                    quantity: entry.quantity,
+                    takenTime: entry.takenTime,
+                    note: entry.note,
+                  );
+                  updated[entry.id] = next;
+                } on ApiException {
+                  migrationWarning = '补剂计划已保存，但部分今日打卡时段未能自动迁移，请下拉刷新核对。';
+                }
+              }
+              return updated;
+            },
+    );
+    if (migrationWarning != null) {
+      _data = _data.copyWith(errorMessage: migrationWarning);
+    }
   }
 
   Future<SupplementItem> _saveSupplementEdits(

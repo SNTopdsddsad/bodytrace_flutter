@@ -89,6 +89,15 @@ class _Api extends BodyTraceApiClient {
   }) async {
     final values = data as Map<String, dynamic>;
     patches.add(values);
+    if (path.contains('/intakes/')) {
+      final id = path.split('/').last;
+      final entry = intakes.values.firstWhere((e) => e['id'] == id);
+      final intake = values['intake'] as Map<String, dynamic>;
+      entry
+        ..addAll(intake)
+        ..['version'] = (values['version'] as int) + 1;
+      return {'entry': entry};
+    }
     final saved = library[path.split('/').last]!..addAll(values);
     if (losePatch) throw const ApiException(statusCode: 503, message: '响应丢失');
     return {'supplement': saved};
@@ -400,5 +409,58 @@ void main() {
     await ctrl.clearAllRecords();
     await ctrl.selectDate(today);
     expect(ctrl.state.supplements!.windowIntakes, isEmpty);
+  });
+  test('修改已打卡补剂时段时同步迁移今日打卡记录并严格匹配 PATCH 契约', () async {
+    const initial = SupplementCreatePayload(
+      name: '复合维生素',
+      defaultQuantity: 1,
+      unit: '片',
+      mode: SupplementMode.scheduled,
+      schedule: [
+        SupplementScheduleItem(slot: SupplementSlot.morningEmpty, quantity: 1),
+      ],
+    );
+    await ctrl.createSupplement(initial);
+    final item = ctrl.state.supplements!.supplements.single;
+    final today = ctrl.state.today;
+    await ctrl.toggleSupplementCheckIn(
+      date: today,
+      supplement: item,
+      slot: SupplementSlot.morningEmpty,
+      quantity: 1,
+    );
+    final intake = ctrl.state.supplements!.intakes.single;
+    expect(intake.slot, SupplementSlot.morningEmpty);
+
+    const moved = SupplementCreatePayload(
+      name: '复合维生素',
+      defaultQuantity: 1,
+      unit: '片',
+      mode: SupplementMode.scheduled,
+      schedule: [
+        SupplementScheduleItem(slot: SupplementSlot.breakfast, quantity: 1),
+      ],
+    );
+    await ctrl.updateSupplement(
+      item,
+      moved,
+      migrateIntakes: [(intake: intake, targetSlot: SupplementSlot.breakfast)],
+    );
+
+    final intakePatch = api.patches.last;
+    expect(intakePatch['version'], 1);
+    expect(intakePatch['intake'], {
+      'date': today,
+      'slot': 'breakfast',
+      'quantity': 1.0,
+      'takenTime': null,
+      'note': null,
+    });
+    expect(ctrl.state.supplements!.intakes, hasLength(1));
+    expect(
+      ctrl.state.supplements!.intakes.single.slot,
+      SupplementSlot.breakfast,
+    );
+    expect(ctrl.state.supplements!.intakes.single.version, 2);
   });
 }

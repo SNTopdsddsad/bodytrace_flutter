@@ -60,6 +60,21 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Soft pastel honey tint for warm tags and breakfast highlights.
   Color get honeySoft => Color.lerp(card, honey, 0.22)!;
 
+  /// Soft pastel peach tint for dinner tags and warm slot headers.
+  Color get peachSoft => Color.lerp(card, peach, 0.14)!;
+
+  /// Soft pastel lavender tint for bedtime highlights.
+  Color get lavenderSoft => Color.lerp(card, lavender, 0.14)!;
+
+  /// Warm amber accent blending honey and peach for breakfast supplements.
+  Color get amber => Color.lerp(honey, peach, 0.42)!;
+
+  /// Soft warm amber tint for breakfast supplement badges.
+  Color get amberSoft => Color.lerp(card, amber, 0.18)!;
+
+  /// Clear warm muted grey for missed habit dots (distinct from pill surface).
+  Color get habitMissed => Color.lerp(pillMuted, inkMuted, 0.18)!;
+
   /// Legible warm coral highlight inside dark charcoal overlays.
   Color get coralOnDark => Color.lerp(coral, inkOnDark, 0.42)!;
 

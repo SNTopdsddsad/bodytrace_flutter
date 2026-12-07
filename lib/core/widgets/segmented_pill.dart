@@ -9,6 +9,10 @@ enum SegmentedPillStyle {
 
   /// Muted `#EAE9E6` track + pure-white selected pill (used by 相机 | 输入).
   lightActive,
+
+  /// Soft warm-grey `#F3F1ED` track + matte charcoal selected pill, visible on
+  /// pure-white cards and bottom sheets where translucent white would disappear.
+  onCard,
 }
 
 /// Centered segmented capsule matching `Segmented Pill` in `docs/design.md`.
@@ -19,19 +23,23 @@ class SegmentedPill<T> extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.style = SegmentedPillStyle.darkActive,
+    this.compact = false,
   });
 
   final List<(T value, String label)> items;
   final T selected;
   final ValueChanged<T> onChanged;
   final SegmentedPillStyle style;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final trackColor = style == SegmentedPillStyle.darkActive
-        ? tokens.card.withValues(alpha: 0.78)
-        : tokens.card.withValues(alpha: 0.66);
+    final trackColor = switch (style) {
+      SegmentedPillStyle.darkActive => tokens.card.withValues(alpha: 0.78),
+      SegmentedPillStyle.lightActive => tokens.card.withValues(alpha: 0.66),
+      SegmentedPillStyle.onCard => tokens.pill,
+    };
 
     return Container(
       padding: const EdgeInsets.all(3),
@@ -47,6 +55,7 @@ class SegmentedPill<T> extends StatelessWidget {
               label: label,
               active: value == selected,
               style: style,
+              compact: compact,
               onTap: () {
                 if (value != selected) {
                   HapticFeedback.selectionClick();
@@ -65,22 +74,22 @@ class _SegmentItem extends StatelessWidget {
     required this.label,
     required this.active,
     required this.style,
+    required this.compact,
     required this.onTap,
   });
 
   final String label;
   final bool active;
   final SegmentedPillStyle style;
+  final bool compact;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final activeBg =
-        style == SegmentedPillStyle.darkActive ? tokens.charcoal : tokens.card;
-    final activeFg = style == SegmentedPillStyle.darkActive
-        ? tokens.inkOnDark
-        : tokens.inkPrimary;
+    final darkPill = style != SegmentedPillStyle.lightActive;
+    final activeBg = darkPill ? tokens.charcoal : tokens.card;
+    final activeFg = darkPill ? tokens.inkOnDark : tokens.inkPrimary;
 
     return GestureDetector(
       onTap: onTap,
@@ -88,7 +97,10 @@ class _SegmentItem extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 12 : 15,
+          vertical: compact ? 5.5 : 7,
+        ),
         decoration: BoxDecoration(
           color: active ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(999),
@@ -99,7 +111,7 @@ class _SegmentItem extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 12.5,
+            fontSize: compact ? 11.5 : 12.5,
             fontWeight: active ? FontWeight.w600 : FontWeight.w500,
             color: active ? activeFg : tokens.inkSecondary,
           ),

@@ -209,7 +209,7 @@ void main() {
     final label = '${BizDate.displayMonthDay(yesterday)}补记';
     expect(find.text(label), findsOneWidget);
     expect(find.text('今日打卡'), findsNothing);
-    final button = find.text('一键打完随早餐（1 项）');
+    final button = find.text('打完本段 (1)');
     await tester.ensureVisible(button);
     await tester.tap(button);
     await tester.pumpAndSettle();
