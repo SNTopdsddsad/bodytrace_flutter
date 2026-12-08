@@ -727,8 +727,8 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                           const SizedBox(height: 4),
                           Text(
                             isToday
-                                ? '点底部 + 拍张餐照，或直接说一句「吃了什么」贴进今天'
-                                : '点底部 + 拍张餐照，或直接说一句「吃了什么」贴进${BizDate.displayMonthDay(selectedDate)}',
+                                ? '点底部 + 拍张餐照，或输入吃了什么贴进今天'
+                                : '点底部 + 拍张餐照，或输入吃了什么贴进${BizDate.displayMonthDay(selectedDate)}',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: tokens.inkSecondary,

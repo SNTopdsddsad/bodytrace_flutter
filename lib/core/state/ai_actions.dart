@@ -5,7 +5,11 @@ class AiConversation {
   List<WebSource> sources = [];
   List<String> replies = [];
   final history = <Map<String, String>>[];
-  String input = '', reply = '', error = '';
+  String input = '', reply = '', error = '', searchWarning = '';
+  bool webSearchUsed = false;
+  bool visionUsed = false;
+  bool requestUsesVision = false;
+  AiStage stage = AiStage.idle;
   CancelToken? generation;
   bool writing = false;
   (String, MealType)? pausedTarget;
@@ -112,7 +116,11 @@ extension AiActions on BodyTraceController {
             Duration(seconds: seconds),
             onTimeout: () {
               token.cancel();
-              throw const AiError('DeepSeek 响应超时，请重试。');
+              throw AiError(
+                _aiConfig?.isOfficialDeepSeek ?? true
+                    ? 'DeepSeek 响应超时，请重试。'
+                    : 'AI 服务响应超时，请重试。',
+              );
             },
           );
       if (token.isCancelled || !_currentSession(epoch)) {
@@ -130,7 +138,7 @@ extension AiActions on BodyTraceController {
         if (!_data.isDemo) await _aiClient.testConnection(config, token);
       });
   DeepSeekConfig get _requiredConfig =>
-      _aiConfig ?? (throw const AiError('请先配置 DeepSeek Key。'));
+      _aiConfig ?? (throw const AiError('请先配置 AI 模型与本机 API Key。'));
   Future<NutritionEstimate> prefillAi(
     String name,
     String brand,
@@ -145,6 +153,8 @@ extension AiActions on BodyTraceController {
   void stopAi() {
     ai.generation?.cancel();
     ai.generation = null;
+    ai.stage = AiStage.idle;
+    ai.requestUsesVision = false;
     notifyAi();
   }
 
@@ -162,29 +172,59 @@ extension AiActions on BodyTraceController {
     notifyAi();
   }
 
-  Future<void> sendAi(String raw) async {
-    final text = raw.trim(), chat = ai;
-    if (text.isEmpty || chat.generation != null || chat.writing) return;
+  Future<void> sendAi(String raw, {Uint8List? imageBytes}) async {
+    final text = raw.trim();
+    if ((text.isEmpty && imageBytes == null) ||
+        ai.generation != null ||
+        ai.writing) {
+      return;
+    }
+    if (isAiSessionSettled) {
+      resetAiConversationIfSettled(notify: false);
+    }
+    final chat = ai;
     final token = CancelToken();
+    final useVision =
+        imageBytes != null && (_data.isDemo || (_aiConfig?.supportsVision ?? false));
     chat.input = text;
     chat.error = '';
+    chat.searchWarning = '';
     chat.generation = token;
+    chat.requestUsesVision = useVision;
+    chat.stage = useVision ? AiStage.preparingImage : AiStage.searching;
     notifyAi();
     try {
       final result = await _withAiRequest(token, 45, () async {
         if (_data.isDemo) {
+          chat.stage = useVision ? AiStage.estimating : AiStage.searching;
+          notifyAi();
           await Future<void>.delayed(const Duration(milliseconds: 180));
-          return _demoEstimate(text, chat.drafts);
+          return _demoEstimate(text, chat.drafts, hasImage: useVision);
         }
         final config = _requiredConfig;
+        if (imageBytes != null && !config.supportsVision && text.isEmpty) {
+          throw const AiError('当前模型不支持识图，请补充文字描述或切换支持视觉的模型。');
+        }
         var foods = _data.foods;
-        final terms = extractReferenceSearchTerms(text);
+        final terms = text.isEmpty
+            ? const <String>[]
+            : extractReferenceSearchTerms(text);
+        if (!_data.foodsLoaded || terms.isNotEmpty) {
+          chat.stage = AiStage.searching;
+          notifyAi();
+        }
         final references = await Future.wait([
           if (!_data.foodsLoaded)
-            _repo.searchFoods(cancelToken: token).then((result) {
-              foods = result;
-              return <ReferenceFoodItem>[];
-            }),
+            _repo
+                .searchFoods(cancelToken: token)
+                .then((result) {
+                  foods = result;
+                  return <ReferenceFoodItem>[];
+                })
+                .onError<ApiException>((e, stack) {
+                  if (e.isUnauthorized || token.isCancelled) throw e;
+                  return <ReferenceFoodItem>[];
+                }),
           for (final term in terms)
             _repo
                 .searchReferenceFoods(term, cancelToken: token)
@@ -205,6 +245,13 @@ extension AiActions on BodyTraceController {
           previous: chat.drafts,
           history: chat.history,
           references: byCode.values.take(10).toList(),
+          imageBytes: config.supportsVision ? imageBytes : null,
+          onStage: (stage) {
+            if (chat.generation == token && chat == ai && chat.stage != stage) {
+              chat.stage = stage;
+              notifyAi();
+            }
+          },
         );
       });
       if (chat.generation != token || chat != ai) return;
@@ -213,9 +260,15 @@ extension AiActions on BodyTraceController {
           : revisePendingDrafts(chat.drafts, result.items);
       chat.reply = result.reply;
       chat.sources = result.sources;
+      chat.searchWarning = result.searchWarning ?? '';
+      chat.webSearchUsed = result.webSearchUsed;
+      chat.visionUsed = result.visionUsed;
       chat.replies = result.replies;
+      final historyPrompt = result.visionUsed
+          ? (text.isEmpty ? '📷 看图估卡' : '📷 看图估卡 · $text')
+          : text;
       chat.history.addAll([
-        {'role': 'user', 'content': text},
+        {'role': 'user', 'content': historyPrompt},
         {'role': 'assistant', 'content': result.reply},
       ]);
       if (chat.history.length > 6) {
@@ -227,6 +280,8 @@ extension AiActions on BodyTraceController {
     } finally {
       if (chat.generation == token && chat == ai) {
         chat.generation = null;
+        chat.stage = AiStage.idle;
+        chat.requestUsesVision = false;
         notifyAi();
       }
     }
@@ -433,6 +488,7 @@ NutritionEstimate _demoEstimate(
   String text,
   List<NutritionDraft> previous, {
   bool prefill = false,
+  bool hasImage = false,
 }) {
   NutritionDraft example(
     String name, {
@@ -470,6 +526,21 @@ NutritionEstimate _demoEstimate(
   if (previous.isEmpty) {
     if (prefill) {
       items.add(example(text));
+    } else if (hasImage && text.isEmpty) {
+      items.add(
+        NutritionDraft(
+          food: const FoodCreatePayload(
+            name: '冰拿铁咖啡',
+            calories: 48,
+            protein: 2.6,
+            carbs: 5.0,
+            fat: 1.9,
+            servingGrams: 300,
+          ),
+          grams: 300,
+          assumption: '演示数据，结合餐照按常见中杯（300ml）估算。',
+        ),
+      );
     } else {
       for (final s
           in text
@@ -500,7 +571,12 @@ NutritionEstimate _demoEstimate(
   }
   return NutritionEstimate(
     items,
-    reply: '已按常见份量生成演示草稿，请核对食物与克数。',
-    replies: ['只吃了半份', '去皮', '加一个煎蛋'],
+    reply: hasImage
+        ? '已结合餐照生成演示草稿，请核对食物与克数。'
+        : '已按常见份量生成演示草稿，请核对食物与克数。',
+    replies: hasImage
+        ? ['只喝了一半', '换成燕麦奶', '加一个牛角包']
+        : ['只吃了半份', '去皮', '加一个煎蛋'],
+    visionUsed: hasImage,
   );
 }

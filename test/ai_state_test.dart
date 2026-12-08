@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:bodytrace_flutter/core/ai/deepseek_client.dart';
 import 'package:bodytrace_flutter/core/ai/deepseek_config.dart';
 import 'package:bodytrace_flutter/core/ai/nutrition_drafts.dart';
+import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
 import 'package:bodytrace_flutter/core/config/app_config.dart';
 import 'package:bodytrace_flutter/core/models/meal_models.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
@@ -100,6 +102,9 @@ class _Backend extends BodyTraceApiClient {
 class _Probe extends DeepSeekClient {
   Completer<NutritionEstimate>? pending;
   CancelToken? token;
+  Uint8List? lastImageBytes;
+  List<NutritionDraft>? lastPrevious;
+  void Function(AiStage stage)? lastOnStage;
   @override
   Future<void> testConnection(DeepSeekConfig config, CancelToken token) async {
     throw const AiError('密钥无效或已过期，请更新。');
@@ -115,8 +120,13 @@ class _Probe extends DeepSeekClient {
     List<ReferenceFoodItem> references = const [],
     List<Map<String, String>> history = const [],
     String? brand,
+    Uint8List? imageBytes,
+    void Function(AiStage stage)? onStage,
   }) {
     this.token = token;
+    lastImageBytes = imageBytes;
+    lastPrevious = List.of(previous);
+    lastOnStage = onStage;
     return pending!.future;
   }
 }
@@ -137,6 +147,7 @@ void main() {
       apiClient: api,
       aiClient: probe,
       prefs: AppPreferences(null),
+      snapshotCache: LocalSnapshotCache.memory(),
       autoBootstrap: false,
     );
     addTearDown(ctrl.dispose);
@@ -384,5 +395,63 @@ void main() {
     await submit();
     expect(api.writes.map((w) => w['mealType']), ['lunch', 'lunch']);
     expect(api.foods.length, 1);
+  });
+  test('视觉模型支持纯图片估算与阶段状态同步，纯文本模型无文字时温和拦截', () async {
+    await ctrl.bootstrap();
+    await ctrl.setAiConfig(config);
+    final photo = Uint8List.fromList([9, 8, 7]);
+    await ctrl.sendAi('', imageBytes: photo);
+    expect(ctrl.ai.error, contains('不支持识图'));
+    expect(ctrl.ai.stage, AiStage.idle);
+
+    final visionConfig = DeepSeekConfig(
+      userId: 'A',
+      provider: AiProviderPreset.openaiCompatible,
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'vision-key',
+      model: 'gpt-4o-mini',
+      supportsVision: true,
+    );
+    await ctrl.setAiConfig(visionConfig);
+    probe.pending = Completer();
+    probe.token = null;
+    final run = ctrl.sendAi('', imageBytes: photo);
+    while (probe.token == null) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(probe.lastImageBytes, photo);
+    expect(ctrl.ai.requestUsesVision, isTrue);
+    probe.lastOnStage?.call(AiStage.estimating);
+    expect(ctrl.ai.stage, AiStage.estimating);
+    probe.pending!.complete(
+      NutritionEstimate(
+        [draft()],
+        reply: '已看图识别豆浆',
+        visionUsed: true,
+        searchWarning: searchFallbackWarning,
+      ),
+    );
+    await run;
+    expect(ctrl.ai.stage, AiStage.idle);
+    expect(ctrl.ai.visionUsed, isTrue);
+    expect(ctrl.ai.searchWarning, searchFallbackWarning);
+    expect(ctrl.ai.history.first['content'], '📷 看图估卡');
+
+    // Settled drafts auto-reset when starting another estimation in the same session.
+    ctrl.ai.drafts.single.status = DraftStatus.logged;
+    probe.pending = Completer();
+    probe.token = null;
+    final secondRun = ctrl.sendAi('', imageBytes: photo);
+    while (probe.token == null) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(probe.lastPrevious, isEmpty);
+    probe.pending!.complete(
+      NutritionEstimate([draft()], reply: '新一轮估算', visionUsed: true),
+    );
+    await secondRun;
+    expect(ctrl.ai.drafts, hasLength(1));
+    expect(ctrl.ai.drafts.single.status, DraftStatus.pending);
+    expect(ctrl.ai.history, hasLength(2));
   });
 }

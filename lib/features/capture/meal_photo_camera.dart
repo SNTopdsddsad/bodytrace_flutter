@@ -21,6 +21,7 @@ class MealPhotoCamera extends ConsumerStatefulWidget {
     required this.mealType,
     required this.onMealChanged,
     required this.onFinished,
+    this.onCompleted,
     this.pickGallery,
     this.recoveredGallery,
     this.preparer = const MealPhotoPreparer(),
@@ -29,6 +30,13 @@ class MealPhotoCamera extends ConsumerStatefulWidget {
   final MealType mealType;
   final ValueChanged<MealType> onMealChanged;
   final void Function(MealPhotoSlot, MealPhotoBatchResult) onFinished;
+  final void Function(
+    MealPhotoSlot slot,
+    MealPhotoBatchResult result,
+    MealPhotoDraft? referenceDraft,
+    bool estimateWithAi,
+  )?
+  onCompleted;
   final Future<List<XFile>> Function()? pickGallery;
   final RecoveredMealGallery? recoveredGallery;
   final MealPhotoPreparer preparer;
@@ -52,6 +60,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
   bool _preparing = false;
   bool _picking = false;
   bool _submitting = false;
+  bool _submittingAi = false;
   bool _original = false;
   int _previewIndex = 0;
   String? _error;
@@ -182,7 +191,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     if (_submitting && slot != null) _controller.cancelMealPhotoUploads(slot);
     _slot = null;
     _drafts = [];
-    _picking = _preparing = _submitting = _original = false;
+    _picking = _preparing = _submitting = _submittingAi = _original = false;
     _previewIndex = 0;
     _error = null;
     _quotaNote = null;
@@ -300,7 +309,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     }
   }
 
-  Future<void> _upload() async {
+  Future<void> _upload({required bool estimateWithAi}) async {
     final slot = _slot;
     final selection = _selection;
     if (slot == null ||
@@ -309,20 +318,30 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
         _submitting) {
       return;
     }
-    setState(() => _submitting = true);
+    final referenceDraft = _drafts[_previewIndex];
+    setState(() {
+      _submitting = true;
+      _submittingAi = estimateWithAi;
+    });
     try {
       final result = await _controller.uploadMealPhotos(slot, _drafts);
       if (!_isCurrent(selection, slot)) return;
       setState(() {
         _submitting = false;
+        _submittingAi = false;
         _drafts = [];
       });
-      widget.onFinished(slot, result);
+      if (widget.onCompleted != null) {
+        widget.onCompleted!(slot, result, referenceDraft, estimateWithAi);
+      } else {
+        widget.onFinished(slot, result);
+      }
     } catch (error) {
       if (_isCurrent(selection, slot)) {
         setState(() {
           _error = '上传失败：$error';
           _submitting = false;
+          _submittingAi = false;
         });
       }
     }
@@ -491,12 +510,28 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                       ],
                       if (draft != null)
                         Positioned(
+                          left: 12,
                           right: 12,
                           top: 12,
-                          child: FilledButton.tonal(
-                            onPressed: () =>
-                                setState(() => _original = !_original),
-                            child: Text(_original ? '贴纸效果' : '原图餐照'),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: _PreviewOverlayPill(
+                                  icon: Icons.refresh_rounded,
+                                  label: '重拍',
+                                  onTap: _submitting ? null : _retake,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: _PreviewOverlayPill(
+                                  label: _original ? '贴纸效果' : '原图餐照',
+                                  onTap: () =>
+                                      setState(() => _original = !_original),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       if (hasDraft && _drafts.length > 1)
@@ -558,17 +593,77 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                       : '已选择 ${_drafts.length} 张 · $date ${type.label}',
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    FilledButton.tonal(
-                      onPressed: _submitting ? null : _retake,
-                      child: const Text('重拍'),
+                    Expanded(
+                      flex: 4,
+                      child: Material(
+                        color: t.card.withValues(alpha: 0.92),
+                        shape: const StadiumBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: canPick && hasDraft
+                              ? () => _upload(estimateWithAi: false)
+                              : null,
+                          child: SizedBox(
+                            height: 44,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Center(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    _submitting && !_submittingAi
+                                        ? '正在贴入…'
+                                        : '贴进${type.label}',
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: canPick && hasDraft
+                                          ? t.inkPrimary
+                                          : t.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    FilledButton(
-                      onPressed: canPick && hasDraft ? _upload : null,
-                      child: Text(_submitting ? '正在贴入…' : '贴进${type.label}'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 6,
+                      child: FilledButton(
+                        key: const ValueKey('camera_save_and_ai_button'),
+                        onPressed: canPick && hasDraft
+                            ? () => _upload(estimateWithAi: true)
+                            : null,
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.auto_awesome_rounded, size: 15),
+                              const SizedBox(width: 5),
+                              Text(
+                                _submitting && _submittingAi
+                                    ? '正在贴入…'
+                                    : '贴入并 AI 估卡',
+                                maxLines: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -648,6 +743,59 @@ Future<bool?> _selectDemoSource(BuildContext context) {
       ),
     ),
   );
+}
+
+class _PreviewOverlayPill extends StatelessWidget {
+  const _PreviewOverlayPill({
+    required this.label,
+    required this.onTap,
+    this.icon,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Material(
+      color: t.card.withValues(alpha: 0.9),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 14,
+                  color: onTap == null ? t.inkMuted : t.inkPrimary,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: onTap == null ? t.inkMuted : t.inkPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Reticle extends CustomPainter {

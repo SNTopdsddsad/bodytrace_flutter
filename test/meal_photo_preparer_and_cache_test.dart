@@ -72,6 +72,20 @@ void main() {
       preparer.prepare(Uint8List.fromList([1, 2, 3])),
       throwsFormatException,
     );
+
+    final visionQualities = <int>[];
+    final visionPreparer = MealPhotoPreparer(
+      encodeJpeg: (pixels, w, h, q) async {
+        expect((w, h), (1024, 512));
+        visionQualities.add(q);
+        return Uint8List.fromList([7, 8]);
+      },
+    );
+    expect(
+      await visionPreparer.prepareForVision(png.buffer.asUint8List()),
+      [7, 8],
+    );
+    expect(visionQualities, [75]);
   });
 
   for (final disk in [false, true]) {

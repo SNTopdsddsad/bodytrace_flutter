@@ -52,6 +52,12 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
+    final aiConfig = ref.read(bodyTraceControllerProvider.notifier).aiConfig;
+    final aiSubtitle = aiConfig == null
+        ? '未配置 · 支持 DeepSeek 官方与 OpenAI 兼容视觉模型'
+        : aiConfig.isOfficialDeepSeek
+        ? '${aiConfig.model} · 直连 DeepSeek 官方（自动联网）'
+        : '${aiConfig.model} · ${aiConfig.hostLabel}${aiConfig.supportsVision ? " · 支持看图" : ""}';
     final topFadeColor = tokens
         .ambientGradient(AmbientWash.lavender)
         .colors
@@ -122,10 +128,8 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           icon: Icons.auto_awesome_rounded,
                           iconBg: tokens.blueSoft,
                           iconColor: tokens.blue,
-                          title: 'DeepSeek 本机 API Key',
-                          subtitle: state.deepSeekKeyConfigured
-                              ? '已加密保存在本机 · 直连 DeepSeek 官方'
-                              : '未配置 · 仅本机直连 api.deepseek.com',
+                          title: 'AI 模型与本机 API Key',
+                          subtitle: aiSubtitle,
                           trailing: _StatusChip(
                             label: state.deepSeekKeyConfigured ? '已就绪' : '未配置',
                             active: state.deepSeekKeyConfigured,
@@ -231,7 +235,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           title: state.isDemo ? '返回登录页（连接真实账号）' : '退出当前账号',
                           subtitle: state.isDemo
                               ? '结束本地贴纸演示，登录云端账号'
-                              : '将同步清除本机保存的 DeepSeek 密钥',
+                              : '将同步清除本机保存的 AI 密钥',
                           onTap: _busy
                               ? null
                               : () => _confirmSignOut(isDemo: state.isDemo),
@@ -346,7 +350,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         context,
         title: '切换服务端？',
         message:
-            '切换到 ${target.origin} 将退出当前账号，并清除本机 DeepSeek 密钥、贴纸缓存和待核对餐照的本地原图。',
+            '切换到 ${target.origin} 将退出当前账号，并清除本机 AI 密钥、贴纸缓存和待核对餐照的本地原图。',
         confirmLabel: '确认切换',
         destructive: true,
       );
@@ -436,7 +440,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final ok = await showProfileConfirmSheet(
       context,
       title: '退出当前账号？',
-      message: '云端饮食与身体记录会完整保留；退出后将清除本机加密保存的 DeepSeek API Key 与本地贴纸缓存。',
+      message: '云端饮食与身体记录会完整保留；退出后将清除本机加密保存的 AI API Key 与本地贴纸缓存。',
       cancelLabel: '先不退出',
       confirmLabel: '确认退出',
     );

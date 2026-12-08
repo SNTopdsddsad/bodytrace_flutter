@@ -191,6 +191,10 @@ class DebugLogStore extends ChangeNotifier {
   }
 
   static Object? redactValue(Object? value) {
+    if (value is String &&
+        value.trimLeft().toLowerCase().startsWith('data:image/')) {
+      return '<base64 image redacted len=${value.length}>';
+    }
     if (value is Map) {
       final out = <String, Object?>{};
       value.forEach((k, v) {
@@ -207,6 +211,10 @@ class DebugLogStore extends ChangeNotifier {
 
   static Object? _redactField(String key, Object? value) {
     final lower = key.toLowerCase();
+    if (value is String &&
+        value.trimLeft().toLowerCase().startsWith('data:image/')) {
+      return '<base64 image redacted len=${value.length}>';
+    }
     if ((lower == 'url' || lower == 'thumburl') &&
         value is String && Uri.tryParse(value)?.hasQuery == true) {
       return '<临时地址已隐藏>';

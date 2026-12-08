@@ -135,10 +135,14 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
       }
       _basis = [
         draft.assumption,
-        if (!ref.read(bodyTraceControllerProvider).isDemo &&
+        if (estimate.searchWarning != null &&
+            estimate.searchWarning!.isNotEmpty)
+          estimate.searchWarning!
+        else if (!ref.read(bodyTraceControllerProvider).isDemo &&
+            estimate.webSearchUsed &&
             estimate.sources.isEmpty)
           '网页搜索无结果',
-      ].join(' ');
+      ].where((s) => s.trim().isNotEmpty).join(' ');
     } catch (e) {
       if (mounted && _prefill == token && ctrl.ai == conversation) {
         _error = e is AiError ? e.message : '帮填失败，请重试。';

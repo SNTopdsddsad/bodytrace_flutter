@@ -7,6 +7,8 @@ enum DraftStatus { pending, foodUnknown, mealUnknown, logged, stored }
 
 enum DraftField { grams, name, calories, protein, carbs, fat }
 
+enum AiStage { idle, preparingImage, searching, estimating }
+
 extension DraftFoodBasis on FoodCreatePayload {
   FoodItem? matchLibraryFood(FoodItem? candidate) {
     if (candidate == null ||
@@ -69,11 +71,17 @@ class NutritionEstimate {
     this.reply = '',
     this.replies = const [],
     this.sources = const [],
+    this.searchWarning,
+    this.webSearchUsed = false,
+    this.visionUsed = false,
   });
   final List<NutritionDraft> items;
   final String reply;
   final List<String> replies;
   final List<WebSource> sources;
+  final String? searchWarning;
+  final bool webSearchUsed;
+  final bool visionUsed;
 }
 
 const invalidEstimate = AiError('返回结构不完整，请重试或改用手动录入。');
@@ -116,6 +124,9 @@ NutritionEstimate parseDeepSeekEstimateContent(
   List<ReferenceFoodItem> references = const [],
   bool revising = false,
   List<WebSource> sources = const [],
+  String? searchWarning,
+  bool webSearchUsed = false,
+  bool visionUsed = false,
 }) {
   final obj = parseAiObject(text);
   final rows = obj['items'];
@@ -198,6 +209,9 @@ NutritionEstimate parseDeepSeekEstimateContent(
     items,
     reply: obj['reply']?.toString() ?? '',
     sources: sources,
+    searchWarning: searchWarning,
+    webSearchUsed: webSearchUsed,
+    visionUsed: visionUsed,
     replies: replies is List
         ? replies
               .whereType<String>()

@@ -91,6 +91,10 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     this.openLibrary = false,
     this.openAi = false,
     this.recoveredGallery,
+    this.referencePhotoBytes,
+    this.referenceStickerBytes,
+    this.autoEstimatePhoto = false,
+    this.photoSavedBanner,
   });
 
   final MealType? initialMealType;
@@ -99,6 +103,10 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
   final bool openLibrary;
   final bool openAi;
   final RecoveredMealGallery? recoveredGallery;
+  final Uint8List? referencePhotoBytes;
+  final Uint8List? referenceStickerBytes;
+  final bool autoEstimatePhoto;
+  final String? photoSavedBanner;
 
   @override
   ConsumerState<QuickCaptureScreen> createState() => _QuickCaptureScreenState();
@@ -119,6 +127,10 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   int _refGrams = 100;
   bool _savingRef = false;
   Object? _aiSessionKey;
+  Uint8List? _referencePhotoBytes;
+  Uint8List? _referenceStickerBytes;
+  bool _referencePhotoSent = false;
+  String? _photoSavedBanner;
 
   BodyTraceController get _ctrl =>
       ref.read(bodyTraceControllerProvider.notifier);
@@ -143,6 +155,9 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   void initState() {
     super.initState();
     _ctrl.resetAiConversationIfSettled(notify: false);
+    _referencePhotoBytes = widget.referencePhotoBytes;
+    _referenceStickerBytes = widget.referenceStickerBytes;
+    _photoSavedBanner = widget.photoSavedBanner;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
@@ -155,12 +170,18 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
           pendingQuery.isNotEmpty) {
         _startReferenceSearch(pendingQuery);
       }
+      if (widget.autoEstimatePhoto && _referencePhotoBytes != null) {
+        _maybeAutoEstimatePhoto();
+      }
     });
     if (widget.initialMode != null) {
       _mode = widget.initialMode!;
     } else if (widget.recoveredGallery != null) {
       _mode = CaptureMode.camera;
-    } else if (widget.openHistory || widget.openLibrary || widget.openAi) {
+    } else if (widget.openHistory ||
+        widget.openLibrary ||
+        widget.openAi ||
+        widget.referencePhotoBytes != null) {
       _mode = CaptureMode.input;
     } else {
       _mode = _ctrl.lastCaptureMode;
@@ -211,6 +232,10 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       _referenceHits = [];
       _referenceError = null;
       _referenceSearching = false;
+      _referencePhotoBytes = null;
+      _referenceStickerBytes = null;
+      _referencePhotoSent = false;
+      _photoSavedBanner = null;
     }
   }
 
@@ -284,17 +309,63 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   void _resetAiConversation() {
     _ctrl.newAiConversation();
     _aiDraftsExpanded = true;
+    _referencePhotoSent = false;
     _omniboxCtrl.clear();
     _onOmniboxChanged('');
   }
 
-  Future<void> _sendAi(String text) async {
-    final state = ref.read(bodyTraceControllerProvider);
-    if (!state.isDemo && !state.deepSeekKeyConfigured) {
-      await showDeepSeekConfig(context);
+  void _clearReferencePhoto() {
+    setState(() {
+      _referencePhotoBytes = null;
+      _referenceStickerBytes = null;
+      _referencePhotoSent = false;
+      _photoSavedBanner = null;
+    });
+  }
+
+  void _maybeAutoEstimatePhoto() {
+    if (!mounted ||
+        _mode != CaptureMode.input ||
+        _referencePhotoBytes == null ||
+        _referencePhotoSent) {
       return;
     }
+    final state = ref.read(bodyTraceControllerProvider);
+    final supportsVision =
+        state.isDemo || (_ctrl.aiConfig?.supportsVision ?? false);
     final chat = _ctrl.ai;
+    final hasUnsettled = chat.drafts.any(
+      (d) => d.status != DraftStatus.logged && d.status != DraftStatus.stored,
+    );
+    final busy = chat.writing || chat.generation != null;
+    if (!supportsVision || hasUnsettled || busy) return;
+    unawaited(_sendAi(_omniboxCtrl.text, includePhoto: true));
+  }
+
+  Future<void> _sendAi(String text, {bool includePhoto = false}) async {
+    final state = ref.read(bodyTraceControllerProvider);
+    if (!state.isDemo && !state.deepSeekKeyConfigured) {
+      await showDeepSeekConfig(
+        context,
+        initialProvider: includePhoto
+            ? AiProviderPreset.openaiCompatible
+            : null,
+      );
+      return;
+    }
+    _ctrl.resetAiConversationIfSettled(notify: false);
+    final chat = _ctrl.ai;
+    final supportsVision =
+        state.isDemo || (_ctrl.aiConfig?.supportsVision ?? false);
+    final photoToSend = includePhoto
+        ? _referencePhotoBytes
+        : (_referencePhotoBytes != null &&
+                  !_referencePhotoSent &&
+                  supportsVision &&
+                  chat.drafts.isEmpty
+              ? _referencePhotoBytes
+              : null);
+    if (text.trim().isEmpty && photoToSend == null) return;
     _omniboxCtrl.text = text;
     FocusScope.of(context).unfocus();
     _refDebounce?.cancel();
@@ -302,11 +373,57 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       _aiDraftsExpanded = true;
       _referenceSearching = false;
     });
-    await _ctrl.sendAi(text);
+    await _ctrl.sendAi(text, imageBytes: photoToSend);
     if (mounted && chat == _ctrl.ai) {
+      if (photoToSend != null &&
+          chat.error.isEmpty &&
+          chat.drafts.isNotEmpty) {
+        _referencePhotoSent = true;
+      }
       _omniboxCtrl.text = chat.input;
       setState(() {});
     }
+  }
+
+  Future<void> _showReferencePhotoPreview() async {
+    final bytes = _referencePhotoBytes;
+    if (bytes == null) return;
+    final tokens = context.tokens;
+    await showDialog<void>(
+      context: context,
+      barrierColor: tokens.charcoal.withValues(alpha: 0.85),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(20),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 3.5,
+                child: Image.memory(bytes, fit: BoxFit.contain),
+              ),
+            ),
+            Positioned(
+              top: 10,
+              right: 10,
+              child: Material(
+                color: tokens.card.withValues(alpha: 0.92),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: IconButton(
+                  tooltip: '关闭预览',
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  icon: Icon(Icons.close_rounded, color: tokens.inkPrimary),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _notify(String message) {
@@ -409,7 +526,44 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     }
   }
 
-  void _finishPhotos(MealPhotoSlot slot, MealPhotoBatchResult result) {
+  void _handlePhotoCompleted(
+    MealPhotoSlot slot,
+    MealPhotoBatchResult result,
+    MealPhotoDraft? referenceDraft,
+    bool estimateWithAi,
+  ) {
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (!estimateWithAi || result.saved == 0) {
+      _finishPhotos(slot, result, referenceDraft: referenceDraft);
+      return;
+    }
+    _ctrl.resetAiConversationIfSettled(notify: false);
+    setState(() {
+      _mode = CaptureMode.input;
+      _view = _InputView.unified;
+      _mealType = slot.mealType;
+      _referencePhotoBytes = referenceDraft?.jpeg;
+      _referenceStickerBytes = referenceDraft?.stickerPng;
+      _referencePhotoSent = false;
+      _photoSavedBanner = result.saved > 1
+          ? '已贴入 ${result.saved} 张餐照'
+          : '已贴进${slot.mealType.label}';
+      _aiDraftsExpanded = true;
+    });
+    _ensureRecentMealsLoaded();
+    if (result.message != null && result.message!.isNotEmpty) {
+      _notify(result.message!);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _maybeAutoEstimatePhoto();
+    });
+  }
+
+  void _finishPhotos(
+    MealPhotoSlot slot,
+    MealPhotoBatchResult result, {
+    MealPhotoDraft? referenceDraft,
+  }) {
     if (ModalRoute.of(context)?.isCurrent != true) return;
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -439,6 +593,8 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                       builder: (_) => QuickCaptureScreen(
                         initialMealType: slot.mealType,
                         openAi: true,
+                        referencePhotoBytes: referenceDraft?.jpeg,
+                        referenceStickerBytes: referenceDraft?.stickerPng,
                       ),
                     ),
                   );
@@ -526,6 +682,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                           onMealChanged: (type) =>
                               setState(() => _mealType = type),
                           onFinished: _finishPhotos,
+                          onCompleted: _handlePhotoCompleted,
                         )
                       : _buildInputBody(tokens, state, writing),
                 ),
@@ -596,9 +753,23 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   ) {
     final chat = _ctrl.ai;
     final aiBusy = chat.writing || chat.generation != null;
+    final aiConfig = _ctrl.aiConfig;
     final aiConfigured = state.isDemo || state.deepSeekKeyConfigured;
+    final supportsVision = state.isDemo || (aiConfig?.supportsVision ?? false);
     final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
     final hasAiResettable = hasAiSession || chat.error.isNotEmpty;
+    final stageLabel = switch (chat.stage) {
+      AiStage.preparingImage => '正在压缩餐照…',
+      AiStage.searching =>
+        state.isDemo
+            ? '准备演示估算…'
+            : aiConfig?.usesOfficialWebSearch == true
+            ? '检索成分表与网页资料中…'
+            : '检索成分表中…',
+      AiStage.estimating =>
+        chat.requestUsesVision ? '正在看图估算营养…' : '正在估算营养…',
+      AiStage.idle => '',
+    };
     final unsettledDraftCount = chat.drafts
         .where(
           (d) =>
@@ -646,6 +817,30 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
           ),
         ],
 
+        if (_referencePhotoBytes != null) ...[
+          _ReferencePhotoStrip(
+            photoBytes: _referencePhotoBytes!,
+            stickerBytes: _referenceStickerBytes,
+            mealType: _mealType,
+            savedBanner: _photoSavedBanner,
+            isDemo: state.isDemo,
+            aiConfig: aiConfig,
+            busy: aiBusy,
+            generatingVision: chat.generation != null && chat.requestUsesVision,
+            alreadySent: _referencePhotoSent,
+            onPreview: _showReferencePhotoPreview,
+            onRemove: _clearReferencePhoto,
+            onEstimateWithPhoto: invalidDrafts
+                ? null
+                : () => _sendAi(_omniboxCtrl.text, includePhoto: true),
+            onOpenVisionConfig: () => showDeepSeekConfig(
+              context,
+              initialProvider: AiProviderPreset.openaiCompatible,
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
         // 1. Universal Omnibox Pure-White Card
         AiryCard(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
@@ -655,45 +850,55 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
               if (aiConfigured) ...[
                 Row(
                   children: [
-                    GestureDetector(
-                      onTap: aiBusy ? null : () => showDeepSeekConfig(context),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: tokens.sageSoft,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: tokens.sage,
-                                shape: BoxShape.circle,
-                              ),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: GestureDetector(
+                          onTap: aiBusy
+                              ? null
+                              : () => showDeepSeekConfig(context),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
                             ),
-                            const SizedBox(width: 5),
-                            Text(
-                              state.isDemo
-                                  ? '离线演示'
-                                  : _ctrl.aiConfig?.model ??
-                                        defaultDeepSeekModel,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.sage,
-                              ),
+                            decoration: BoxDecoration(
+                              color: tokens.sageSoft,
+                              borderRadius: BorderRadius.circular(999),
                             ),
-                          ],
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: tokens.sage,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    state.isDemo
+                                        ? '离线演示'
+                                        : '${aiConfig?.model ?? defaultDeepSeekModel}${aiConfig?.supportsVision == true ? " · 视觉" : ""}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.sage,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     BodyTraceSoftChip(
                       label: '设置',
                       fontSize: 11.5,
@@ -751,13 +956,15 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                         height: 1.45,
                         color: tokens.inkPrimary,
                       ),
-                      decoration: const InputDecoration(
-                        hintText: '说说吃了什么，或直接搜食物名…',
+                      decoration: InputDecoration(
+                        hintText: _referencePhotoBytes != null && supportsVision
+                            ? '可补充份量或做法（选填），或直接看图估卡…'
+                            : '输入吃了什么，或直接搜食物名…',
                         filled: false,
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(vertical: 8),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 8),
                       ),
                     ),
                   ),
@@ -777,7 +984,10 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                     ),
                 ],
               ),
-              if (aiConfigured && !hasAiSession && query.isEmpty) ...[
+              if (aiConfigured &&
+                  !hasAiSession &&
+                  query.isEmpty &&
+                  _referencePhotoBytes == null) ...[
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
@@ -801,13 +1011,36 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                   ],
                 ),
               ],
+              if (chat.generation != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    minHeight: 4,
+                    backgroundColor: tokens.pill,
+                    valueColor: AlwaysStoppedAnimation<Color>(tokens.charcoal),
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
               const Divider(),
               const SizedBox(height: 9),
               Row(
                 children: [
                   Expanded(
-                    child: aiConfigured
+                    child: chat.generation != null && stageLabel.isNotEmpty
+                        ? Text(
+                            stageLabel,
+                            key: const ValueKey('ai_stage_status_label'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.inkSecondary,
+                            ),
+                          )
+                        : aiConfigured
                         ? Text(
                             'AI 仅生成草稿 · 核对后贴进${_mealType.label}',
                             maxLines: 1,
@@ -829,7 +1062,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      '配置 DeepSeek Key 开启估算',
+                                      '配置 AI 模型与 Key 开启估算',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1986,6 +2219,185 @@ class _AiDraftSummaryBar extends StatelessWidget {
             fontSize: 11.5,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             onTap: canReset ? onReset : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact borderless sticker preview card shown above the Omnibox when a meal
+/// photo is carried over from the camera/gallery flow.
+class _ReferencePhotoStrip extends StatelessWidget {
+  const _ReferencePhotoStrip({
+    required this.photoBytes,
+    required this.stickerBytes,
+    required this.mealType,
+    required this.savedBanner,
+    required this.isDemo,
+    required this.aiConfig,
+    required this.busy,
+    required this.generatingVision,
+    required this.alreadySent,
+    required this.onPreview,
+    required this.onRemove,
+    required this.onEstimateWithPhoto,
+    required this.onOpenVisionConfig,
+  });
+
+  final Uint8List photoBytes;
+  final Uint8List? stickerBytes;
+  final MealType mealType;
+  final String? savedBanner;
+  final bool isDemo;
+  final DeepSeekConfig? aiConfig;
+  final bool busy;
+  final bool generatingVision;
+  final bool alreadySent;
+  final VoidCallback onPreview;
+  final VoidCallback onRemove;
+  final VoidCallback? onEstimateWithPhoto;
+  final VoidCallback onOpenVisionConfig;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final supportsVision = isDemo || (aiConfig?.supportsVision ?? false);
+    final configured = isDemo || aiConfig != null;
+    final helperText = supportsVision
+        ? generatingVision
+              ? '正在结合餐照识别菜品与份量…'
+              : alreadySent
+              ? '已参考此图生成草稿 · 可继续文字追问调整'
+              : '支持看图估卡 · 可直接识别或补充说明后估算'
+        : !configured
+        ? '配置支持视觉的模型后可自动看图估卡'
+        : aiConfig!.isOfficialDeepSeek
+        ? 'DeepSeek 官方暂不支持识图 · 可对照照片输入或切换视觉模型'
+        : '当前模型未开启识图 · 可对照照片输入或切换视觉模型';
+
+    return AiryCard(
+      key: const ValueKey('capture_reference_photo_strip'),
+      radius: BodyTraceTokens.miniCardRadius,
+      padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: onPreview,
+            child: Semantics(
+              button: true,
+              label: '查看大图餐照',
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: tokens.mealSoft(mealType.apiValue),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                clipBehavior: Clip.antiAlias,
+                padding: stickerBytes != null
+                    ? const EdgeInsets.all(4)
+                    : EdgeInsets.zero,
+                child: stickerBytes != null
+                    ? Image.memory(stickerBytes!, fit: BoxFit.contain)
+                    : Image.memory(photoBytes, fit: BoxFit.cover),
+              ),
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '参考餐照',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    if (savedBanner != null && savedBanner!.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.sageSoft,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          savedBanner!,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.sage,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  helperText,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.4,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+                if (!busy) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      if (supportsVision)
+                        BodyTraceSoftChip(
+                          label: alreadySent ? '重新看图估卡' : '看图估卡',
+                          icon: Icons.auto_awesome_rounded,
+                          selected: !alreadySent,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
+                          ),
+                          onTap: onEstimateWithPhoto,
+                        )
+                      else
+                        BodyTraceSoftChip(
+                          label: configured ? '切换视觉模型' : '去配置视觉模型',
+                          backgroundColor: tokens.blueSoft,
+                          foregroundColor: tokens.blue,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
+                          ),
+                          onTap: onOpenVisionConfig,
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '移除参考餐照',
+            visualDensity: VisualDensity.compact,
+            onPressed: busy ? null : onRemove,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 17,
+              color: tokens.inkMuted,
+            ),
           ),
         ],
       ),

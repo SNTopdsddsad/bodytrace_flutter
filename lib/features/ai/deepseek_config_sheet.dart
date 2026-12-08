@@ -1,23 +1,29 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/deepseek_config.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
+import '../../core/widgets/segmented_pill.dart';
 
-Future<void> showDeepSeekConfig(BuildContext context) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const _ConfigSheet(),
-    );
+Future<void> showDeepSeekConfig(
+  BuildContext context, {
+  AiProviderPreset? initialProvider,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  backgroundColor: Colors.transparent,
+  builder: (_) => _ConfigSheet(initialProvider: initialProvider),
+);
 
 class _ConfigSheet extends ConsumerStatefulWidget {
-  const _ConfigSheet();
+  const _ConfigSheet({this.initialProvider});
+
+  final AiProviderPreset? initialProvider;
 
   @override
   ConsumerState<_ConfigSheet> createState() => _ConfigState();
@@ -27,6 +33,12 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
   late final TextEditingController url, model, keyInput;
   late final String? owner;
   late final AiConversation original;
+  late AiProviderPreset provider;
+  late bool supportsVision;
+  late String _officialUrl;
+  late String _officialModel;
+  late String _compatUrl;
+  late String _compatModel;
   CancelToken? request;
   String message = '';
   bool messageIsError = false;
@@ -36,13 +48,37 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
   void initState() {
     super.initState();
     final ctrl = ref.read(bodyTraceControllerProvider.notifier);
+    final stored = ctrl.aiConfig;
     original = ctrl.ai;
     owner = ref.read(bodyTraceControllerProvider).user?.id;
+    provider =
+        widget.initialProvider ??
+        stored?.provider ??
+        AiProviderPreset.deepseekOfficial;
+    _officialUrl = stored != null && stored.isOfficialDeepSeek
+        ? stored.baseUrl
+        : officialDeepSeek;
+    _officialModel = stored != null && stored.isOfficialDeepSeek
+        ? stored.model
+        : defaultDeepSeekModel;
+    _compatUrl = stored != null && !stored.isOfficialDeepSeek
+        ? stored.baseUrl
+        : '';
+    _compatModel = stored != null && !stored.isOfficialDeepSeek
+        ? stored.model
+        : '';
+    supportsVision = stored != null && !stored.isOfficialDeepSeek
+        ? stored.supportsVision
+        : provider == AiProviderPreset.openaiCompatible;
     url = TextEditingController(
-      text: ctrl.aiConfig?.baseUrl ?? officialDeepSeek,
+      text: provider == AiProviderPreset.deepseekOfficial
+          ? _officialUrl
+          : _compatUrl,
     );
     model = TextEditingController(
-      text: ctrl.aiConfig?.model ?? defaultDeepSeekModel,
+      text: provider == AiProviderPreset.deepseekOfficial
+          ? _officialModel
+          : _compatModel,
     );
     keyInput = TextEditingController();
   }
@@ -54,6 +90,59 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
     model.dispose();
     keyInput.dispose();
     super.dispose();
+  }
+
+  void _switchProvider(AiProviderPreset next) {
+    if (provider == next || busy) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (provider == AiProviderPreset.deepseekOfficial) {
+        _officialUrl = url.text;
+        _officialModel = model.text;
+      } else {
+        _compatUrl = url.text;
+        _compatModel = model.text;
+      }
+      provider = next;
+      if (next == AiProviderPreset.deepseekOfficial) {
+        url.text = _officialUrl.trim().isEmpty
+            ? officialDeepSeek
+            : _officialUrl;
+        model.text = _officialModel.trim().isEmpty
+            ? defaultDeepSeekModel
+            : _officialModel;
+      } else {
+        url.text = _compatUrl;
+        model.text = _compatModel;
+        if (_compatUrl.trim().isEmpty && _compatModel.trim().isEmpty) {
+          supportsVision = true;
+        }
+      }
+      keyInput.clear();
+      visible = false;
+      message = '';
+      messageIsError = false;
+    });
+  }
+
+  void _applyTemplate(AiCompatibleTemplate template) {
+    if (busy) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      final prevHost = Uri.tryParse(url.text.trim())?.host.toLowerCase();
+      final nextHost = Uri.tryParse(template.baseUrl)?.host.toLowerCase();
+      if (prevHost != nextHost) {
+        keyInput.clear();
+        visible = false;
+      }
+      url.text = template.baseUrl;
+      model.text = template.model;
+      _compatUrl = template.baseUrl;
+      _compatModel = template.model;
+      supportsVision = template.supportsVision;
+      message = '';
+      messageIsError = false;
+    });
   }
 
   Future<void> submit({
@@ -75,13 +164,23 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
       if (clear) {
         await ctrl.setAiConfig(null);
       } else {
+        final stored = ctrl.aiConfig;
+        final canReuseStoredKey =
+            stored != null &&
+            stored.provider == provider &&
+            (provider == AiProviderPreset.deepseekOfficial ||
+                Uri.tryParse(url.text.trim())?.host.toLowerCase() ==
+                    Uri.tryParse(stored.baseUrl)?.host.toLowerCase());
         final c = DeepSeekConfig(
           userId: owner!,
+          provider: provider,
           baseUrl: url.text,
           model: model.text,
           apiKey: keyInput.text.isEmpty
-              ? ctrl.aiConfig?.apiKey ?? ''
+              ? (canReuseStoredKey ? stored.apiKey : '')
               : keyInput.text,
+          supportsVision:
+              provider == AiProviderPreset.openaiCompatible && supportsVision,
         );
         if (test) {
           await ctrl.probeAi(c, token);
@@ -118,6 +217,16 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
       return const SizedBox.shrink();
     }
     final stored = ctrl.aiConfig;
+    final isOfficial = provider == AiProviderPreset.deepseekOfficial;
+    final canReuseStoredKey =
+        stored != null &&
+        stored.provider == provider &&
+        (isOfficial ||
+            Uri.tryParse(url.text.trim())?.host.toLowerCase() ==
+                Uri.tryParse(stored.baseUrl)?.host.toLowerCase());
+    final reuseKeyHint = canReuseStoredKey
+        ? maskApiKey(stored.apiKey)
+        : (isOfficial ? '输入 sk- 开头的 DeepSeek 密钥' : '输入对应平台的 API Key');
 
     return PopScope(
       canPop: !busy,
@@ -130,7 +239,7 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
               children: [
                 Expanded(
                   child: Text(
-                    'DeepSeek 本机 API Key',
+                    'AI 模型与本机 Key',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
@@ -144,173 +253,301 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
                 ),
               ],
             ),
-          const SizedBox(height: 6),
-          Text(
-            state.isDemo
-                ? '演示模式使用离线示例，无需真实密钥。'
-                : '密钥仅加密保存在本机，退出账号时清除。饮食描述与相关食物资料将直发 DeepSeek 官方。',
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.55,
-              color: tokens.inkSecondary,
-            ),
-          ),
-          if (ctrl.legacyAiKey) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: tokens.coralSoft,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                '旧密钥未绑定账号，请重新配置。',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.coral,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          BodyTraceLabeledField(
-            fieldKey: const ValueKey('deepseek_base_url'),
-            label: '官方 Base URL',
-            controller: url,
-            enabled: !busy,
-            hintText: officialDeepSeek,
-            textInputAction: TextInputAction.next,
-            fontSize: 13.5,
-          ),
-          const SizedBox(height: 12),
-          BodyTraceLabeledField(
-            fieldKey: const ValueKey('deepseek_api_key'),
-            label: 'API Key',
-            controller: keyInput,
-            enabled: !busy,
-            obscureText: !visible,
-            enableSuggestions: false,
-            autocorrect: false,
-            hintText: stored == null
-                ? '输入 sk- 开头的密钥'
-                : maskApiKey(stored.apiKey),
-            textInputAction: TextInputAction.next,
-            fontSize: 13.5,
-            suffixIcon: IconButton(
-              tooltip: visible ? '隐藏密钥' : '显示密钥',
-              onPressed: busy
-                  ? null
-                  : () => setState(() {
-                      visible = !visible;
-                      if (visible &&
-                          keyInput.text.isEmpty &&
-                          stored != null) {
-                        keyInput.text = stored.apiKey;
-                      }
-                    }),
-              icon: Icon(
-                visible
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined,
-                size: 19,
+            const SizedBox(height: 6),
+            Text(
+              state.isDemo
+                  ? '演示模式使用离线示例，无需真实密钥。'
+                  : isOfficial
+                  ? '密钥仅加密保存在本机，退出账号时清除。饮食描述与相关食物资料将直发 DeepSeek 官方。'
+                  : '密钥仅加密保存在本机，退出账号时清除。饮食描述与开启看图后的压缩餐照将直发你填写的 HTTPS 端点。',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.55,
                 color: tokens.inkSecondary,
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          BodyTraceLabeledField(
-            fieldKey: const ValueKey('deepseek_model'),
-            label: '模型名称',
-            controller: model,
-            enabled: !busy,
-            hintText: defaultDeepSeekModel,
-            textInputAction: TextInputAction.done,
-            fontSize: 13.5,
-          ),
-          const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
-              '网页搜索有结果按次计费，模型按 token 用量计费。',
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.5,
-                color: tokens.inkMuted,
-              ),
-            ),
-          ),
-          if (busy) ...[
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                minHeight: 4,
-                backgroundColor: tokens.pill,
-                valueColor: AlwaysStoppedAnimation<Color>(tokens.charcoal),
-              ),
-            ),
-          ],
-          if (message.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: messageIsError ? tokens.coralSoft : tokens.sageSoft,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                message,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.45,
-                  color: messageIsError ? tokens.coral : tokens.sage,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: busy ? null : () => submit(test: true, save: true),
-            child: const Text('测试并保存'),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              BodyTraceSoftChip(
-                label: '测试连接',
-                onTap: busy ? null : () => submit(test: true),
+            if (ctrl.legacyAiKey) ...[
+              const SizedBox(height: 10),
+              Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.coralSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '旧密钥未绑定账号，请重新配置。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.coral,
+                  ),
                 ),
               ),
-              BodyTraceSoftChip(
-                label: '仅保存',
-                onTap: busy ? null : () => submit(save: true),
+            ],
+            const SizedBox(height: 14),
+            Center(
+              child: AbsorbPointer(
+                absorbing: busy,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SegmentedPill<AiProviderPreset>(
+                    selected: provider,
+                    style: SegmentedPillStyle.darkActive,
+                    onChanged: _switchProvider,
+                    items: const [
+                      (AiProviderPreset.deepseekOfficial, 'DeepSeek 官方'),
+                      (AiProviderPreset.openaiCompatible, 'OpenAI 兼容'),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (!isOfficial) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final template in aiCompatibleTemplates)
+                    BodyTraceSoftChip(
+                      label: template.label,
+                      selected:
+                          url.text.trim() == template.baseUrl &&
+                          model.text.trim() == template.model,
+                      fontSize: 12,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
+                      ),
+                      onTap: busy ? null : () => _applyTemplate(template),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            BodyTraceLabeledField(
+              fieldKey: const ValueKey('deepseek_base_url'),
+              label: isOfficial ? '官方 Base URL' : 'HTTPS Base URL',
+              controller: url,
+              enabled: !busy,
+              hintText: isOfficial
+                  ? officialDeepSeek
+                  : 'https://api.openai.com/v1',
+              textInputAction: TextInputAction.next,
+              fontSize: 13.5,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            BodyTraceLabeledField(
+              fieldKey: const ValueKey('deepseek_api_key'),
+              label: 'API Key',
+              controller: keyInput,
+              enabled: !busy,
+              obscureText: !visible,
+              enableSuggestions: false,
+              autocorrect: false,
+              hintText: reuseKeyHint,
+              textInputAction: TextInputAction.next,
+              fontSize: 13.5,
+              suffixIcon: IconButton(
+                tooltip: visible ? '隐藏密钥' : '显示密钥',
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        visible = !visible;
+                        if (visible &&
+                            keyInput.text.isEmpty &&
+                            canReuseStoredKey) {
+                          keyInput.text = stored.apiKey;
+                        }
+                      }),
+                icon: Icon(
+                  visible
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 19,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            BodyTraceLabeledField(
+              fieldKey: const ValueKey('deepseek_model'),
+              label: '模型名称',
+              controller: model,
+              enabled: !busy,
+              hintText: isOfficial
+                  ? defaultDeepSeekModel
+                  : '如 qwen-vl-plus / gemini-2.5-flash / gpt-4o-mini',
+              textInputAction: TextInputAction.done,
+              fontSize: 13.5,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            if (isOfficial)
+              Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.pill,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '官方模式将强制开启联网核查营养标签（异常时自动降级），有结果按次计费，模型按 token 计费。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'DeepSeek 官方暂不支持识图；如需「拍照自动看图估卡」，可切换上方「OpenAI 兼容」配置视觉模型。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              GestureDetector(
+                onTap: busy
+                    ? null
+                    : () => setState(() => supportsVision = !supportsVision),
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.pill,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '支持拍照看图估卡（视觉）',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '开启后可将压缩餐照发给该模型识图估卡',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                height: 1.4,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Switch.adaptive(
+                        key: const ValueKey('ai_supports_vision_switch'),
+                        value: supportsVision,
+                        activeTrackColor: tokens.charcoal,
+                        onChanged: busy
+                            ? null
+                            : (v) => setState(() => supportsVision = v),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              if (stored != null)
+            if (busy) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  minHeight: 4,
+                  backgroundColor: tokens.pill,
+                  valueColor: AlwaysStoppedAnimation<Color>(tokens.charcoal),
+                ),
+              ),
+            ],
+            if (message.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: messageIsError ? tokens.coralSoft : tokens.sageSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  message,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.45,
+                    color: messageIsError ? tokens.coral : tokens.sage,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: busy ? null : () => submit(test: true, save: true),
+              child: const Text('测试并保存'),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
                 BodyTraceSoftChip(
-                  label: '清除本地密钥',
-                  backgroundColor: tokens.coralSoft,
-                  foregroundColor: tokens.coral,
-                  onTap: busy ? null : () => submit(clear: true),
+                  label: '测试连接',
+                  onTap: busy ? null : () => submit(test: true),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 8,
                   ),
                 ),
-            ],
-          ),
-        ],
-      ),
+                BodyTraceSoftChip(
+                  label: '仅保存',
+                  onTap: busy ? null : () => submit(save: true),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                ),
+                if (stored != null)
+                  BodyTraceSoftChip(
+                    label: '清除本地密钥',
+                    backgroundColor: tokens.coralSoft,
+                    foregroundColor: tokens.coral,
+                    onTap: busy ? null : () => submit(clear: true),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

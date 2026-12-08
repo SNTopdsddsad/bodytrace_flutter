@@ -379,17 +379,13 @@ class _AiDraftResultsViewState extends ConsumerState<AiDraftResultsView> {
                   children: [
                     if (state.isDemo)
                       _SourceBadge(
-                        label: '来源 · 本机模拟数据',
+                        label: chat.visionUsed
+                            ? '来源 · 本机演示（看图估卡）'
+                            : '来源 · 本机模拟数据',
                         backgroundColor: tokens.pill,
                         foregroundColor: tokens.inkSecondary,
                       )
-                    else if (chat.sources.isEmpty)
-                      _SourceBadge(
-                        label: '本次网页搜索无结果，按常识估算',
-                        backgroundColor: tokens.pill,
-                        foregroundColor: tokens.inkMuted,
-                      )
-                    else
+                    else if (chat.sources.isNotEmpty)
                       GestureDetector(
                         onTap: () =>
                             setState(() => _showSources = !_showSources),
@@ -399,6 +395,30 @@ class _AiDraftResultsViewState extends ConsumerState<AiDraftResultsView> {
                           backgroundColor: tokens.blueSoft,
                           foregroundColor: tokens.blue,
                         ),
+                      )
+                    else if (chat.searchWarning.isNotEmpty)
+                      _SourceBadge(
+                        label: chat.searchWarning,
+                        backgroundColor: tokens.honeySoft,
+                        foregroundColor: tokens.inkSecondary,
+                      )
+                    else if (chat.webSearchUsed)
+                      _SourceBadge(
+                        label: '本次网页搜索无结果，按模型与食物库估算',
+                        backgroundColor: tokens.pill,
+                        foregroundColor: tokens.inkMuted,
+                      )
+                    else if (chat.visionUsed)
+                      _SourceBadge(
+                        label: '看图估算 · 模型与食物库',
+                        backgroundColor: tokens.blueSoft,
+                        foregroundColor: tokens.blue,
+                      )
+                    else
+                      _SourceBadge(
+                        label: '模型与食物库估算',
+                        backgroundColor: tokens.pill,
+                        foregroundColor: tokens.inkSecondary,
                       ),
                   ],
                 ),
@@ -755,40 +775,46 @@ class _DraftCardState extends State<_DraftCard> {
               suffixText: 'g',
             ),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                BodyTraceSoftChip(
-                  label: expanded ? '收起每 100g 基准' : '调整每 100g 基准',
-                  fontSize: 12,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 7,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  BodyTraceSoftChip(
+                    label: expanded ? '收起每 100g 基准' : '调整每 100g 基准',
+                    fontSize: 12,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
+                    ),
+                    onTap: () => setState(() => expanded = !expanded),
                   ),
-                  onTap: () => setState(() => expanded = !expanded),
-                ),
-                const Spacer(),
-                if (!widget.future ||
-                    (d.personal == null && d.savedFood == null))
-                  FilledButton(
-                    onPressed: widget.busy || !d.validInput
-                        ? null
-                        : widget.commit,
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 9,
+                  if (!widget.future ||
+                      (d.personal == null && d.savedFood == null))
+                    FilledButton(
+                      onPressed: widget.busy || !d.validInput
+                          ? null
+                          : widget.commit,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 9,
+                        ),
+                        minimumSize: const Size(0, 36),
+                        textStyle: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      minimumSize: const Size(0, 36),
-                      textStyle: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                      child: Text(
+                        widget.future ? '仅存入食物库' : '记入${widget.meal.label}',
                       ),
                     ),
-                    child: Text(
-                      widget.future ? '仅存入食物库' : '记入${widget.meal.label}',
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
             Visibility(
               visible: expanded,

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:bodytrace_flutter/core/ai/deepseek_config.dart';
 import 'package:bodytrace_flutter/core/ai/deepseek_client.dart';
 import 'package:bodytrace_flutter/core/ai/nutrition_drafts.dart';
+import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
+import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/auth_models.dart';
 import 'package:bodytrace_flutter/core/models/meal_models.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
@@ -13,11 +15,14 @@ import 'package:bodytrace_flutter/features/capture/quick_capture_screen.dart';
 import 'package:bodytrace_flutter/features/foods/food_editor_sheet.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Delayed extends DeepSeekClient {
   final pending = <Completer<NutritionEstimate>>[];
+  final receivedImages = <Uint8List?>[];
+  final stageCallbacks = <void Function(AiStage)? >[];
   Completer<void>? probe;
 
   @override
@@ -35,28 +40,43 @@ class _Delayed extends DeepSeekClient {
     List<ReferenceFoodItem> references = const [],
     List<Map<String, String>> history = const [],
     String? brand,
+    Uint8List? imageBytes,
+    void Function(AiStage stage)? onStage,
   }) {
+    receivedImages.add(imageBytes);
+    stageCallbacks.add(onStage);
     final next = Completer<NutritionEstimate>();
     pending.add(next);
     return next.future;
   }
 
-  void finish(int index, String source, double calories) {
+  void finish(
+    int index,
+    String source,
+    double calories, {
+    bool visionUsed = false,
+    String? searchWarning,
+  }) {
     pending[index].complete(
-      NutritionEstimate([
-        NutritionDraft(
-          food: FoodCreatePayload(
-            name: source,
-            calories: calories,
-            protein: 3,
-            carbs: 5,
-            fat: 1,
-            servingGrams: 250,
+      NutritionEstimate(
+        [
+          NutritionDraft(
+            food: FoodCreatePayload(
+              name: source,
+              calories: calories,
+              protein: 3,
+              carbs: 5,
+              fat: 1,
+              servingGrams: 250,
+            ),
+            grams: 250,
+            assumption: source,
           ),
-          grams: 250,
-          assumption: source,
-        ),
-      ]),
+        ],
+        reply: '已生成估算草稿',
+        visionUsed: visionUsed,
+        searchWarning: searchWarning,
+      ),
     );
   }
 }
@@ -64,6 +84,13 @@ class _Delayed extends DeepSeekClient {
 class _TrackingApi extends BodyTraceApiClient {
   _TrackingApi() : super(baseUrl: 'https://example.test');
   final referenceQueries = <String>[];
+
+  @override
+  Future<dynamic> getCancellable(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) => get(path, queryParameters: queryParameters);
 
   @override
   Future<dynamic> get(
@@ -92,6 +119,8 @@ class _Session extends BodyTraceController {
   _Session({DeepSeekClient? client, BodyTraceApiClient? api, bool demo = false})
     : super(
         secureStore: MemoryKeyValueStore(),
+        snapshotCache: LocalSnapshotCache.memory(),
+        stickerCache: StickerCacheStore.memory(),
         autoBootstrap: false,
         aiClient: client,
         apiClient: api,
@@ -149,7 +178,7 @@ void main() {
   testWidgets('配置引导、地址校验、软键盘下保存与清除', (t) async {
     final ctrl = _Session();
     await open(t, ctrl, const QuickCaptureScreen(openAi: true));
-    await tap(t, find.text('配置 DeepSeek Key 开启估算'));
+    await tap(t, find.text('配置 AI 模型与 Key 开启估算'));
     t.view.viewInsets = const FakeViewPadding(bottom: 300);
     await t.pump();
     await t.enterText(field('官方 Base URL'), 'http://localhost');
@@ -157,15 +186,17 @@ void main() {
     await tap(t, find.text('仅保存'));
     expect(find.textContaining('请输入 DeepSeek 官方'), findsOneWidget);
     await t.enterText(field('官方 Base URL'), officialDeepSeek);
+    await t.enterText(field('模型名称'), 'deepseek-chat');
     await tap(t, find.text('仅保存'));
     expect(ctrl.aiConfig?.userId, 'owner');
+    expect(ctrl.aiConfig?.model, 'deepseek-chat');
     expect(t.takeException(), isNull);
     t.view.resetViewInsets();
     await t.pumpAndSettle();
     await tap(t, find.text('设置'));
     expect(t.widget<TextField>(field('API Key')).controller!.text, isEmpty);
     await tap(t, find.text('清除本地密钥'));
-    expect(find.text('配置 DeepSeek Key 开启估算'), findsOneWidget);
+    expect(find.text('配置 AI 模型与 Key 开启估算'), findsOneWidget);
   });
   testWidgets('离线估算、跨分段保留、修订份量和批量记餐', (t) async {
     final ctrl = _Session(demo: true);
@@ -246,7 +277,7 @@ void main() {
   });
   testWidgets('帮填乱序响应、换名与手改营养字段', (t) async {
     final adapter = _Delayed();
-    final ctrl = _Session(client: adapter);
+    final ctrl = _Session(client: adapter, api: _TrackingApi());
     await ctrl.setAiConfig(
       DeepSeekConfig(userId: 'owner', apiKey: 'widget-only-value'),
     );
@@ -384,13 +415,13 @@ void main() {
     );
 
     // 1. DeepSeek 探测忙态阻止返回关闭
-    await tap(t, find.text('配置 DeepSeek Key 开启估算'));
+    await tap(t, find.text('配置 AI 模型与 Key 开启估算'));
     await t.enterText(field('API Key'), 'sk-test-key');
     await t.tap(find.text('测试连接'));
     await t.pump();
     await t.binding.handlePopRoute();
     await t.pump();
-    expect(find.text('DeepSeek 本机 API Key'), findsOneWidget);
+    expect(find.text('AI 模型与本机 Key'), findsOneWidget);
     adapter.probe!.complete();
     await t.pumpAndSettle();
     await tap(t, find.byTooltip('关闭').last);
@@ -441,6 +472,192 @@ void main() {
     expect(afterBreakfast.length, beforeBreakfast + 1);
     expect(afterBreakfast.last.name, '自制杂粮饼');
     expect(afterBreakfast.last.protein, 0);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('OpenAI 兼容视觉预设一键填充、跨平台不复用旧密钥、支持保存看图配置', (t) async {
+    final ctrl = _Session();
+    await ctrl.setAiConfig(
+      DeepSeekConfig(
+        userId: 'owner',
+        apiKey: 'sk-deepseek-secret',
+        model: 'deepseek-chat',
+      ),
+    );
+    await open(t, ctrl, const QuickCaptureScreen(openAi: true));
+    expect(find.text('deepseek-chat'), findsOneWidget);
+
+    await tap(t, find.text('设置'));
+    // Unmasking stored DeepSeek key and switching provider must clear the input box.
+    await tap(t, find.byTooltip('显示密钥'));
+    expect(
+      t.widget<TextField>(field('API Key')).controller!.text,
+      'sk-deepseek-secret',
+    );
+    await tap(t, find.text('OpenAI 兼容'));
+    expect(t.widget<TextField>(field('API Key')).controller!.text, isEmpty);
+    await tap(t, find.text('通义千问'));
+    await t.enterText(field('API Key'), 'sk-qwen-temp');
+    // Switching to another template with a different host must clear the typed key too.
+    await tap(t, find.text('OpenRouter'));
+    expect(t.widget<TextField>(field('API Key')).controller!.text, isEmpty);
+    await tap(t, find.text('通义千问'));
+    expect(
+      t.widget<TextField>(field('HTTPS Base URL')).controller!.text,
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(
+      t.widget<TextField>(field('模型名称')).controller!.text,
+      'qwen-vl-plus',
+    );
+    // Switching from DeepSeek to OpenAI compatible must NOT reuse DeepSeek key.
+    await tap(t, find.text('仅保存'));
+    expect(find.text('请填写有效的 API Key。'), findsOneWidget);
+
+    await t.enterText(field('API Key'), 'sk-qwen-vision');
+    await tap(t, find.text('仅保存'));
+    expect(ctrl.aiConfig?.provider, AiProviderPreset.openaiCompatible);
+    expect(ctrl.aiConfig?.model, 'qwen-vl-plus');
+    expect(ctrl.aiConfig?.supportsVision, isTrue);
+    expect(find.text('qwen-vl-plus · 视觉'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('拍照预览点「贴入并 AI 估卡」无缝切入输入台并自动看图估卡（演示模式）', (t) async {
+    final ctrl = _Session(demo: true);
+    await open(
+      t,
+      ctrl,
+      const QuickCaptureScreen(
+        initialMode: CaptureMode.camera,
+        initialMealType: MealType.lunch,
+      ),
+    );
+    await tap(t, find.byTooltip('拍照'));
+    expect(find.text('重拍'), findsOneWidget);
+    expect(find.text('贴进午餐'), findsOneWidget);
+    expect(find.text('贴入并 AI 估卡'), findsOneWidget);
+
+    await tap(t, find.text('贴入并 AI 估卡'));
+    await t.pump(const Duration(milliseconds: 220));
+    await t.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('capture_reference_photo_strip')),
+      findsOneWidget,
+    );
+    expect(find.text('已贴进午餐'), findsOneWidget);
+    expect(find.text('冰拿铁咖啡'), findsOneWidget);
+    expect(find.text('来源 · 本机演示（看图估卡）'), findsOneWidget);
+    expect(ctrl.ai.visionUsed, isTrue);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('纯文本 DeepSeek 带餐照仅作参照并引导切视觉模型；视觉模型自动估卡并实时更新 AiStage', (
+    t,
+  ) async {
+    final photo = Uint8List.sublistView(
+      await rootBundle.load('assets/demo_photos/coffee.jpg'),
+    );
+    final sticker = Uint8List.sublistView(
+      await rootBundle.load('assets/demo_photos/coffee_sticker.png'),
+    );
+    final adapter = _Delayed();
+    final ctrl = _Session(client: adapter, api: _TrackingApi());
+    await ctrl.setAiConfig(
+      DeepSeekConfig(
+        userId: 'owner',
+        apiKey: 'sk-ds',
+        model: 'deepseek-chat',
+      ),
+    );
+    await open(
+      t,
+      ctrl,
+      QuickCaptureScreen(
+        initialMealType: MealType.lunch,
+        openAi: true,
+        referencePhotoBytes: photo,
+        referenceStickerBytes: sticker,
+        autoEstimatePhoto: true,
+        photoSavedBanner: '已贴进午餐',
+      ),
+    );
+    expect(adapter.pending, isEmpty);
+    expect(find.textContaining('DeepSeek 官方暂不支持识图'), findsOneWidget);
+    expect(find.text('切换视觉模型'), findsOneWidget);
+
+    // Tapping 「切换视觉模型」 opens config sheet directly on OpenAI 兼容 tab.
+    await tap(t, find.text('切换视觉模型'));
+    expect(find.text('通义千问'), findsOneWidget);
+    await tap(t, find.text('Gemini'));
+    await t.enterText(field('API Key'), 'sk-gemini');
+    await tap(t, find.text('仅保存'));
+
+    // Now the strip unlocks one-tap 「看图估卡」 and shows live AiStage progress.
+    expect(find.text('看图估卡'), findsOneWidget);
+    await t.tap(find.text('看图估卡'));
+    await t.pump();
+    expect(adapter.pending, hasLength(1));
+    expect(adapter.receivedImages.single, photo);
+    adapter.stageCallbacks.single?.call(AiStage.estimating);
+    await t.pump();
+    expect(find.text('正在看图估算营养…'), findsOneWidget);
+
+    adapter.finish(
+      0,
+      '冰拿铁',
+      48,
+      visionUsed: true,
+      searchWarning: searchFallbackWarning,
+    );
+    await t.pumpAndSettle();
+    expect(ctrl.ai.drafts.single.food.name, '冰拿铁');
+    expect(find.text('冰拿铁'), findsAtLeastNWidgets(1));
+    expect(find.text(searchFallbackWarning), findsOneWidget);
+    expect(find.text('重新看图估卡'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('360×800 窄屏 1.3x 字体下相机预览、看图输入台与 AI 配置页无溢出', (t) async {
+    final ctrl = _Session(demo: true);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(360, 800);
+    addTearDown(t.view.reset);
+    final scope = ProviderContainer(
+      overrides: [bodyTraceControllerProvider.overrideWith((_) => ctrl)],
+    );
+    addTearDown(scope.dispose);
+
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: const QuickCaptureScreen(
+            initialMode: CaptureMode.camera,
+            initialMealType: MealType.lunch,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await tap(t, find.byTooltip('拍照'));
+    expect(t.takeException(), isNull);
+
+    await tap(t, find.text('贴入并 AI 估卡'));
+    await t.pump(const Duration(milliseconds: 220));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+
+    await tap(t, find.text('设置'));
+    await tap(t, find.text('OpenAI 兼容'));
     expect(t.takeException(), isNull);
   });
 }

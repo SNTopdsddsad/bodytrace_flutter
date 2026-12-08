@@ -172,7 +172,10 @@ class MealReuseHorizontalStrip extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         SizedBox(
-          height: 82,
+          height: (MediaQuery.textScalerOf(context).scale(62) + 22).clamp(
+            82.0,
+            132.0,
+          ),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             clipBehavior: Clip.none,
