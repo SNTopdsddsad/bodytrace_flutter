@@ -159,6 +159,7 @@ extension MealCopyActions on BodyTraceController {
           summaryChecked: true,
         ),
       );
+      unawaited(_persistSnapshot(summaryOverride: summary));
     } catch (_) {
       if (_currentDay(session, day)) rethrow;
     } finally {

@@ -296,6 +296,7 @@ extension MeasurementActions on BodyTraceController {
         measurementRangeBusy: false,
         today: fresh.today.isNotEmpty ? fresh.today : _data.today,
       );
+      unawaited(_persistSnapshot());
     } catch (_) {
       if (_currentSession(session) && load == _measurementRangeLoad) {
         _data = _data.copyWith(
@@ -516,6 +517,7 @@ extension MeasurementActions on BodyTraceController {
         profile: nextProfile,
         today: fresh.today.isNotEmpty ? fresh.today : _data.today,
       );
+      unawaited(_persistSnapshot());
     } catch (_) {
       if (_currentSession(session)) {
         _emitMeasurementNotice(failureNotice);
@@ -696,6 +698,7 @@ extension MeasurementActions on BodyTraceController {
           return;
         }
         _data = _data.copyWith(measurements: fresh, profile: nextProfile);
+        unawaited(_persistSnapshot());
       } catch (_) {
         // Optimistic deletion succeeded on server; refresh will reconcile next.
       }

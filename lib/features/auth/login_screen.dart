@@ -130,6 +130,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _retrySavedSession() async {
+    HapticFeedback.lightImpact();
+    setState(() => _localError = null);
+    try {
+      await _syncServerUrl();
+      if (!mounted) return;
+      await ref.read(bodyTraceControllerProvider.notifier).reconnectSession();
+    } on ApiException catch (error) {
+      if (mounted) setState(() => _localError = error.message);
+    } catch (error) {
+      if (mounted) setState(() => _localError = error.toString());
+    }
+  }
+
   Future<void> _restoreDefaultServer() async {
     _serverCtrl.text = AppConfig.defaultBaseUrl();
     try {
@@ -152,7 +166,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
-    final errorText = _localError ?? state.errorMessage;
+    final errorText = _localError ?? (state.hasSavedSession ? null : state.errorMessage);
 
     return AmbientScaffold(
       wash: AmbientWash.green,
@@ -186,6 +200,78 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   style: TextStyle(fontSize: 13, color: tokens.inkSecondary),
                 ),
                 const SizedBox(height: 22),
+                if (state.hasSavedSession) ...[
+                  AiryCard(
+                    key: const Key('saved-session-reconnect-card'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: tokens.honeySoft,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.cloud_off_rounded,
+                                size: 18,
+                                color: tokens.peach,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '检测到上次登录会话',
+                                    style: TextStyle(
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.inkPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    state.errorMessage ??
+                                        '恢复网络后可直接重试连接，无需重新收短信',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: tokens.inkSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton(
+                          onPressed: state.busy ? null : _retrySavedSession,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: tokens.charcoal,
+                            foregroundColor: tokens.inkOnDark,
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                          child: Text(
+                            state.busy ? '正在重试连接...' : '点击重试连接',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 SegmentedPill<_LoginTab>(
                   selected: _tab,
                   onChanged: (next) => setState(() {

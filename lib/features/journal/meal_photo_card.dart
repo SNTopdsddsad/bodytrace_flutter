@@ -442,9 +442,10 @@ class _StoredPhoto extends ConsumerWidget {
     final bytes = ref.watch(
       bodyTraceControllerProvider.select((s) => s.demoPhotoBytes[photo.id]),
     );
-    final ImageProvider original = bytes != null
+    final remoteUrl = (thumbnail ? photo.thumbUrl : photo.url).trim();
+    final ImageProvider? original = bytes != null
         ? MemoryImage(bytes)
-        : NetworkImage(thumbnail ? photo.thumbUrl : photo.url);
+        : (remoteUrl.isNotEmpty ? NetworkImage(remoteUrl) : null);
     if (!sticker) {
       return MealPhotoImage(original: original, stickerMode: false);
     }

@@ -578,6 +578,7 @@ extension MealPhotoActions on BodyTraceController {
           _dateEpoch == day &&
           revision == _mealWriteRevision) {
         _data = _data.copyWith(summary: summary);
+        unawaited(_persistSnapshot(summaryOverride: summary));
       }
     } catch (_) {
       if (_runningPhoto(slot, token) && _dateEpoch == day) {

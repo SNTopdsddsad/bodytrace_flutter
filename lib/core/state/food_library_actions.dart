@@ -18,6 +18,7 @@ extension FoodLibraryActions on BodyTraceController {
           ? lists[1].take(12).toList()
           : _data.recentFoods,
     );
+    unawaited(_persistSnapshot());
   }
 
   Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {
@@ -59,6 +60,7 @@ extension FoodLibraryActions on BodyTraceController {
         for (final item in _data.recentFoods) item.id == food.id ? food : item,
       ],
     );
+    unawaited(_persistSnapshot());
   }
 
   Future<FoodItem> _createLibraryFood(
@@ -113,7 +115,11 @@ extension FoodLibraryActions on BodyTraceController {
       foods: _data.foods.where((item) => item.id != id).toList(),
       recentFoods: _data.recentFoods.where((item) => item.id != id).toList(),
     );
-    if (_data.isDemo) await loadRecentMeals();
+    if (_data.isDemo) {
+      await loadRecentMeals();
+    } else {
+      unawaited(_persistSnapshot());
+    }
   });
 
   void _checkMealPortion(double grams) {

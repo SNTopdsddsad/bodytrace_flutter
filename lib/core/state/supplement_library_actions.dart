@@ -143,7 +143,10 @@ extension SupplementLibraryActions on BodyTraceController {
       }
       try {
         final fresh = await _repo.getSupplements(date);
-        if (_currentDay(epoch, day)) _data = _data.copyWith(supplements: fresh);
+        if (_currentDay(epoch, day)) {
+          _data = _data.copyWith(supplements: fresh);
+          unawaited(_persistSnapshot(supplementsOverride: fresh));
+        }
       } on ApiException {
         if (_currentDay(epoch, day)) {
           _data = _data.copyWith(errorMessage: '补剂修改已保存，面板刷新失败，请下拉刷新。');

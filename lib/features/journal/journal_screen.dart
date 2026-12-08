@@ -495,6 +495,36 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 child: CircularProgressIndicator(semanticsLabel: '正在加载日记'),
               ),
             ),
+          if (summary == null && !state.busy && state.isOfflineCached)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: AiryCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isToday
+                          ? '今日暂无离线缓存'
+                          : '${BizDate.displayMonthDay(selectedDate)}暂无离线缓存',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '可点击上方日期条回看近期已同步记录，或恢复网络后点击顶部「重试连接」。',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (state.uncertainMealCopy != null) const UncertainCopyBanner(),
           if (summary == null)
             for (final group in groups) ...[

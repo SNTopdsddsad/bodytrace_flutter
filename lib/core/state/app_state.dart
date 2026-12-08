@@ -7,6 +7,7 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../cache/local_snapshot_cache.dart';
 import '../config/app_config.dart';
 import '../ai/deepseek_config.dart';
 import '../ai/deepseek_client.dart';
@@ -15,7 +16,7 @@ import '../domain/reference_food_helper.dart';
 import '../domain/supplement_helper.dart';
 import '../domain/workout_helper.dart';
 import '../models/workout_models.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import '../models/trend_models.dart';
 import '../media/sticker_cache_store.dart';
 import '../models/auth_models.dart';
@@ -51,6 +52,19 @@ enum AppSessionMode {
   signedOut,
   demo,
   live,
+}
+
+/// Lightweight one-shot feedback for offline cache fallbacks and reconnect attempts.
+class OfflineNotice {
+  const OfflineNotice({
+    required this.id,
+    required this.message,
+    this.isError = false,
+  });
+
+  final int id;
+  final String message;
+  final bool isError;
 }
 
 /// Unified client state across all 4 tabs, supporting both Live BodyTrace API
@@ -95,6 +109,9 @@ class BodyTraceState {
     this.photoGeneration = 0,
     this.photoClearing = false,
     this.demoPhotoBytes = const {},
+    this.isOfflineCached = false,
+    this.hasSavedSession = false,
+    this.offlineNotice,
     this.errorMessage,
   });
 
@@ -136,6 +153,9 @@ class BodyTraceState {
   final int photoGeneration;
   final bool photoClearing;
   final Map<String, Uint8List> demoPhotoBytes;
+  final bool isOfflineCached;
+  final bool hasSavedSession;
+  final OfflineNotice? offlineNotice;
 
   List<PendingMealPhoto> pendingPhotosFor(String date, MealType type) =>
       pendingPhotos.where((p) => p.slot.date == date && p.slot.mealType == type).toList();
@@ -190,6 +210,9 @@ class BodyTraceState {
     int? photoGeneration,
     bool? photoClearing,
     Map<String, Uint8List>? demoPhotoBytes,
+    bool? isOfflineCached,
+    bool? hasSavedSession,
+    Object? offlineNotice = _unset,
     Object? errorMessage = _unset,
   }) {
     return BodyTraceState(
@@ -248,6 +271,11 @@ class BodyTraceState {
       photoGeneration: photoGeneration ?? this.photoGeneration,
       photoClearing: photoClearing ?? this.photoClearing,
       demoPhotoBytes: demoPhotoBytes ?? this.demoPhotoBytes,
+      isOfflineCached: isOfflineCached ?? this.isOfflineCached,
+      hasSavedSession: hasSavedSession ?? this.hasSavedSession,
+      offlineNotice: identical(offlineNotice, _unset)
+          ? this.offlineNotice
+          : offlineNotice as OfflineNotice?,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,
@@ -261,10 +289,18 @@ final secureStoreProvider = Provider<SecureKeyValueStore>(
   (ref) => FlutterSecureKeyValueStore(),
 );
 
+final localSnapshotCacheProvider = Provider<LocalSnapshotCache>(
+  (ref) => LocalSnapshotCache(),
+);
+
 final bodyTraceControllerProvider =
     StateNotifierProvider<BodyTraceController, BodyTraceState>((ref) {
   final store = ref.watch(secureStoreProvider);
-  return BodyTraceController(secureStore: store);
+  final snapshotCache = ref.watch(localSnapshotCacheProvider);
+  return BodyTraceController(
+    secureStore: store,
+    snapshotCache: snapshotCache,
+  );
 });
 
 class BodyTraceController extends StateNotifier<BodyTraceState> {
@@ -274,9 +310,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     BodyTraceApiClient? apiClient,
     DeepSeekClient? aiClient,
     StickerCacheStore? stickerCache,
+    LocalSnapshotCache? snapshotCache,
     this.mealDeleteUndoWindow = const Duration(milliseconds: 4500),
     bool autoBootstrap = true,
   })  : _stickerCache = stickerCache ?? StickerCacheStore(),
+        _snapshotCache = snapshotCache ?? LocalSnapshotCache(),
         _uuid = const Uuid(),
         super(
           BodyTraceState(
@@ -305,6 +343,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   AiConversation _conversation = AiConversation();
   bool _legacyAiKey = false;
   final StickerCacheStore _stickerCache;
+  final LocalSnapshotCache _snapshotCache;
+  AccountSnapshot? _snapshot;
+  Future<void> _snapshotQueue = Future.value();
+  int _offlineNoticeId = 0;
+  int _verifySeq = 0;
+  bool _reconnecting = false;
   final Duration mealDeleteUndoWindow;
   Timer? _pendingMealDeleteTimer;
   PendingMealDeletion? _pendingMealDelete;
@@ -376,20 +420,152 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     return result;
   }
 
-  void _resetSession({String? baseUrl, String? message}) {
+  Future<T> _queueSnapshot<T>(Future<T> Function() operation) {
+    final result = _snapshotQueue.then((_) => operation());
+    _snapshotQueue = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  @visibleForTesting
+  Future<void> flushSnapshotQueueForTest() => _snapshotQueue;
+
+  void _emitOfflineNotice(String message, {bool isError = false}) {
+    if (!mounted) return;
+    state = state.copyWith(
+      offlineNotice: OfflineNotice(
+        id: ++_offlineNoticeId,
+        message: message,
+        isError: isError,
+      ),
+    );
+  }
+
+  void _updateMemorySnapshotDay({
+    DailySummary? summary,
+    SupplementDashboard? supplements,
+  }) {
+    final current = _snapshot;
+    if (current == null || state.mode != AppSessionMode.live) return;
+    final user = state.user;
+    if (user == null ||
+        current.user.id != user.id ||
+        current.origin != normalizeSnapshotOrigin(state.baseUrl)) {
+      return;
+    }
+    final nextSummaries = Map<String, DailySummary>.of(current.summariesByDate);
+    if (summary != null && summary.date.isNotEmpty) {
+      nextSummaries[summary.date] = AccountSnapshot.stripSummaryPhotoUrls(
+        summary,
+      );
+    }
+    final nextSupplements = Map<String, SupplementDashboard>.of(
+      current.supplementsByDate,
+    );
+    if (supplements != null && supplements.date.isNotEmpty) {
+      nextSupplements[supplements.date] = supplements;
+    }
+    _snapshot = current.copyWith(
+      today: state.today,
+      summariesByDate: nextSummaries,
+      supplementsByDate: nextSupplements,
+    );
+  }
+
+  Future<void> _persistSnapshot({
+    DailySummary? summaryOverride,
+    SupplementDashboard? supplementsOverride,
+  }) async {
+    if (!mounted ||
+        state.mode != AppSessionMode.live ||
+        state.isOfflineCached ||
+        _clearingRecords ||
+        _pendingMealDelete != null ||
+        _pendingMeasurementDelete != null) {
+      return;
+    }
+    final user = state.user;
+    if (user == null || user.id.trim().isEmpty) return;
+    final epoch = _sessionEpoch;
+    final origin = normalizeSnapshotOrigin(state.baseUrl);
+    final previous =
+        (_snapshot != null &&
+            _snapshot!.origin == origin &&
+            _snapshot!.user.id == user.id)
+        ? _snapshot
+        : null;
+
+    final nextSummaries = Map<String, DailySummary>.of(
+      previous?.summariesByDate ?? const {},
+    );
+    final summary = summaryOverride ?? state.summary;
+    if (summary != null && summary.date.isNotEmpty) {
+      nextSummaries[summary.date] = AccountSnapshot.stripSummaryPhotoUrls(
+        summary,
+      );
+    }
+
+    final nextSupplements = Map<String, SupplementDashboard>.of(
+      previous?.supplementsByDate ?? const {},
+    );
+    final supplements = supplementsOverride ?? state.supplements;
+    if (supplements != null && supplements.date.isNotEmpty) {
+      nextSupplements[supplements.date] = supplements;
+    }
+
+    final nextSnapshot = AccountSnapshot(
+      origin: origin,
+      user: user,
+      today: state.today,
+      savedAtUtc: DateTime.now().toUtc().toIso8601String(),
+      summariesByDate: nextSummaries,
+      supplementsByDate: nextSupplements,
+      goals: state.goals,
+      profile: state.profile,
+      measurements: state.measurements ?? previous?.measurements,
+      foods: state.foodsLoaded ? state.foods : (previous?.foods ?? state.foods),
+      recentFoods: state.foodsLoaded || state.recentFoods.isNotEmpty
+          ? state.recentFoods
+          : (previous?.recentFoods ?? const []),
+      foodsLoaded: state.foodsLoaded || (previous?.foodsLoaded ?? false),
+    );
+    _snapshot = nextSnapshot;
+
+    await _queueSnapshot(() async {
+      if (!_currentSession(epoch)) return;
+      await _snapshotCache.write(origin, user.id, nextSnapshot);
+    }).catchError((Object _) {});
+  }
+
+  void _resetSession({
+    String? baseUrl,
+    String? message,
+    bool hasSavedSession = false,
+    bool clearSnapshots = true,
+  }) {
     _cancelPendingMealDeleteLocal();
     _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
     _endPhotoSession();
     _sessionEpoch++;
+    _verifySeq++;
     _demoDays.clear();
     _demoIntakes.clear();
     _demoMeasurements.clear();
     _clearingRecords = false;
+    _reconnecting = false;
     _resetSupplementWrites();
     _resetWorkoutSession();
     _api.setBearerToken(null);
     DebugLogStore.instance.clear();
+    _snapshot = null;
+    if (clearSnapshots) {
+      unawaited(
+        _queueSnapshot(() => _snapshotCache.clearAll()).catchError((Object _) {}),
+      );
+    }
     final today = BizDate.today();
     state = BodyTraceState(
       mode: AppSessionMode.signedOut,
@@ -397,12 +573,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       baseUrl: baseUrl ?? state.baseUrl,
       today: today,
       selectedDate: today,
+      hasSavedSession: hasSavedSession,
+      isOfflineCached: false,
       errorMessage: message,
     );
   }
 
   Future<void> bootstrap() async {
-    var session = _sessionEpoch;
+    final session = _sessionEpoch;
     _prefs ??= await AppPreferences.create();
     if (!_currentSession(session)) return;
     final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
@@ -431,43 +609,183 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         await _deleteSessionKeys();
         await _prefs!.remove(StorageKeys.apiBaseUrl);
       });
+      await _snapshotQueue;
       return;
     }
     if (token == null || token.trim().isEmpty) {
-      state = state.copyWith(mode: AppSessionMode.signedOut);
+      _snapshot = null;
+      state = state.copyWith(
+        mode: AppSessionMode.signedOut,
+        busy: false,
+        hasSavedSession: false,
+        isOfflineCached: false,
+      );
       return;
     }
 
     _api.setBearerToken(token);
+    final origin = normalizeSnapshotOrigin(baseUrl);
+    final cached = await _queueSnapshot(
+      () => _snapshotCache.readLatestForOrigin(origin),
+    ).catchError((Object _) => null);
+    if (!_currentSession(session)) return;
+
+    final hasCachedSnapshot = cached != null;
+    if (hasCachedSnapshot) {
+      final pending = await _recoverPendingMealPhotos(baseUrl, cached.user.id);
+      if (!_currentSession(session)) return;
+      _snapshot = cached;
+      state = state.copyWith(
+        mode: AppSessionMode.live,
+        user: cached.user,
+        summary: cached.summaryFor(today),
+        measurements: cached.measurements,
+        supplements: cached.supplementsFor(today),
+        goals: cached.goals,
+        profile: cached.profile,
+        foods: cached.foods,
+        recentFoods: cached.recentFoods,
+        foodsLoaded: cached.foodsLoaded,
+        pendingPhotos: pending,
+        isOfflineCached: true,
+        hasSavedSession: false,
+        busy: false,
+        errorMessage: null,
+      );
+    }
+
+    await _verifySessionAndSync(
+      token: token,
+      baseUrl: baseUrl,
+      session: session,
+      hadSnapshot: hasCachedSnapshot,
+      emitOfflineFailureNotice: false,
+    );
+  }
+
+  Future<bool> _verifySessionAndSync({
+    required String token,
+    required String baseUrl,
+    required int session,
+    required bool hadSnapshot,
+    required bool emitOfflineFailureNotice,
+  }) async {
+    var activeVerify = ++_verifySeq;
+    var activeSession = session;
+    var canKeepOfflineSnapshot = hadSnapshot;
+    bool isCurrentVerify() =>
+        _currentSession(activeSession) && activeVerify == _verifySeq;
+
+    _api.setBearerToken(token);
     try {
       final user = await _authRepo.getSession();
-      if (!_currentSession(session)) return;
+      if (!isCurrentVerify()) return false;
       if (user == null) {
         _resetSession();
         await _changeAuthStorage(_deleteSessionKeys);
-        return;
+        await _snapshotQueue;
+        return false;
       }
       if (state.user != null && state.user!.id != user.id) {
         _resetSession(baseUrl: baseUrl);
-        session = _sessionEpoch;
+        activeSession = _sessionEpoch;
+        activeVerify = _verifySeq;
+        canKeepOfflineSnapshot = false;
+        await _snapshotQueue;
+        if (!isCurrentVerify()) return false;
         _api.setBearerToken(token);
       }
       final pending = await _recoverPendingMealPhotos(baseUrl, user.id);
-      if (!_currentSession(session)) return;
-      await _restoreAiConfig(user.id, session);
-      if (!_currentSession(session)) return;
-      state = state.copyWith(mode: AppSessionMode.live, user: user, pendingPhotos: pending, deepSeekKeyConfigured: _aiConfig != null);
-      await refreshAll();
+      if (!isCurrentVerify()) return false;
+      await _restoreAiConfig(user.id, activeSession);
+      if (!isCurrentVerify()) return false;
+      state = state.copyWith(
+        mode: AppSessionMode.live,
+        user: user,
+        pendingPhotos: pending,
+        deepSeekKeyConfigured: _aiConfig != null,
+        hasSavedSession: false,
+        errorMessage: null,
+      );
+      final synced = await _refreshAllInternal(
+        suppressErrorOnOfflineCache: state.isOfflineCached,
+      );
+      if (!isCurrentVerify()) return false;
+      if (!synced && emitOfflineFailureNotice) {
+        _emitOfflineNotice('暂未连上服务器，已继续展示上次同步内容。');
+      }
+      return synced;
     } catch (error) {
-      if (_currentSession(session) && error is ApiException && error.isUnauthorized) {
+      if (!isCurrentVerify()) return false;
+      if (error is ApiException && error.isUnauthorized) {
         _resetSession(message: '会话已过期，请重新登录。');
         await _changeAuthStorage(_deleteSessionKeys);
-        return;
+        await _snapshotQueue;
+        return false;
       }
-      // Keep token on transient network failure and let user reconnect or preview.
-      if (_currentSession(session)) {
-        _resetSession(message: '暂未连上服务器，可重新登录或先进入本地演示预览。');
+      // Keep token and cached snapshot on transient network/server errors.
+      if (canKeepOfflineSnapshot ||
+          (state.mode == AppSessionMode.live && state.isOfflineCached)) {
+        state = state.copyWith(
+          busy: false,
+          isOfflineCached: true,
+          hasSavedSession: false,
+        );
+        if (emitOfflineFailureNotice) {
+          _emitOfflineNotice('暂未连上服务器，已继续展示上次同步内容。');
+        }
+        return false;
       }
+      _resetSession(
+        baseUrl: baseUrl,
+        message: '暂未连上服务器，请检查网络后重试连接。',
+        hasSavedSession: true,
+        clearSnapshots: false,
+      );
+      return false;
+    }
+  }
+
+  /// Retries connecting an offline-cached session or a saved signed-out token.
+  Future<bool> reconnectSession() async {
+    if (_reconnecting) return false;
+    if (state.mode == AppSessionMode.signedOut) {
+      if (!state.hasSavedSession) return false;
+      _reconnecting = true;
+      state = state.copyWith(busy: true, errorMessage: null);
+      try {
+        await bootstrap();
+        return state.mode == AppSessionMode.live && !state.isOfflineCached;
+      } finally {
+        _reconnecting = false;
+      }
+    }
+    if (state.mode != AppSessionMode.live) return false;
+    if (!state.isOfflineCached) {
+      await refreshAll();
+      return state.errorMessage == null;
+    }
+    final session = _sessionEpoch;
+    final token = await _secureStore.read(StorageKeys.authToken);
+    if (!_currentSession(session)) return false;
+    if (token == null || token.trim().isEmpty) {
+      _resetSession(message: '会话已过期，请重新登录。');
+      await _changeAuthStorage(_deleteSessionKeys);
+      await _snapshotQueue;
+      return false;
+    }
+    _reconnecting = true;
+    state = state.copyWith(busy: true, errorMessage: null);
+    try {
+      return await _verifySessionAndSync(
+        token: token,
+        baseUrl: state.baseUrl,
+        session: session,
+        hadSnapshot: true,
+        emitOfflineFailureNotice: true,
+      );
+    } finally {
+      _reconnecting = false;
     }
   }
 
@@ -475,6 +793,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (state.mode != AppSessionMode.live) return;
     _resetSession(message: '会话已过期，请重新登录。');
     await _changeAuthStorage(_deleteSessionKeys);
+    await _snapshotQueue;
   }
 
   Future<void> updateBaseUrl(String rawUrl) async {
@@ -495,6 +814,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       _prefs ??= await AppPreferences.create();
       await _prefs!.setString(StorageKeys.apiBaseUrl, normalized);
     });
+    if (changedOrigin) await _snapshotQueue;
   }
 
   Future<void> _deleteSessionKeys() async {
@@ -556,6 +876,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _resetAiMemory();
     _resetSupplementWrites();
     _resetWorkoutSession();
+    _snapshot = null;
+    await _queueSnapshot(
+      () => _snapshotCache.clearAll(),
+    ).catchError((Object _) {});
+    if (!_currentSession(epoch)) return;
     await _restoreAiConfig(session.user.id, epoch);
     if (!_currentSession(epoch)) return;
     _endPhotoSession();
@@ -579,7 +904,15 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   /// Launches rich interactive demo preview matching `docs/design.md`.
   void enterDemoMode() {
-    if (state.mode == AppSessionMode.live) unawaited(_changeAuthStorage(_deleteSessionKeys));
+    if (state.mode == AppSessionMode.live) {
+      unawaited(_changeAuthStorage(_deleteSessionKeys));
+      unawaited(
+        _queueSnapshot(() => _snapshotCache.clearAll()).catchError((Object _) {}),
+      );
+    }
+    _snapshot = null;
+    _reconnecting = false;
+    _verifySeq++;
     _cancelPendingMealDeleteLocal();
     _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
@@ -679,9 +1012,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final revoke = live ? _authRepo.signOut().catchError((Object _) {}) : null;
     _resetSession();
     final cacheCleanup = _photoCacheQueue;
+    final snapshotCleanup = _snapshotQueue;
     if (live) await _changeAuthStorage(_deleteSessionKeys);
     await revoke;
     await cacheCleanup;
+    await snapshotCleanup;
   }
 
   Future<void> syncTodayIfChanged({
@@ -718,14 +1053,25 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   Future<void> refreshAll() async {
     if (state.mode != AppSessionMode.live) return;
+    if (state.isOfflineCached && !_reconnecting) {
+      await reconnectSession();
+      return;
+    }
+    await _refreshAllInternal(suppressErrorOnOfflineCache: false);
+  }
+
+  Future<bool> _refreshAllInternal({
+    required bool suppressErrorOnOfflineCache,
+  }) async {
+    if (state.mode != AppSessionMode.live) return false;
 
     if (hasPendingMealDeletion) {
       await flushPendingMealDeletion();
-      if (state.mode != AppSessionMode.live) return;
+      if (state.mode != AppSessionMode.live) return false;
     }
     if (hasPendingMeasurementDeletion) {
       await flushPendingMeasurementDeletion();
-      if (state.mode != AppSessionMode.live) return;
+      if (state.mode != AppSessionMode.live) return false;
     }
 
     final session = _sessionEpoch;
@@ -745,22 +1091,43 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         _repo.getGoals(),
         _repo.getProfile(),
       ]);
-      if (!_currentSession(session) || fullLoad != _fullLoad) return;
+      if (!_currentSession(session) || fullLoad != _fullLoad) return false;
       final measurements = results[1] as MeasurementDashboard;
+      final nextSummary = load == _dayLoad && mealRevision == _mealWriteRevision
+          ? results[0] as DailySummary
+          : state.summary;
+      final nextSupplements =
+          load == _dayLoad && identical(state.supplements, priorSupplements)
+          ? results[2] as SupplementDashboard
+          : state.supplements;
       state = state.copyWith(
-        summary: load == _dayLoad && mealRevision == _mealWriteRevision
-            ? results[0] : state.summary,
+        summary: nextSummary,
         measurements: measurements,
-        supplements: load == _dayLoad && identical(state.supplements, priorSupplements)
-            ? results[2] : state.supplements,
+        supplements: nextSupplements,
         goals: results[3] as DailyGoals,
         profile: results[4] as UserProfile,
         today: measurements.today.isNotEmpty ? measurements.today : state.today,
+        isOfflineCached: false,
+        hasSavedSession: false,
         busy: load == _dayLoad ? false : state.busy,
       );
+      await _persistSnapshot(
+        summaryOverride: nextSummary,
+        supplementsOverride: nextSupplements,
+      );
+      return true;
     } catch (error) {
-      if (!_currentSession(session) || load != _dayLoad) return;
-      state = state.copyWith(busy: false, errorMessage: _err(error));
+      if (!_currentSession(session) || load != _dayLoad) return false;
+      if (suppressErrorOnOfflineCache) {
+        state = state.copyWith(
+          busy: false,
+          isOfflineCached: true,
+          errorMessage: null,
+        );
+      } else {
+        state = state.copyWith(busy: false, errorMessage: _err(error));
+      }
+      return false;
     } finally {
       await history;
     }
@@ -798,12 +1165,16 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       );
       return;
     }
+    final cachedSummary = _snapshot?.summaryFor(ymd);
+    final cachedSupplements = _snapshot?.supplementsFor(ymd);
     final session = _sessionEpoch;
     final load = ++_dayLoad;
     state = state.copyWith(
       selectedDate: ymd,
-      summary: changed ? null : state.summary,
-      supplements: changed ? null : state.supplements,
+      summary: changed ? cachedSummary : (state.summary ?? cachedSummary),
+      supplements: changed
+          ? cachedSupplements
+          : (state.supplements ?? cachedSupplements),
       recentMeals: changed ? const [] : state.recentMeals,
       recentMealsDate: changed ? null : state.recentMealsDate,
       recentMealsError: null,
@@ -819,15 +1190,38 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         _repo.getSupplements(ymd),
       ]);
       if (!_currentSession(session) || load != _dayLoad) return;
+      final nextSummary = mealRevision == _mealWriteRevision
+          ? results[0] as DailySummary
+          : state.summary;
+      final nextSupplements = identical(state.supplements, priorSupplements)
+          ? results[1] as SupplementDashboard
+          : state.supplements;
       state = state.copyWith(
-        summary: mealRevision == _mealWriteRevision ? results[0] : state.summary,
-        supplements: identical(state.supplements, priorSupplements)
-            ? results[1] : state.supplements,
+        summary: nextSummary,
+        supplements: nextSupplements,
         busy: false,
       );
+      if (state.isOfflineCached) {
+        _updateMemorySnapshotDay(
+          summary: nextSummary,
+          supplements: nextSupplements,
+        );
+      } else {
+        await _persistSnapshot(
+          summaryOverride: nextSummary,
+          supplementsOverride: nextSupplements,
+        );
+      }
     } catch (error) {
       if (!_currentSession(session) || load != _dayLoad) return;
-      state = state.copyWith(busy: false, errorMessage: _err(error));
+      final hasCachedDay =
+          state.summary?.date == ymd || state.supplements?.date == ymd;
+      if (hasCachedDay) {
+        state = state.copyWith(busy: false, errorMessage: null);
+        _emitOfflineNotice('暂时无法刷新最新数据');
+      } else {
+        state = state.copyWith(busy: false, errorMessage: _err(error));
+      }
     } finally {
       await history;
     }
@@ -1015,6 +1409,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       final fresh = await _repo.getSummary(date);
       if (stillCurrent()) {
         state = state.copyWith(summary: fresh);
+        unawaited(_persistSnapshot(summaryOverride: fresh));
       }
     } catch (_) {
       if (stillCurrent()) {
@@ -1148,6 +1543,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
           final fresh = await _repo.getSupplements(date);
           if (_currentDay(session, day) && _activeSupplementWrite == operation) {
             state = state.copyWith(supplements: fresh);
+            unawaited(_persistSnapshot(supplementsOverride: fresh));
           }
         } catch (_) {
           if (_currentDay(session, day) && _activeSupplementWrite == operation) {
@@ -1337,7 +1733,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     state = state.copyWith(goals: saved);
     final day = _dateEpoch;
     final summary = await _repo.getSummary(state.selectedDate);
-    if (_currentDay(session, day)) state = state.copyWith(summary: summary);
+    if (_currentDay(session, day)) {
+      state = state.copyWith(summary: summary);
+      unawaited(_persistSnapshot(summaryOverride: summary));
+    } else if (_currentSession(session)) {
+      unawaited(_persistSnapshot());
+    }
   }
 
   Future<void> saveProfile(UserProfile nextProfile) async {
@@ -1373,6 +1774,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     );
     if (!_currentSession(session)) return;
     state = state.copyWith(profile: saved, measurements: measurements);
+    unawaited(_persistSnapshot());
   }
 
   Future<ClearRecordsResult> clearAllRecords() async {
@@ -1469,10 +1871,18 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     }
 
     final session = _sessionEpoch;
+    final origin = normalizeSnapshotOrigin(state.baseUrl);
+    final userId = state.user?.id;
     final ClearRecordsResult result;
     try {
       result = await _repo.clearAllRecords();
       if (_currentSession(session)) {
+        _snapshot = null;
+        if (userId != null && userId.isNotEmpty) {
+          await _queueSnapshot(
+            () => _snapshotCache.clearAccount(origin, userId),
+          ).catchError((Object _) {});
+        }
         _invalidateTrends();
         _discardWorkoutHistory();
       }
@@ -1481,6 +1891,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       if (!_currentSession(session) ||
           (status != null && status < 500 && status != 408)) {
         rethrow;
+      }
+      _snapshot = null;
+      if (userId != null && userId.isNotEmpty) {
+        await _queueSnapshot(
+          () => _snapshotCache.clearAccount(origin, userId),
+        ).catchError((Object _) {});
       }
       _invalidateTrends();
       _discardWorkoutHistory();

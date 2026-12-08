@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/media/meal_gallery.dart';
@@ -164,12 +165,49 @@ class _AppShellState extends ConsumerState<AppShell>
     if (logged == true && mounted) setState(() => _currentTab = AppTab.journal);
   }
 
+  void _showOfflineFeedback(String message, {bool isError = false}) {
+    if (!mounted) return;
+    final tokens = context.tokens;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final dockOffset = (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(20, 0, 20, dockOffset),
+          backgroundColor: isError ? tokens.coral : tokens.charcoal,
+          shape: const StadiumBorder(),
+          duration: const Duration(seconds: 3),
+          content: Text(
+            message,
+            style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(
       bodyTraceControllerProvider.select((s) => s.photoGeneration),
       (_, _) => _discardRecovery(),
     );
+    ref.listen<OfflineNotice?>(
+      bodyTraceControllerProvider.select((s) => s.offlineNotice),
+      (prev, next) {
+        if (next != null && next.id != prev?.id) {
+          _showOfflineFeedback(next.message, isError: next.isError);
+        }
+      },
+    );
+    final offlineStatus = ref.watch(
+      bodyTraceControllerProvider.select((s) => (s.isOfflineCached, s.busy)),
+    );
+    final isOfflineCached = offlineStatus.$1;
+    final isBusy = offlineStatus.$2;
     final gallery = _recovered;
     return AmbientScaffold(
       wash: _activeWash,
@@ -184,6 +222,26 @@ class _AppShellState extends ConsumerState<AppShell>
           constraints: const BoxConstraints(maxWidth: 480),
           child: Column(
             children: [
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: isOfflineCached
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                        child: _OfflineCacheBanner(
+                          reconnecting: isBusy,
+                          onRetry: () {
+                            HapticFeedback.lightImpact();
+                            unawaited(
+                              ref
+                                  .read(bodyTraceControllerProvider.notifier)
+                                  .reconnectSession(),
+                            );
+                          },
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               if (gallery != null)
                 AiryCard(
                   child: Column(
@@ -236,6 +294,84 @@ class _AppShellState extends ConsumerState<AppShell>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OfflineCacheBanner extends StatelessWidget {
+  const _OfflineCacheBanner({
+    required this.reconnecting,
+    required this.onRetry,
+  });
+
+  final bool reconnecting;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return DecoratedBox(
+      key: const Key('offline-cache-banner'),
+      decoration: BoxDecoration(
+        color: tokens.card.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: BodyTraceTokens.airyCardShadow,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+        child: Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: tokens.honey,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '当前离线，展示上次同步内容',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Material(
+              color: reconnecting
+                  ? tokens.pill
+                  : tokens.charcoal,
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                onTap: reconnecting ? null : onRetry,
+                borderRadius: BorderRadius.circular(999),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  child: Text(
+                    reconnecting ? '重连中...' : '重试连接',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: reconnecting
+                          ? tokens.inkMuted
+                          : tokens.inkOnDark,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

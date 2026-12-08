@@ -14,7 +14,7 @@ class MealPhotoImage extends StatelessWidget {
     this.thumbnail = false,
   });
 
-  final ImageProvider original;
+  final ImageProvider? original;
   final Uint8List? sticker;
   final bool stickerMode;
   final bool thumbnail;
@@ -23,16 +23,28 @@ class MealPhotoImage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final png = stickerMode ? sticker : null;
-    Widget originalImage() => Image(
-      image: original,
-      fit: thumbnail ? BoxFit.cover : BoxFit.contain,
-      semanticLabel: '原图餐照',
-      errorBuilder: (_, _, _) => Icon(
-        Icons.broken_image_outlined,
-        color: t.inkMuted,
-        semanticLabel: '餐照加载失败',
-      ),
-    );
+    Widget originalImage() {
+      final provider = original;
+      if (provider == null) {
+        return Center(
+          child: Icon(
+            Icons.photo_outlined,
+            color: t.inkMuted,
+            semanticLabel: '离线暂无法加载原图',
+          ),
+        );
+      }
+      return Image(
+        image: provider,
+        fit: thumbnail ? BoxFit.cover : BoxFit.contain,
+        semanticLabel: '原图餐照',
+        errorBuilder: (_, _, _) => Icon(
+          Icons.broken_image_outlined,
+          color: t.inkMuted,
+          semanticLabel: '餐照加载失败',
+        ),
+      );
+    }
     if (!stickerMode) return originalImage();
     if (png == null) {
       return DecoratedBox(
