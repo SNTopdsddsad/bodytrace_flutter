@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
 import 'package:bodytrace_flutter/core/config/app_config.dart';
 import 'package:bodytrace_flutter/core/domain/supplement_helper.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
@@ -136,6 +137,7 @@ void main() {
       prefs: AppPreferences(null),
       apiClient: api,
       stickerCache: StickerCacheStore.memory(),
+      snapshotCache: LocalSnapshotCache.memory(),
       autoBootstrap: false,
     );
     scope = ProviderContainer(

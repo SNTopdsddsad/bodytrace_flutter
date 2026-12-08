@@ -103,6 +103,14 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     _ => lavender,
   };
 
+  /// Soft pastel capsule fill corresponding to a meal slot.
+  Color mealSoft(String mealType) => switch (mealType) {
+    'breakfast' => honeySoft,
+    'lunch' => sageSoft,
+    'dinner' => peachSoft,
+    _ => lavenderSoft,
+  };
+
   static const BodyTraceTokens light = BodyTraceTokens(
     canvas: Color(0xFFF9F8F6),
     card: Color(0xFFFFFFFF),

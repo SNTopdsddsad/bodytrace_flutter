@@ -199,7 +199,10 @@ class MealPhotoCapturePill extends ConsumerWidget {
         : () {
             Navigator.of(context).push(
               MaterialPageRoute<bool>(
-                builder: (_) => QuickCaptureScreen(initialMealType: type),
+                builder: (_) => QuickCaptureScreen(
+                  initialMealType: type,
+                  initialMode: CaptureMode.camera,
+                ),
               ),
             );
           };

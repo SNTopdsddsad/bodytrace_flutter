@@ -13,6 +13,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../capture/meal_reuse_panel.dart';
 import '../capture/quick_capture_screen.dart';
@@ -45,6 +46,7 @@ class JournalScreen extends ConsumerStatefulWidget {
 class _JournalScreenState extends ConsumerState<JournalScreen> {
   final ValueNotifier<String?> _openSwipeKey = ValueNotifier<String?>(null);
   bool _preparingClear = false;
+  bool _pickingDate = false;
 
   @override
   void dispose() {
@@ -175,6 +177,40 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const DietTrendsScreen()),
     );
+  }
+
+  void _openMealInput(MealType mealType) {
+    _openSwipeKey.value = null;
+    HapticFeedback.selectionClick();
+    Navigator.of(context).push(
+      MaterialPageRoute<bool>(
+        fullscreenDialog: true,
+        builder: (_) => QuickCaptureScreen(
+          initialMealType: mealType,
+          openAi: false,
+          initialMode: CaptureMode.input,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickDate(String selectedDate, String today) async {
+    if (_pickingDate) return;
+    _pickingDate = true;
+    HapticFeedback.selectionClick();
+    try {
+      final picked = await pickPastBizDate(
+        context,
+        initialDate: selectedDate,
+        today: today,
+      );
+      if (picked == null || !mounted) return;
+      final currentSelected = ref.read(bodyTraceControllerProvider).selectedDate;
+      if (picked == currentSelected) return;
+      await ref.read(bodyTraceControllerProvider.notifier).selectDate(picked);
+    } finally {
+      _pickingDate = false;
+    }
   }
 
   Future<void> _requestClearMeal(MealType mealType) async {
@@ -309,6 +345,18 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     final weekDates = [
       for (var delta = -5; delta <= 1; delta++) BizDate.shift(today, delta),
     ];
+    final isBeforeWeekStrip = selectedDate.compareTo(weekDates.first) < 0;
+    final recordedMealTypes = <MealType>{
+      for (final group in groups)
+        if (group.entries.isNotEmpty ||
+            group.photos.isNotEmpty ||
+            state.pendingPhotosFor(selectedDate, group.mealType).isNotEmpty)
+          group.mealType,
+    };
+    final missingMeals = [
+      for (final type in MealType.values)
+        if (!recordedMealTypes.contains(type)) type,
+    ];
     final olderPendingDates = state.pendingPhotos
         .map((item) => item.slot.date)
         .where(
@@ -369,12 +417,38 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                           ),
                       ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      BizDate.displayHeader(selectedDate),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12.5, color: tokens.inkMuted),
+                    Semantics(
+                      button: true,
+                      label: '切换查看日期',
+                      child: InkWell(
+                        key: const ValueKey('journal-date-picker-trigger'),
+                        onTap: () => _pickDate(selectedDate, today),
+                        borderRadius: BorderRadius.circular(999),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: 1,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                '${BizDate.displayHeader(selectedDate)} ▾',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.inkSecondary,
+                                  fontFeatures: AppTheme.tabularNums,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -439,6 +513,14 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             ],
           ),
           const SizedBox(height: 16),
+
+          if (isBeforeWeekStrip) ...[
+            _HistoricalDateNoticePill(
+              date: selectedDate,
+              onTap: () => _pickDate(selectedDate, today),
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // Frameless 7-day strip (future dates disabled)
           Row(
@@ -543,6 +625,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                 onLongPressEntry: _openEntryContextMenu,
                 onClearMeal: _requestClearMeal,
                 onLongPressHeader: _openHeaderContextMenu,
+                onQuickLog: _openMealInput,
               ),
               const SizedBox(height: 12),
             ],
@@ -559,7 +642,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
             Row(
               children: [
                 Text(
-                  '今日餐食贴纸',
+                  isToday ? '今日餐食贴纸' : '当日餐食贴纸',
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,
@@ -643,7 +726,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '点底部 + 拍张餐照，或直接说一句「吃了什么」贴进今天',
+                            isToday
+                                ? '点底部 + 拍张餐照，或直接说一句「吃了什么」贴进今天'
+                                : '点底部 + 拍张餐照，或直接说一句「吃了什么」贴进${BizDate.displayMonthDay(selectedDate)}',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: tokens.inkSecondary,
@@ -687,9 +772,19 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     onLongPressEntry: _openEntryContextMenu,
                     onClearMeal: _requestClearMeal,
                     onLongPressHeader: _openHeaderContextMenu,
+                    onQuickLog: _openMealInput,
                   ),
                   const SizedBox(height: 12),
                 ],
+            ],
+            if (!BizDate.isFuture(selectedDate, referenceToday: today) &&
+                missingMeals.isNotEmpty) ...[
+              if (recordedMealTypes.isEmpty) const SizedBox(height: 12),
+              _MissingMealsQuickStrip(
+                missingMeals: missingMeals,
+                onTapMeal: _openMealInput,
+              ),
+              const SizedBox(height: 10),
             ],
           ],
 
@@ -1344,6 +1439,7 @@ class _MealPouchCard extends ConsumerWidget {
     required this.onLongPressEntry,
     required this.onClearMeal,
     required this.onLongPressHeader,
+    required this.onQuickLog,
   });
 
   final String date;
@@ -1355,6 +1451,7 @@ class _MealPouchCard extends ConsumerWidget {
   onLongPressEntry;
   final void Function(MealType mealType) onClearMeal;
   final void Function(MealGroup group, Rect anchorRect) onLongPressHeader;
+  final void Function(MealType mealType) onQuickLog;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1406,41 +1503,68 @@ class _MealPouchCard extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            group.label,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.inkPrimary,
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  group.label,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.inkPrimary,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.card.withValues(alpha: 0.86),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    hasEntries ? '${entries.length} 项' : '餐照',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: tokens.inkSecondary,
+                                      fontFeatures: AppTheme.tabularNums,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _MealQuickLogPill(
+                                  mealType: group.mealType,
+                                  disabled:
+                                      isFuture ||
+                                      state.mealClearBusy ||
+                                      state.photoClearing,
+                                  onTap: () => onQuickLog(group.mealType),
+                                ),
+                                MealPhotoCapturePill(date: date, group: group),
+                              ],
                             ),
-                            decoration: BoxDecoration(
-                              color: tokens.card.withValues(alpha: 0.86),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              hasEntries ? '${entries.length} 项' : '餐照',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.inkSecondary,
-                                fontFeatures: AppTheme.tabularNums,
-                              ),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 5),
                       if (hasEntries)
                         Text.rich(
                           TextSpan(
@@ -1482,8 +1606,6 @@ class _MealPouchCard extends ConsumerWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                MealPhotoCapturePill(date: date, group: group),
               ],
             ),
           ),
@@ -1582,6 +1704,139 @@ class _MealPouchCard extends ConsumerWidget {
                 ),
               ),
             ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Soft pastel pill shown above the 7-day strip whenever [date] falls before
+/// the 7-day window so the user always sees which historical day is active.
+class _HistoricalDateNoticePill extends StatelessWidget {
+  const _HistoricalDateNoticePill({
+    required this.date,
+    required this.onTap,
+  });
+
+  final String date;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Material(
+      key: const ValueKey('journal-history-date-banner'),
+      color: tokens.honeySoft,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                Icons.calendar_today_rounded,
+                size: 13.5,
+                color: tokens.inkSecondary,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '正在查看 ${BizDate.displayFullDate(date)} · 切换日期',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.inkPrimary,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: tokens.inkSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact frosted pill matching [MealPhotoCapturePill] for direct text/library
+/// logging into a meal pouch without opening the camera first.
+class _MealQuickLogPill extends StatelessWidget {
+  const _MealQuickLogPill({
+    required this.mealType,
+    required this.disabled,
+    required this.onTap,
+  });
+
+  final MealType mealType;
+  final bool disabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return TextButton(
+      key: ValueKey('meal-quick-log-${mealType.apiValue}'),
+      onPressed: disabled ? null : onTap,
+      style: TextButton.styleFrom(
+        backgroundColor: disabled
+            ? tokens.pill
+            : tokens.card.withValues(alpha: 0.92),
+        foregroundColor: tokens.inkPrimary,
+        disabledForegroundColor: tokens.inkMuted,
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4.5),
+        minimumSize: const Size(0, 28),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+      ),
+      child: const Text('+ 记餐'),
+    );
+  }
+}
+
+/// Ultra-light single-row pastel shortcut chips for meal slots not yet logged
+/// on the selected business date.
+class _MissingMealsQuickStrip extends StatelessWidget {
+  const _MissingMealsQuickStrip({
+    required this.missingMeals,
+    required this.onTapMeal,
+  });
+
+  final List<MealType> missingMeals;
+  final ValueChanged<MealType> onTapMeal;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return SingleChildScrollView(
+      key: const ValueKey('journal-missing-meals-strip'),
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      child: Row(
+        children: [
+          for (var i = 0; i < missingMeals.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            BodyTraceSoftChip(
+              key: ValueKey('journal-quick-add-${missingMeals[i].apiValue}'),
+              label: '+ ${missingMeals[i].label}',
+              backgroundColor: tokens.mealSoft(missingMeals[i].apiValue),
+              foregroundColor: tokens.inkPrimary,
+              fontSize: 12,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              onTap: () => onTapMeal(missingMeals[i]),
+            ),
           ],
         ],
       ),

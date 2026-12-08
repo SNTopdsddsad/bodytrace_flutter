@@ -307,6 +307,7 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
       widget.target,
       _filter,
     );
+    final isToday = state.selectedDate == state.today;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -320,7 +321,9 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
             selected: _filter,
             onChanged: (value) => setState(() => _filter = value),
             trailing: Text(
-              '将复用到今日${widget.target.label}',
+              isToday
+                  ? '将复用到今日${widget.target.label}'
+                  : '将复用到 ${BizDate.displayMonthDay(state.selectedDate)} ${widget.target.label}',
               style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
             ),
           ),

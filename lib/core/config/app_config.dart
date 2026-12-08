@@ -107,6 +107,11 @@ class BizDate {
     return '${dt.month}月${dt.day}日';
   }
 
+  static String displayFullDate(String ymd) {
+    final dt = parse(ymd);
+    return '${dt.year}年${dt.month}月${dt.day}日';
+  }
+
   static String displayHeader(String ymd) {
     final dt = parse(ymd);
     return '${dt.month}月${dt.day}日 · 周${shortWeekday(ymd)}';

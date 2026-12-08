@@ -20,6 +20,20 @@ enum MealType {
   }
 }
 
+/// Top-level capture entry mode for `QuickCaptureScreen`.
+enum CaptureMode {
+  camera,
+  input;
+
+  static CaptureMode? tryParse(String? raw) {
+    if (raw == null) return null;
+    for (final mode in CaptureMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return null;
+  }
+}
+
 class MacroTotals {
   const MacroTotals({
     required this.calories,

@@ -331,6 +331,12 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _api.onUnauthorized = _handleUnauthorized;
     _authRepo = AuthRepository(_api);
     _repo = BodyTraceRepository(_api, uuid: _uuid);
+    final savedCaptureMode = CaptureMode.tryParse(
+      _prefs?.getString(StorageKeys.lastCaptureMode),
+    );
+    if (savedCaptureMode != null) {
+      _lastCaptureMode = savedCaptureMode;
+    }
     if (autoBootstrap) {
       Future<void>.microtask(bootstrap);
     }
@@ -345,7 +351,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   final StickerCacheStore _stickerCache;
   final LocalSnapshotCache _snapshotCache;
   AccountSnapshot? _snapshot;
-  Future<void> _snapshotQueue = Future.value();
+  Future<void>? _snapshotQueue;
   int _offlineNoticeId = 0;
   int _verifySeq = 0;
   bool _reconnecting = false;
@@ -367,6 +373,23 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void> _photoCacheQueue = Future.value();
   int _photoGeneration = 0;
   AppPreferences? _prefs;
+  CaptureMode _lastCaptureMode = CaptureMode.camera;
+  bool _captureModeTouched = false;
+  CaptureMode get lastCaptureMode => _lastCaptureMode;
+
+  Future<void> setLastCaptureMode(CaptureMode mode) async {
+    _captureModeTouched = true;
+    _lastCaptureMode = mode;
+    try {
+      _prefs ??= await AppPreferences.create();
+      await _prefs!.setString(
+        StorageKeys.lastCaptureMode,
+        _lastCaptureMode.name,
+      );
+    } catch (_) {
+      // Non-critical UI preference; keep in-memory choice even if persistence fails.
+    }
+  }
   final Uuid _uuid;
   late final BodyTraceApiClient _api;
   late final AuthRepository _authRepo;
@@ -420,17 +443,24 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     return result;
   }
 
-  Future<T> _queueSnapshot<T>(Future<T> Function() operation) {
-    final result = _snapshotQueue.then((_) => operation());
-    _snapshotQueue = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return result;
+  Future<T> _queueSnapshot<T>(Future<T> Function() operation) async {
+    final previous = _snapshotQueue;
+    final done = Completer<void>();
+    _snapshotQueue = done.future;
+    try {
+      if (previous != null) await previous;
+      return await operation();
+    } finally {
+      if (identical(_snapshotQueue, done.future)) {
+        _snapshotQueue = null;
+      }
+      if (!done.isCompleted) done.complete();
+    }
   }
 
   @visibleForTesting
-  Future<void> flushSnapshotQueueForTest() => _snapshotQueue;
+  Future<void> flushSnapshotQueueForTest() =>
+      _snapshotQueue ?? Future<void>.value();
 
   void _emitOfflineNotice(String message, {bool isError = false}) {
     if (!mounted) return;
@@ -583,6 +613,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     final session = _sessionEpoch;
     _prefs ??= await AppPreferences.create();
     if (!_currentSession(session)) return;
+    if (!_captureModeTouched) {
+      final savedCaptureMode = CaptureMode.tryParse(
+        _prefs?.getString(StorageKeys.lastCaptureMode),
+      );
+      if (savedCaptureMode != null) {
+        _lastCaptureMode = savedCaptureMode;
+      }
+    }
     final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
     final invalidSavedUrl =
         savedUrl != null && AppConfig.serverUri(savedUrl) == null;
@@ -1147,6 +1185,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (changed) {
       for (final token in _photoRuns.values) { token.cancel(); }
       _dateEpoch++;
+      resetAiConversationIfSettled(notify: false);
     }
     if (state.mode == AppSessionMode.demo) {
       state = state.copyWith(

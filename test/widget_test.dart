@@ -1,3 +1,4 @@
+import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
@@ -24,6 +25,7 @@ void main() {
             (_) => BodyTraceController(
               secureStore: MemoryKeyValueStore(),
               stickerCache: StickerCacheStore.memory(),
+              snapshotCache: LocalSnapshotCache.memory(),
             ),
           ),
         ],

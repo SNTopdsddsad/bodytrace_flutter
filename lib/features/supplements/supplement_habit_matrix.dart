@@ -1,17 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/domain/supplement_helper.dart';
 import '../../core/models/supplement_models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 
 class SupplementHabitMatrix extends StatefulWidget {
-  const SupplementHabitMatrix({super.key, required this.dashboard});
+  const SupplementHabitMatrix({
+    super.key,
+    required this.dashboard,
+    this.onSelectDate,
+  });
 
   final SupplementDashboard dashboard;
+  final ValueChanged<String>? onSelectDate;
 
   @override
   State<SupplementHabitMatrix> createState() => _MatrixState();
@@ -20,6 +27,20 @@ class SupplementHabitMatrix extends StatefulWidget {
 class _MatrixState extends State<SupplementHabitMatrix> {
   int _days = 14;
   ({String suppId, String suppName, String date, String status})? _selected;
+
+  @override
+  void didUpdateWidget(covariant SupplementHabitMatrix oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final selected = _selected;
+    if (selected == null) return;
+    final todayChanged = oldWidget.dashboard.today != widget.dashboard.today;
+    final stillExists = widget.dashboard.supplements.any(
+      (s) => s.id == selected.suppId,
+    );
+    if (todayChanged || !stillExists) {
+      _selected = null;
+    }
+  }
 
   static const _statusLabels = {
     HabitStatus.full: '全部完成',
@@ -98,7 +119,7 @@ class _MatrixState extends State<SupplementHabitMatrix> {
                       Expanded(
                         child: Text(
                           '${_selected!.date} · ${_selected!.suppName} · ${_selected!.status}',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
@@ -108,7 +129,28 @@ class _MatrixState extends State<SupplementHabitMatrix> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (widget.onSelectDate != null &&
+                          !BizDate.isFuture(
+                            _selected!.date,
+                            referenceToday: widget.dashboard.today,
+                          )) ...[
+                        const SizedBox(width: 8),
+                        BodyTraceSoftChip(
+                          key: const ValueKey('habit-matrix-jump-date'),
+                          label: _selected!.date == widget.dashboard.today
+                              ? '去打卡 ›'
+                              : '去补记 ›',
+                          backgroundColor: tokens.charcoal,
+                          foregroundColor: tokens.inkOnDark,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4.5,
+                          ),
+                          onTap: () => widget.onSelectDate!(_selected!.date),
+                        ),
+                      ],
+                      const SizedBox(width: 6),
                       GestureDetector(
                         onTap: () => setState(() => _selected = null),
                         behavior: HitTestBehavior.opaque,
@@ -328,6 +370,7 @@ class _HabitRowBlock extends StatelessWidget {
     final dotSize = isInactive ? 4.5 : (days == 14 ? 11.5 : 10.5);
 
     return GestureDetector(
+      key: ValueKey('habit-dot-${row.item.id}-$date'),
       onTap: () => onPick(date, status),
       behavior: HitTestBehavior.opaque,
       child: SizedBox(

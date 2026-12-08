@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
 import 'package:bodytrace_flutter/core/config/app_config.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/supplement_models.dart';
@@ -101,6 +102,7 @@ Future<BodyTraceController> _live(_Api api) async {
   final controller = BodyTraceController(
     secureStore: store,
     stickerCache: StickerCacheStore.memory(),
+    snapshotCache: LocalSnapshotCache.memory(),
     prefs: AppPreferences(null),
     apiClient: api,
     autoBootstrap: false,

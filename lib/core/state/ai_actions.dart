@@ -15,8 +15,23 @@ extension AiActions on BodyTraceController {
   AiConversation get ai => _conversation;
   DeepSeekConfig? get aiConfig => _aiConfig;
   bool get legacyAiKey => _legacyAiKey;
+  bool get isAiSessionSettled =>
+      ai.drafts.isNotEmpty &&
+      ai.drafts.every(
+        (d) => d.status == DraftStatus.logged || d.status == DraftStatus.stored,
+      );
   void notifyAi() =>
       _data = _data.copyWith(deepSeekKeyConfigured: _aiConfig != null);
+
+  bool resetAiConversationIfSettled({bool notify = true}) {
+    if (!mounted || ai.writing || ai.generation != null || !isAiSessionSettled) {
+      return false;
+    }
+    ai.generation?.cancel();
+    _conversation = AiConversation();
+    if (notify) notifyAi();
+    return true;
+  }
 
   void _resetAiMemory() {
     for (final request in _aiRequests.toList()) {

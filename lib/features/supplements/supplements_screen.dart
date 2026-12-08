@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -36,6 +38,29 @@ class SupplementsScreen extends ConsumerStatefulWidget {
 class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
   _SupplementsView _view = _SupplementsView.today;
   bool _regularLogsExpanded = false;
+  bool _pickingDate = false;
+
+  Future<void> _pickDate(String selectedDate, String today) async {
+    if (_pickingDate) return;
+    _pickingDate = true;
+    HapticFeedback.selectionClick();
+    try {
+      final picked = await pickPastBizDate(
+        context,
+        initialDate: selectedDate,
+        today: today,
+      );
+      if (picked == null || !mounted) return;
+      if (_view != _SupplementsView.today) {
+        setState(() => _view = _SupplementsView.today);
+      }
+      final currentSelected = ref.read(bodyTraceControllerProvider).selectedDate;
+      if (picked == currentSelected) return;
+      await ref.read(bodyTraceControllerProvider.notifier).selectDate(picked);
+    } finally {
+      _pickingDate = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,46 +143,89 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
             children: [
-              // Top bar: page title + persistent lightweight `临时` & `+ 新建`.
-              Row(
+              // Top header: title + quick actions + date selector strip.
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '每日补剂',
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '每日补剂',
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _TopActionPill(
+                        label: '临时',
+                        filled: false,
+                        onTap: canWrite
+                            ? () => _openAdhocSheet(
+                                context,
+                                date: date,
+                                isToday: isToday,
+                              )
+                            : null,
+                      ),
+                      const SizedBox(width: 8),
+                      _TopActionPill(
+                        label: '+ 新建',
+                        filled: true,
+                        onTap: canWrite
+                            ? () => showSupplementEditor(context)
+                            : null,
+                      ),
+                    ],
                   ),
-                  _TopActionPill(
-                    label: '临时',
-                    filled: false,
-                    onTap: canWrite
-                        ? () => _openAdhocSheet(
-                            context,
-                            date: date,
-                            isToday: isToday,
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 8),
-                  _TopActionPill(
-                    label: '+ 新建',
-                    filled: true,
-                    onTap: canWrite ? () => showSupplementEditor(context) : null,
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _DateSelectorPill(
+                        key: const ValueKey('supplements-date-picker-pill'),
+                        label: isToday
+                            ? '今日 ▾'
+                            : '${BizDate.displayMonthDay(date)} ▾',
+                        onTap: () => _pickDate(date, state.today),
+                      ),
+                      if (!isToday)
+                        BodyTraceSoftChip(
+                          key: const ValueKey('supplements-back-today-pill'),
+                          label: '回今天',
+                          selected: true,
+                          fontSize: 11.5,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4.5,
+                          ),
+                          onTap: () {
+                            if (_view != _SupplementsView.today) {
+                              setState(() => _view = _SupplementsView.today);
+                            }
+                            unawaited(ctrl.selectDate(state.today));
+                          },
+                        ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
               // 3-way top segmented switch.
               Center(
-                child: SegmentedPill<_SupplementsView>(
-                  selected: _view,
-                  onChanged: (next) => setState(() => _view = next),
-                  items: [
-                    (_SupplementsView.today, dayLabel),
-                    (_SupplementsView.library, '补剂库'),
-                    (_SupplementsView.calendar, '习惯月历'),
-                  ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SegmentedPill<_SupplementsView>(
+                    selected: _view,
+                    onChanged: (next) => setState(() => _view = next),
+                    items: [
+                      (_SupplementsView.today, dayLabel),
+                      (_SupplementsView.library, '补剂库'),
+                      (_SupplementsView.calendar, '习惯月历'),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 14),
@@ -171,6 +239,7 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                   recent7: recent7,
                   todayDate: dash?.today ?? state.today,
                   selectedDate: date,
+                  onSelectDate: (ymd) => unawaited(ctrl.selectDate(ymd)),
                 ),
                 const SizedBox(height: 14),
 
@@ -230,6 +299,7 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                     items: asNeeded,
                     logs: logs,
                     canWrite: canWrite,
+                    isToday: isToday,
                     hasPendingRetry: (id) => ctrl.hasPendingAsNeeded(id, date),
                     onRecord: (s, retry) {
                       HapticFeedback.lightImpact();
@@ -242,7 +312,7 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                 // Supplementary (adhoc / as-needed / orphaned snapshot) logs.
                 if (extraLogs.isNotEmpty) ...[
                   _IntakeLogCard(
-                    title: '今日补充记录',
+                    title: isToday ? '今日补充记录' : '当日补充记录',
                     logs: extraLogs,
                     canWrite: canWrite,
                     onUndo: (intake) {
@@ -282,7 +352,14 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                   },
                 ),
               ] else if (dash != null) ...[
-                SupplementHabitMatrix(dashboard: dash),
+                SupplementHabitMatrix(
+                  dashboard: dash,
+                  onSelectDate: (ymd) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _view = _SupplementsView.today);
+                    unawaited(ctrl.selectDate(ymd));
+                  },
+                ),
               ],
             ],
           ),
@@ -574,6 +651,7 @@ class _RhythmHeroBanner extends StatelessWidget {
     required this.recent7,
     required this.todayDate,
     required this.selectedDate,
+    required this.onSelectDate,
   });
 
   final int completed;
@@ -581,6 +659,7 @@ class _RhythmHeroBanner extends StatelessWidget {
   final List<SupplementRecentDay> recent7;
   final String todayDate;
   final String selectedDate;
+  final ValueChanged<String> onSelectDate;
 
   @override
   Widget build(BuildContext context) {
@@ -588,6 +667,7 @@ class _RhythmHeroBanner extends StatelessWidget {
     final ratio = planned > 0 ? (completed / planned).clamp(0.0, 1.0) : 0.0;
     final pct = (ratio * 100).round();
     final allDone = planned > 0 && completed >= planned;
+    final isToday = selectedDate == todayDate;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
@@ -608,31 +688,44 @@ class _RhythmHeroBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Text(
-                      '$completed',
-                      style: TextStyle(
-                        fontSize: 28,
-                        height: 1.05,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.inkPrimary,
-                        fontFeatures: AppTheme.tabularNums,
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '$completed',
+                              style: TextStyle(
+                                fontSize: 28,
+                                height: 1.05,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' / $planned 已服',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
                       ),
                     ),
-                    Text(
-                      ' / $planned 已服',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: tokens.inkMuted,
-                        fontFeatures: AppTheme.tabularNums,
-                      ),
-                    ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Text(
                       allDone
-                          ? '今日达成 ✦'
+                          ? (isToday ? '今日达成 ✦' : '当日达成 ✦')
                           : planned > 0
                           ? '完成 $pct%'
                           : '暂无计划',
+                      maxLines: 1,
+                      softWrap: false,
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: allDone ? FontWeight.w600 : FontWeight.w500,
@@ -671,9 +764,17 @@ class _RhythmHeroBanner extends StatelessWidget {
                     children: [
                       for (final day in recent7)
                         _MiniDayDot(
+                          key: ValueKey('supplement-mini-day-${day.date}'),
                           day: day,
                           isToday: day.date == todayDate,
                           isSelected: day.date == selectedDate,
+                          onTap:
+                              BizDate.isFuture(
+                                day.date,
+                                referenceToday: todayDate,
+                              )
+                              ? null
+                              : () => onSelectDate(day.date),
                         ),
                     ],
                   ),
@@ -689,14 +790,17 @@ class _RhythmHeroBanner extends StatelessWidget {
 
 class _MiniDayDot extends StatelessWidget {
   const _MiniDayDot({
+    super.key,
     required this.day,
     required this.isToday,
     required this.isSelected,
+    required this.onTap,
   });
 
   final SupplementRecentDay day;
   final bool isToday;
   final bool isSelected;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -708,38 +812,59 @@ class _MiniDayDot extends StatelessWidget {
         : tokens.inkMuted.withValues(alpha: 0.22);
     final highlight = isSelected || isToday;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 14,
-          height: 14,
-          padding: EdgeInsets.all(highlight ? 1.5 : 2),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: isSelected
-                ? Border.all(color: tokens.charcoal, width: 1.4)
-                : isToday
-                ? Border.all(
-                    color: tokens.charcoal.withValues(alpha: 0.45),
-                    width: 1.2,
-                  )
-                : null,
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+    return Semantics(
+      button: onTap != null,
+      selected: isSelected,
+      label: '${BizDate.displayMonthDay(day.date)} 补剂打卡',
+      child: GestureDetector(
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onTap!();
+              },
+        behavior: HitTestBehavior.opaque,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 34),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                padding: EdgeInsets.all(highlight ? 1.5 : 2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: isSelected
+                      ? Border.all(color: tokens.charcoal, width: 1.4)
+                      : isToday
+                      ? Border.all(
+                          color: tokens.charcoal.withValues(alpha: 0.45),
+                          width: 1.2,
+                        )
+                      : null,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                isToday ? '今' : BizDate.shortWeekday(day.date),
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: highlight ? FontWeight.w700 : FontWeight.w400,
+                  color: highlight ? tokens.inkPrimary : tokens.inkMuted,
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 3),
-        Text(
-          isToday ? '今' : BizDate.shortWeekday(day.date),
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: highlight ? FontWeight.w700 : FontWeight.w400,
-            color: highlight ? tokens.inkPrimary : tokens.inkMuted,
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -997,6 +1122,7 @@ class _AsNeededCard extends StatelessWidget {
     required this.items,
     required this.logs,
     required this.canWrite,
+    required this.isToday,
     required this.hasPendingRetry,
     required this.onRecord,
   });
@@ -1004,6 +1130,7 @@ class _AsNeededCard extends StatelessWidget {
   final List<SupplementItem> items;
   final List<SupplementIntake> logs;
   final bool canWrite;
+  final bool isToday;
   final bool Function(String id) hasPendingRetry;
   final void Function(SupplementItem item, bool retry) onRecord;
 
@@ -1069,7 +1196,7 @@ class _AsNeededCard extends StatelessWidget {
                             const SizedBox(height: 2),
                             Text(
                               takenCount > 0
-                                  ? '$doseText · 今日已服 $takenCount 次'
+                                  ? '$doseText · ${isToday ? '今日' : '当日'}已服 $takenCount 次'
                                   : doseText,
                               style: TextStyle(
                                 fontSize: 11.5,
@@ -1619,6 +1746,65 @@ class _NeutralMetaPill extends StatelessWidget {
           fontSize: 11,
           color: tokens.inkSecondary,
           fontFeatures: AppTheme.tabularNums,
+        ),
+      ),
+    );
+  }
+}
+
+class _DateSelectorPill extends StatelessWidget {
+  const _DateSelectorPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.card.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: BodyTraceTokens.airyCardShadow,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.calendar_today_rounded,
+                  size: 11.5,
+                  color: tokens.inkSecondary,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.inkPrimary,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

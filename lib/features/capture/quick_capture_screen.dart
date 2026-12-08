@@ -24,7 +24,7 @@ import '../foods/food_widgets.dart';
 import 'meal_photo_camera.dart';
 import 'meal_reuse_panel.dart';
 
-enum _CaptureMode { camera, input }
+export '../../core/models/meal_models.dart' show CaptureMode;
 
 enum _InputView { unified, library, history }
 
@@ -86,6 +86,7 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
   const QuickCaptureScreen({
     super.key,
     this.initialMealType,
+    this.initialMode,
     this.openHistory = false,
     this.openLibrary = false,
     this.openAi = false,
@@ -93,6 +94,7 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
   });
 
   final MealType? initialMealType;
+  final CaptureMode? initialMode;
   final bool openHistory;
   final bool openLibrary;
   final bool openAi;
@@ -103,9 +105,10 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
 }
 
 class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
-  late _CaptureMode _mode;
+  late CaptureMode _mode;
   late _InputView _view;
   late MealType _mealType;
+  late bool _aiDraftsExpanded;
 
   final _omniboxCtrl = TextEditingController();
   Timer? _refDebounce;
@@ -122,7 +125,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
 
   void _ensureRecentMealsLoaded() {
     final state = ref.read(bodyTraceControllerProvider);
-    if (_mode == _CaptureMode.input &&
+    if (_mode == CaptureMode.input &&
         state.recentMealsDate != state.selectedDate &&
         state.recentMealsError == null &&
         !state.busy) {
@@ -130,19 +133,38 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     }
   }
 
+  void _resetSettledAiOnExit() {
+    final ctrl = _ctrl;
+    if (!ctrl.isAiSessionSettled) return;
+    Future<void>.microtask(() => ctrl.resetAiConversationIfSettled());
+  }
+
   @override
   void initState() {
     super.initState();
+    _ctrl.resetAiConversationIfSettled(notify: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       messenger.clearSnackBars();
       messenger.removeCurrentSnackBar();
       _ensureRecentMealsLoaded();
+      final pendingQuery = _omniboxCtrl.text.trim();
+      if (_mode == CaptureMode.input &&
+          !_aiDraftsExpanded &&
+          pendingQuery.isNotEmpty) {
+        _startReferenceSearch(pendingQuery);
+      }
     });
-    _mode = widget.openHistory || widget.openLibrary || widget.openAi
-        ? _CaptureMode.input
-        : _CaptureMode.camera;
+    if (widget.initialMode != null) {
+      _mode = widget.initialMode!;
+    } else if (widget.recoveredGallery != null) {
+      _mode = CaptureMode.camera;
+    } else if (widget.openHistory || widget.openLibrary || widget.openAi) {
+      _mode = CaptureMode.input;
+    } else {
+      _mode = _ctrl.lastCaptureMode;
+    }
     _view = widget.openHistory
         ? _InputView.history
         : widget.openLibrary
@@ -159,7 +181,16 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
         };
     final state = ref.read(bodyTraceControllerProvider);
     _aiSessionKey = (state.user?.id, state.mode, state.baseUrl);
-    _omniboxCtrl.text = _ctrl.ai.input;
+    final chat = _ctrl.ai;
+    final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
+    final hasUrgentDraft = chat.drafts.any(
+      (d) =>
+          (d.editable && !d.validInput) ||
+          d.status == DraftStatus.foodUnknown ||
+          d.status == DraftStatus.mealUnknown,
+    );
+    _aiDraftsExpanded = !hasAiSession || widget.openAi || hasUrgentDraft;
+    _omniboxCtrl.text = chat.input;
   }
 
   @override
@@ -173,6 +204,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final key = (state.user?.id, state.mode, state.baseUrl);
     if (key != _aiSessionKey) {
       _aiSessionKey = key;
+      _aiDraftsExpanded = true;
       _omniboxCtrl.text = _ctrl.ai.input;
       _refDebounce?.cancel();
       _refSequence++;
@@ -182,24 +214,9 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     }
   }
 
-  void _onOmniboxChanged(String raw) {
-    final chat = _ctrl.ai;
-    chat.input = raw;
-    final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
-    if (!hasAiSession && chat.error.isNotEmpty) {
-      chat.error = '';
-    }
+  void _startReferenceSearch(String query) {
     _refDebounce?.cancel();
-    final query = raw.trim();
     final sequence = ++_refSequence;
-    if (hasAiSession) {
-      setState(() {
-        _referenceHits = [];
-        _referenceError = null;
-        _referenceSearching = false;
-      });
-      return;
-    }
     setState(() {
       _referenceHits = [];
       _referenceError = null;
@@ -226,6 +243,51 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     });
   }
 
+  void _onOmniboxChanged(String raw) {
+    final chat = _ctrl.ai;
+    chat.input = raw;
+    final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
+    if (!hasAiSession && chat.error.isNotEmpty) {
+      chat.error = '';
+    }
+    final query = raw.trim();
+    if (hasAiSession && _aiDraftsExpanded) {
+      _refDebounce?.cancel();
+      _refSequence++;
+      setState(() {
+        _referenceHits = [];
+        _referenceError = null;
+        _referenceSearching = false;
+      });
+      return;
+    }
+    _startReferenceSearch(query);
+  }
+
+  void _toggleAiDraftsExpanded() {
+    final next = !_aiDraftsExpanded;
+    if (next) {
+      _refDebounce?.cancel();
+      _refSequence++;
+      setState(() {
+        _aiDraftsExpanded = true;
+        _referenceHits = [];
+        _referenceError = null;
+        _referenceSearching = false;
+      });
+    } else {
+      setState(() => _aiDraftsExpanded = false);
+      _startReferenceSearch(_omniboxCtrl.text.trim());
+    }
+  }
+
+  void _resetAiConversation() {
+    _ctrl.newAiConversation();
+    _aiDraftsExpanded = true;
+    _omniboxCtrl.clear();
+    _onOmniboxChanged('');
+  }
+
   Future<void> _sendAi(String text) async {
     final state = ref.read(bodyTraceControllerProvider);
     if (!state.isDemo && !state.deepSeekKeyConfigured) {
@@ -236,7 +298,10 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     _omniboxCtrl.text = text;
     FocusScope.of(context).unfocus();
     _refDebounce?.cancel();
-    setState(() => _referenceSearching = false);
+    setState(() {
+      _aiDraftsExpanded = true;
+      _referenceSearching = false;
+    });
     await _ctrl.sendAi(text);
     if (mounted && chat == _ctrl.ai) {
       _omniboxCtrl.text = chat.input;
@@ -395,70 +460,77 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
         state.foodWriteBusy ||
         _ctrl.ai.writing;
 
-    final wash = _mode == _CaptureMode.camera
+    final wash = _mode == CaptureMode.camera
         ? AmbientWash.yellow
         : tokens.mealAmbientWash(_mealType.apiValue);
 
-    return AmbientScaffold(
-      wash: wash,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(
-            children: [
-              // Minimal top bar: Close + Camera | Input pill
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          color: tokens.inkPrimary,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _resetSettledAiOnExit();
+      },
+      child: AmbientScaffold(
+        wash: wash,
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              children: [
+                // Minimal top bar: Close + Camera | Input pill
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: tokens.inkPrimary,
+                          ),
+                          tooltip: '关闭',
                         ),
-                        tooltip: '关闭',
                       ),
-                    ),
-                    AbsorbPointer(
-                      absorbing: writing,
-                      child: SegmentedPill<_CaptureMode>(
-                        style: SegmentedPillStyle.lightActive,
-                        selected: _mode,
-                        onChanged: (next) {
-                          setState(() => _mode = next);
-                          if (next == _CaptureMode.input) {
-                            _ensureRecentMealsLoaded();
-                          }
-                        },
-                        items: const [
-                          (_CaptureMode.camera, '相机'),
-                          (_CaptureMode.input, '输入'),
-                        ],
+                      AbsorbPointer(
+                        absorbing: writing,
+                        child: SegmentedPill<CaptureMode>(
+                          style: SegmentedPillStyle.lightActive,
+                          selected: _mode,
+                          onChanged: (next) {
+                            if (_mode == next) return;
+                            setState(() => _mode = next);
+                            unawaited(_ctrl.setLastCaptureMode(next));
+                            if (next == CaptureMode.input) {
+                              _ensureRecentMealsLoaded();
+                            }
+                          },
+                          items: const [
+                            (CaptureMode.camera, '相机'),
+                            (CaptureMode.input, '输入'),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: _mode == _CaptureMode.camera
-                    ? MealPhotoCamera(
-                        key: ValueKey((
-                          state.selectedDate,
-                          state.photoGeneration,
-                        )),
-                        mealType: _mealType,
-                        recoveredGallery: widget.recoveredGallery,
-                        onMealChanged: (type) =>
-                            setState(() => _mealType = type),
-                        onFinished: _finishPhotos,
-                      )
-                    : _buildInputBody(tokens, state, writing),
-              ),
-            ],
+                Expanded(
+                  child: _mode == CaptureMode.camera
+                      ? MealPhotoCamera(
+                          key: ValueKey((
+                            state.selectedDate,
+                            state.photoGeneration,
+                          )),
+                          mealType: _mealType,
+                          recoveredGallery: widget.recoveredGallery,
+                          onMealChanged: (type) =>
+                              setState(() => _mealType = type),
+                          onFinished: _finishPhotos,
+                        )
+                      : _buildInputBody(tokens, state, writing),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -527,6 +599,13 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final aiConfigured = state.isDemo || state.deepSeekKeyConfigured;
     final hasAiSession = chat.history.isNotEmpty || chat.drafts.isNotEmpty;
     final hasAiResettable = hasAiSession || chat.error.isNotEmpty;
+    final unsettledDraftCount = chat.drafts
+        .where(
+          (d) =>
+              d.status != DraftStatus.logged && d.status != DraftStatus.stored,
+        )
+        .length;
+    final showExpandedAi = hasAiSession && _aiDraftsExpanded;
     final invalidDrafts = chat.drafts.any((d) => d.editable && !d.validInput);
     final canResetAi =
         !aiBusy &&
@@ -624,7 +703,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                       ),
                       onTap: aiBusy ? null : () => showDeepSeekConfig(context),
                     ),
-                    if (hasAiResettable) ...[
+                    if (!hasAiSession && hasAiResettable) ...[
                       const SizedBox(width: 6),
                       BodyTraceSoftChip(
                         label: '新对话',
@@ -633,13 +712,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                           horizontal: 10,
                           vertical: 4,
                         ),
-                        onTap: !canResetAi
-                            ? null
-                            : () {
-                                _ctrl.newAiConversation();
-                                _omniboxCtrl.clear();
-                                _onOmniboxChanged('');
-                              },
+                        onTap: !canResetAi ? null : _resetAiConversation,
                       ),
                     ],
                   ],
@@ -780,9 +853,18 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                   FilledButton(
                     onPressed: chat.generation != null
                         ? _ctrl.stopAi
-                        : aiBusy || (aiConfigured && invalidDrafts)
+                        : aiBusy ||
+                              (aiConfigured && invalidDrafts && showExpandedAi)
                         ? null
-                        : () => _sendAi(_omniboxCtrl.text),
+                        : () {
+                            if (aiConfigured &&
+                                invalidDrafts &&
+                                !showExpandedAi) {
+                              _toggleAiDraftsExpanded();
+                              return;
+                            }
+                            _sendAi(_omniboxCtrl.text);
+                          },
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -808,12 +890,28 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
           ),
         ),
 
-        // 2. Inline AI Reply & Drafts when active; standalone AI error never blocks search/reuse
+        // 2. Collapsible AI draft summary bar + inline results when expanded.
         if (hasAiSession) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          _AiDraftSummaryBar(
+            unsettledCount: unsettledDraftCount,
+            totalCount: chat.drafts.length,
+            allSettled: _ctrl.isAiSessionSettled,
+            hasStoredDraft: chat.drafts.any(
+              (d) => d.status == DraftStatus.stored,
+            ),
+            hasInvalidDraft: invalidDrafts,
+            expanded: _aiDraftsExpanded,
+            canReset: canResetAi,
+            onToggleExpanded: _toggleAiDraftsExpanded,
+            onReset: _resetAiConversation,
+          ),
+        ],
+        if (showExpandedAi) ...[
+          const SizedBox(height: 12),
           AiDraftResultsView(meal: _mealType, onSendFollowUp: _sendAi),
         ] else ...[
-          if (chat.error.isNotEmpty) ...[
+          if (!hasAiSession && chat.error.isNotEmpty) ...[
             const SizedBox(height: 12),
             AiDraftResultsView(meal: _mealType, onSendFollowUp: _sendAi),
           ],
@@ -1480,6 +1578,7 @@ class _ManualMealSheetState extends ConsumerState<_ManualMealSheet> {
       state.selectedDate,
       referenceToday: state.today,
     );
+    final isToday = state.selectedDate == state.today;
     final busy = _saving || state.foodWriteBusy;
 
     return PopScope(
@@ -1721,7 +1820,9 @@ class _ManualMealSheetState extends ConsumerState<_ManualMealSheet> {
                     child: Text(
                       _saving
                           ? '正在贴进口袋...'
-                          : '确认贴进今日${widget.mealType.label}',
+                          : isToday
+                          ? '确认贴进今日${widget.mealType.label}'
+                          : '确认贴进 ${BizDate.displayMonthDay(state.selectedDate)} ${widget.mealType.label}',
                     ),
                   ),
                 ],
@@ -1789,6 +1890,102 @@ class _CompactMacroInput extends StatelessWidget {
               focusedBorder: InputBorder.none,
               contentPadding: EdgeInsets.zero,
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact collapsible summary bar shown beneath the omnibox whenever an AI
+/// draft session exists, allowing the user to fold drafts away and resume live
+/// library search / quick meal reuse without losing pending drafts.
+class _AiDraftSummaryBar extends StatelessWidget {
+  const _AiDraftSummaryBar({
+    required this.unsettledCount,
+    required this.totalCount,
+    required this.allSettled,
+    required this.hasStoredDraft,
+    required this.hasInvalidDraft,
+    required this.expanded,
+    required this.canReset,
+    required this.onToggleExpanded,
+    required this.onReset,
+  });
+
+  final int unsettledCount;
+  final int totalCount;
+  final bool allSettled;
+  final bool hasStoredDraft;
+  final bool hasInvalidDraft;
+  final bool expanded;
+  final bool canReset;
+  final VoidCallback onToggleExpanded;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final dotColor = hasInvalidDraft
+        ? tokens.coral
+        : allSettled
+        ? tokens.sage
+        : tokens.blue;
+    final label = hasInvalidDraft && unsettledCount > 0
+        ? '还有 $unsettledCount 条 AI 草稿待修正'
+        : unsettledCount > 0
+        ? '还有 $unsettledCount 条 AI 草稿未核对'
+        : allSettled
+        ? (hasStoredDraft
+              ? '本轮 $totalCount 条 AI 草稿已全部处理'
+              : '本轮 $totalCount 条 AI 草稿已全部入账')
+        : '保留了上一轮 AI 对话';
+
+    return AiryCard(
+      key: const ValueKey('capture_ai_draft_summary_bar'),
+      radius: BodyTraceTokens.miniCardRadius,
+      padding: const EdgeInsets.fromLTRB(14, 9, 10, 9),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: tokens.inkPrimary,
+                fontFeatures: AppTheme.tabularNums,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          BodyTraceSoftChip(
+            label: expanded ? '收起' : '展开',
+            backgroundColor: expanded ? tokens.pill : tokens.blueSoft,
+            foregroundColor: expanded ? tokens.inkSecondary : tokens.blue,
+            fontSize: 11.5,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            onTap: onToggleExpanded,
+          ),
+          const SizedBox(width: 6),
+          BodyTraceSoftChip(
+            label: '清空',
+            backgroundColor: tokens.pill,
+            foregroundColor: tokens.inkSecondary,
+            fontSize: 11.5,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            onTap: canReset ? onReset : null,
           ),
         ],
       ),
