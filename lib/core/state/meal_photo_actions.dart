@@ -112,6 +112,136 @@ extension MealPhotoActions on BodyTraceController {
       token.cancel();
     }
     _photoRuns.clear();
+    _stickerRegenQueue.clear();
+    _failedStickerRegenIds.clear();
+    _inFlightStickerRegen.clear();
+  }
+
+  @visibleForTesting
+  Set<String> get failedStickerRegenerationIds =>
+      Set<String>.unmodifiable(_failedStickerRegenIds);
+
+  /// Enqueues background single-concurrency sticker regeneration for [photo]
+  /// when local sticker cache is missing (e.g. after device switch or relogin).
+  void enqueueStickerRegeneration(MealPhoto photo) {
+    if (!mounted ||
+        kIsWeb ||
+        photoOwner == null ||
+        _clearingRecords ||
+        _data.photoClearing ||
+        photo.id.isEmpty ||
+        photo.date != _data.selectedDate) {
+      return;
+    }
+    if (_failedStickerRegenIds.contains(photo.id) ||
+        (_inFlightStickerRegen[photo.id]?.dateEpoch == _dateEpoch) ||
+        _stickerRegenQueue.containsKey(photo.id)) {
+      return;
+    }
+    final localBytes = _data.demoPhotoBytes[photo.id];
+    if (localBytes == null &&
+        photo.thumbUrl.trim().isEmpty &&
+        photo.url.trim().isEmpty) {
+      // Offline snapshot strips signed URLs; wait until live URLs arrive.
+      return;
+    }
+    _stickerRegenQueue[photo.id] = photo;
+    if (!_stickerRegenDraining) {
+      unawaited(_drainStickerRegenQueue());
+    }
+  }
+
+  Future<void> _drainStickerRegenQueue() async {
+    if (_stickerRegenDraining) return;
+    _stickerRegenDraining = true;
+    try {
+      while (mounted && _stickerRegenQueue.isNotEmpty) {
+        final nextId = _stickerRegenQueue.keys.first;
+        final photo = _stickerRegenQueue.remove(nextId);
+        if (photo == null) continue;
+        if (photoOwner == null ||
+            _clearingRecords ||
+            _data.photoClearing ||
+            _failedStickerRegenIds.contains(photo.id)) {
+          continue;
+        }
+        if (photo.date != _data.selectedDate) {
+          // User switched away from this date; leave eligible for later visits.
+          continue;
+        }
+        final cached = await readMealSticker(photo.id);
+        if (cached != null) continue;
+        await regenerateMealSticker(photo, preferThumbnail: true);
+      }
+    } finally {
+      _stickerRegenDraining = false;
+    }
+  }
+
+  /// Regenerates and caches a missing die-cut sticker PNG for [photo].
+  /// Shares in-flight work if background healing is already processing [photo].
+  Future<Uint8List?> regenerateMealSticker(
+    MealPhoto photo, {
+    Uint8List? localJpeg,
+    bool preferThumbnail = false,
+  }) {
+    if (kIsWeb || photoOwner == null || photo.id.isEmpty) {
+      return Future<Uint8List?>.value();
+    }
+    final existing = _inFlightStickerRegen[photo.id];
+    if (existing != null && existing.dateEpoch == _dateEpoch) {
+      return existing.task;
+    }
+    final slot = capturePhotoSlot(photo.mealType);
+    if (slot.date != photo.date) return Future<Uint8List?>.value();
+
+    final epoch = _dateEpoch;
+    late final Future<Uint8List?> task;
+    task = _runStickerRegeneration(
+      photo,
+      slot,
+      localJpeg: localJpeg ?? _data.demoPhotoBytes[photo.id],
+      preferThumbnail: preferThumbnail,
+    ).whenComplete(() {
+      if (identical(_inFlightStickerRegen[photo.id]?.task, task)) {
+        _inFlightStickerRegen.remove(photo.id);
+      }
+    });
+    _inFlightStickerRegen[photo.id] = (dateEpoch: epoch, task: task);
+    return task;
+  }
+
+  Future<Uint8List?> _runStickerRegeneration(
+    MealPhoto photo,
+    MealPhotoSlot slot, {
+    Uint8List? localJpeg,
+    required bool preferThumbnail,
+  }) async {
+    final attempt = await downloadAndCutoutSticker(
+      photo: photo,
+      baseUrl: _data.baseUrl,
+      isStillCurrent: () => isPhotoSlotCurrent(slot),
+      localJpeg: localJpeg,
+      preferThumbnail: preferThumbnail,
+      debugMode: _debugHttpStickerRegenOverride ?? kDebugMode,
+      cutout: _stickerCutout,
+      fetcher: _stickerSourceFetcher,
+    );
+    if (!isPhotoSlotCurrent(slot)) return null;
+    if (attempt.status == StickerRegenerationStatus.ok &&
+        attempt.pngBytes != null) {
+      _failedStickerRegenIds.remove(photo.id);
+      final saved = await saveRegeneratedSticker(
+        photo,
+        slot,
+        attempt.pngBytes!,
+      );
+      return saved ? attempt.pngBytes : null;
+    }
+    if (attempt.isPermanentFailure) {
+      _failedStickerRegenIds.add(photo.id);
+    }
+    return null;
   }
 
   void _endPhotoSession() {
@@ -619,6 +749,8 @@ extension MealPhotoActions on BodyTraceController {
         await _deletePhotoOnServer(photo.id, slot, token);
       }
       if (!_runningPhoto(slot, token)) return;
+      _stickerRegenQueue.remove(photo.id);
+      _failedStickerRegenIds.remove(photo.id);
       _applyPhotoChange(slot, photo.id, null);
       if (_data.isDemo) {
         _data = _data.copyWith(

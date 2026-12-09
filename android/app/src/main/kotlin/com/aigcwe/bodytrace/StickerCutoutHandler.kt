@@ -19,12 +19,14 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.nio.FloatBuffer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
@@ -34,12 +36,13 @@ private const val MODEL = "models/u2netp.onnx"
 private val inferenceLock = Mutex()
 
 internal class StickerCutoutHandler(
-    private val context: Context,
+    context: Context,
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler {
+    private val appContext = context.applicationContext
     private val channel = MethodChannel(messenger, "com.bodytrace/sticker_cutout")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val hasModel by lazy { runCatching { context.assets.openFd(MODEL).use { it.length > 0 } }.getOrDefault(false) }
+    private val hasModel by lazy { runCatching { appContext.assets.openFd(MODEL).use { it.length > 0 } }.getOrDefault(false) }
 
     init { channel.setMethodCallHandler(this) }
 
@@ -54,6 +57,48 @@ internal class StickerCutoutHandler(
                 "supported" to hasModel, "engine" to if (hasModel) ENGINE else "none",
                 "reason" to if (hasModel) null else "设备缺少离线抠图模型。",
             ))
+            "warmUp" -> {
+                val start = SystemClock.elapsedRealtime()
+                if (!hasModel) {
+                    result.success(mapOf(
+                        "status" to "unsupported",
+                        "engine" to "none",
+                        "durationMs" to 0L,
+                    ))
+                } else {
+                    scope.launch {
+                        val response = withContext(Dispatchers.Default) {
+                            try {
+                                StickerInference.ensureSession(appContext)
+                                mapOf(
+                                    "status" to "ok",
+                                    "engine" to ENGINE,
+                                    "durationMs" to SystemClock.elapsedRealtime() - start,
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: LinkageError) {
+                                mapOf(
+                                    "status" to "unsupported",
+                                    "engine" to "none",
+                                    "durationMs" to SystemClock.elapsedRealtime() - start,
+                                )
+                            } catch (_: Exception) {
+                                mapOf(
+                                    "status" to "error",
+                                    "engine" to ENGINE,
+                                    "durationMs" to SystemClock.elapsedRealtime() - start,
+                                )
+                            }
+                        }
+                        Log.i(
+                            "BodyTraceCutout",
+                            "warmUp engine=${response["engine"]} status=${response["status"]} durationMs=${response["durationMs"]}",
+                        )
+                        result.success(response)
+                    }
+                }
+            }
             "generateSticker" -> {
                 val bytes = call.argument<ByteArray>("bytes")
                 val edge = call.argument<Number>("maxEdgePx")?.toInt() ?: 512
@@ -76,12 +121,15 @@ internal class StickerCutoutHandler(
                             // A Dart timeout does not stop native inference. Never queue old photos.
                             if (!inferenceLock.tryLock()) return@withContext reply("error", "贴纸处理中。")
                             try {
-                                val generated = generate(bytes, edge, border, padding)
+                                val model = StickerInference.ensureSession(appContext)
+                                val generated = generate(model, bytes, edge, border, padding)
                                 mapOf(
                                     "status" to if (generated.first == null) "no_subject" else "ok",
                                     "engine" to ENGINE, "durationMs" to SystemClock.elapsedRealtime() - start,
                                     "pngBytes" to generated.first, "foregroundRatio" to generated.second,
                                 )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (_: Exception) {
                                 reply("error", "暂时无法生成贴纸，仍可保存原图。")
                             } catch (_: LinkageError) {
@@ -100,7 +148,7 @@ internal class StickerCutoutHandler(
         }
     }
 
-    private fun generate(bytes: ByteArray, edge: Int, border: Float, padding: Float): Pair<ByteArray?, Double> {
+    private fun generate(model: OrtSession, bytes: ByteArray, edge: Int, border: Float, padding: Float): Pair<ByteArray?, Double> {
         val image = decodeUpright(bytes, edge)
         val width = image.width
         val height = image.height
@@ -111,7 +159,7 @@ internal class StickerCutoutHandler(
             image.recycle()
         }
         val input = StickerMask.modelInput(pixels, width, height) ?: return null to 0.0
-        val prediction = StickerInference.run(context, input)
+        val prediction = StickerInference.run(model, input)
         val alpha = StickerMask.softAlpha(prediction, width, height) ?: return null to 0.0
         val ratio = alpha.count { it >= 128 }.toDouble() / alpha.size
         if (ratio < 0.03 || ratio > 0.94) return null to ratio
@@ -179,14 +227,18 @@ internal class StickerCutoutHandler(
     }
 }
 
-// Application lifetime. Access is serialized by inferenceLock, including the first load.
+// Application lifetime. Session initialization is serialized by sessionLock so
+// background warmUp never causes an immediate first capture to fail tryLock().
 private object StickerInference {
-    private var session: OrtSession? = null
+    private val sessionLock = Mutex()
+    @Volatile private var session: OrtSession? = null
     private var options: OrtSession.SessionOptions? = null
 
-    fun run(context: Context, input: FloatArray): FloatArray {
-        val env = OrtEnvironment.getEnvironment()
-        val model = session ?: run {
+    suspend fun ensureSession(context: Context): OrtSession {
+        session?.let { return it }
+        return sessionLock.withLock {
+            session?.let { return@withLock it }
+            val env = OrtEnvironment.getEnvironment()
             val config = OrtSession.SessionOptions()
             try {
                 config.setIntraOpNumThreads(min(4, Runtime.getRuntime().availableProcessors()))
@@ -194,12 +246,19 @@ private object StickerInference {
                 // PYB110 retained another ~300 MiB after the first run with a cached memory pattern.
                 config.setMemoryPatternOptimization(false)
                 val weights = context.assets.open(MODEL).use { it.readBytes() }
-                env.createSession(weights, config).also { session = it; options = config }
+                env.createSession(weights, config).also {
+                    session = it
+                    options = config
+                }
             } catch (error: Throwable) {
                 config.close()
                 throw error
             }
         }
+    }
+
+    fun run(model: OrtSession, input: FloatArray): FloatArray {
+        val env = OrtEnvironment.getEnvironment()
         val shape = longArrayOf(1, 3, StickerMask.SIZE.toLong(), StickerMask.SIZE.toLong())
         OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
             model.run(mapOf(model.inputNames.first() to tensor), setOf(model.outputNames.first())).use { result ->

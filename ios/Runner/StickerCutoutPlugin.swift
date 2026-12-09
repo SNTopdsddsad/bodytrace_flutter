@@ -29,6 +29,12 @@ final class StickerCutoutPlugin: NSObject, FlutterPlugin {
       } else {
         result(["supported": false, "engine": "none", "reason": "当前系统支持原图拍立得预览。"])
       }
+    case "warmUp":
+      if #available(iOS 17, *) {
+        result(["status": "ok", "engine": Self.engine, "durationMs": 0])
+      } else {
+        result(["status": "unsupported", "engine": "none", "durationMs": 0])
+      }
     case "generateSticker":
       guard #available(iOS 17, *) else {
         result(["status": "unsupported", "engine": "none", "durationMs": 0])

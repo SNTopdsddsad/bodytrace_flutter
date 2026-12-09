@@ -1,17 +1,18 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
-import '../../core/media/meal_sticker_regeneration.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../capture/quick_capture_screen.dart';
 import 'meal_photo_image.dart';
@@ -65,6 +66,7 @@ class MealPhotoHeroSlot extends StatelessWidget {
               photo: first,
               sticker: true,
               thumbnail: true,
+              autoRegenerate: true,
             ),
           )
         : SizedBox.square(
@@ -86,6 +88,7 @@ class MealPhotoHeroSlot extends StatelessWidget {
                           photo: photos[1],
                           sticker: true,
                           thumbnail: true,
+                          autoRegenerate: true,
                         ),
                       ),
                     ),
@@ -103,6 +106,7 @@ class MealPhotoHeroSlot extends StatelessWidget {
                         photo: first,
                         sticker: true,
                         thumbnail: true,
+                        autoRegenerate: true,
                       ),
                     ),
                   ),
@@ -195,6 +199,7 @@ class MealDetailPhotoHero extends StatelessWidget {
                   photo: primary,
                   sticker: true,
                   thumbnail: false,
+                  autoRegenerate: true,
                 ),
               ),
               const SizedBox(height: 8),
@@ -372,7 +377,11 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                         if (context.mounted &&
                             controller.isPhotoSlotCurrent(slot)) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('核对失败：$error')),
+                            SnackBar(
+                              content: Text(
+                                _photoErrorMessage(error, '核对失败，请稍后重试。'),
+                              ),
+                            ),
                           );
                         }
                       }
@@ -392,27 +401,11 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                   ? null
                   : () async {
                       final slot = controller.capturePhotoSlot(type);
-                      final confirmed = await showDialog<bool>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('放弃待核对照片？'),
-                          content: const Text(
-                            '将移除本机待核对项，已经上传的餐照仍可在日记刷新查看。',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, false),
-                              child: const Text('取消'),
-                            ),
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx, true),
-                              child: Text(
-                                '确认放弃',
-                                style: TextStyle(color: ctx.tokens.coral),
-                              ),
-                            ),
-                          ],
-                        ),
+                      final confirmed = await _showPhotoConfirmSheet(
+                        context,
+                        title: '放弃待核对照片？',
+                        description: '将移除本机待核对项，已经上传的餐照仍可在日记刷新查看。',
+                        confirmLabel: '确认放弃',
                       );
                       if (confirmed == true &&
                           context.mounted &&
@@ -423,7 +416,11 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                           if (context.mounted &&
                               controller.isPhotoSlotCurrent(slot)) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('放弃失败：$error')),
+                              SnackBar(
+                                content: Text(
+                                  _photoErrorMessage(error, '放弃失败，请稍后重试。'),
+                                ),
+                              ),
                             );
                           }
                         }
@@ -514,17 +511,136 @@ class MealPhotoCard extends ConsumerWidget {
   }
 }
 
+String _photoErrorMessage(Object error, String fallback) {
+  if (error is ApiException) return error.message;
+  if (error is FormatException) return error.message;
+  return fallback;
+}
+
+Future<bool?> _showPhotoConfirmSheet(
+  BuildContext context, {
+  required String title,
+  required String description,
+  required String confirmLabel,
+}) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheetCtx) {
+      final tokens = sheetCtx.tokens;
+      return BodyTraceSheetFrame(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                BodyTraceSheetCloseButton(
+                  onTap: () => Navigator.of(sheetCtx).pop(false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              description,
+              style: TextStyle(
+                fontSize: 13.5,
+                height: 1.45,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: Material(
+                    color: tokens.pill,
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => Navigator.of(sheetCtx).pop(false),
+                      child: SizedBox(
+                        height: 44,
+                        child: Center(
+                          child: Text(
+                            '取消',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Material(
+                    color: tokens.coralSoft,
+                    shape: const StadiumBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        Navigator.of(sheetCtx).pop(true);
+                      },
+                      child: SizedBox(
+                        height: 44,
+                        child: Center(
+                          child: Text(
+                            confirmLabel,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.coral,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _StoredPhoto extends ConsumerWidget {
   const _StoredPhoto({
     super.key,
     required this.photo,
     required this.sticker,
     this.thumbnail = false,
+    this.autoRegenerate = false,
     this.viewerSticker,
   });
   final MealPhoto photo;
   final bool sticker;
   final bool thumbnail;
+  final bool autoRegenerate;
   final Future<Uint8List?>? viewerSticker;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -539,9 +655,19 @@ class _StoredPhoto extends ConsumerWidget {
       return MealPhotoImage(original: original, stickerMode: false);
     }
     if (viewerSticker == null) {
+      final stickerAsync = ref.watch(mealStickerProvider(photo.id));
+      if (autoRegenerate &&
+          !kIsWeb &&
+          stickerAsync.hasValue &&
+          stickerAsync.value == null) {
+        final controller = ref.read(bodyTraceControllerProvider.notifier);
+        Future<void>.microtask(
+          () => controller.enqueueStickerRegeneration(photo),
+        );
+      }
       return MealPhotoImage(
         original: original,
-        sticker: ref.watch(mealStickerProvider(photo.id)).valueOrNull,
+        sticker: stickerAsync.valueOrNull,
         thumbnail: thumbnail,
       );
     }
@@ -570,24 +696,38 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
   bool _deleting = false;
   final _stickerPreviews = <String, Future<Uint8List?>>{};
 
-  Future<Uint8List?> _viewerSticker(MealPhoto photo) =>
-      _stickerPreviews.putIfAbsent(photo.id, () async {
-        final controller = ref.read(bodyTraceControllerProvider.notifier);
-        final slot = controller.capturePhotoSlot(photo.mealType);
-        final cached = await controller.readMealSticker(photo.id);
-        if (cached != null ||
-            kIsWeb ||
-            !mounted ||
-            !controller.isPhotoSlotCurrent(slot)) {
-          return cached;
+  Future<Uint8List?> _viewerSticker(MealPhoto photo) {
+    final existing = _stickerPreviews[photo.id];
+    if (existing != null) return existing;
+    late final Future<Uint8List?> task;
+    task = () async {
+      final controller = ref.read(bodyTraceControllerProvider.notifier);
+      if (controller.photoOwner == null) return null;
+      final slot = controller.capturePhotoSlot(photo.mealType);
+      final cached = await controller.readMealSticker(photo.id);
+      if (cached != null ||
+          kIsWeb ||
+          !mounted ||
+          !controller.isPhotoSlotCurrent(slot)) {
+        return cached;
+      }
+      return controller.regenerateMealSticker(
+        photo,
+        localJpeg: ref
+            .read(bodyTraceControllerProvider)
+            .demoPhotoBytes[photo.id],
+      );
+    }();
+    _stickerPreviews[photo.id] = task;
+    unawaited(
+      task.then((bytes) {
+        if (bytes == null && identical(_stickerPreviews[photo.id], task)) {
+          _stickerPreviews.remove(photo.id);
         }
-        return controller.regenerateMealSticker(
-          photo,
-          localJpeg: ref
-              .read(bodyTraceControllerProvider)
-              .demoPhotoBytes[photo.id],
-        );
-      });
+      }),
+    );
+    return task;
+  }
   List<MealPhoto> _photos(BodyTraceState state) =>
       state.summary?.date != widget.photo.date
       ? []
@@ -616,44 +756,43 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
     if (_deleting) return;
     setState(() => _deleting = true);
     final controller = ref.read(bodyTraceControllerProvider.notifier);
-    final slot = controller.capturePhotoSlot(photo.mealType);
+    MealPhotoSlot? slot;
     try {
-      final yes = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('删除这张餐照？'),
-          content: const Text('删除照片不影响已记录的食物营养。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text('删除', style: TextStyle(color: ctx.tokens.coral)),
-            ),
-          ],
-        ),
+      slot = controller.capturePhotoSlot(photo.mealType);
+      final yes = await _showPhotoConfirmSheet(
+        context,
+        title: '删除这张餐照？',
+        description: '删除照片不影响已记录的食物营养。',
+        confirmLabel: '删除',
       );
       if (yes != true || !mounted || !controller.isPhotoSlotCurrent(slot)) {
         return;
       }
       await controller.deleteMealPhoto(photo);
+      _stickerPreviews.remove(photo.id);
       if (!mounted ||
           !controller.isPhotoSlotCurrent(slot) ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
+      final remaining = _photos(ref.read(bodyTraceControllerProvider));
       final messenger = ScaffoldMessenger.of(context);
-      Navigator.pop(context);
+      if (remaining.isEmpty) {
+        Navigator.pop(context);
+        messenger.showSnackBar(const SnackBar(content: Text('餐照已删除')));
+        return;
+      }
+      final nextPage = _page.clamp(0, remaining.length - 1);
+      setState(() => _page = nextPage);
+      if (_pages.hasClients && _pages.page?.round() != nextPage) {
+        _pages.jumpToPage(nextPage);
+      }
       messenger.showSnackBar(const SnackBar(content: Text('餐照已删除')));
     } catch (error) {
-      if (mounted && controller.isPhotoSlotCurrent(slot)) {
+      if (mounted && (slot == null || controller.isPhotoSlotCurrent(slot))) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              error is ApiException ? error.message : '餐照删除失败，请稍后重试。',
-            ),
+            content: Text(_photoErrorMessage(error, '餐照删除失败，请稍后重试。')),
           ),
         );
       }
@@ -664,39 +803,69 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     final photos = _photos(ref.watch(bodyTraceControllerProvider));
-    final current = photos.isEmpty
-        ? null
-        : photos[_page.clamp(0, photos.length - 1)];
+    final activeIndex = photos.isEmpty ? 0 : _page.clamp(0, photos.length - 1);
+    final current = photos.isEmpty ? null : photos[activeIndex];
     return AmbientScaffold(
-      wash: AmbientWash.yellow,
+      wash: widget.photo.mealType.wash,
       body: Column(
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: '返回',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.arrow_back),
-              ),
-              Expanded(
-                child: Text(
-                  '${widget.photo.mealType.label}餐照',
-                  textAlign: TextAlign.center,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                _ViewerCirclePillButton(
+                  tooltip: '返回',
+                  icon: Icons.arrow_back_ios_new_rounded,
+                  iconSize: 16,
+                  onTap: () => Navigator.pop(context),
                 ),
-              ),
-              IconButton(
-                tooltip: '删除餐照',
-                onPressed: current == null || _deleting
-                    ? null
-                    : () => _delete(current),
-                icon: const Icon(Icons.delete_outline),
-              ),
-            ],
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${widget.photo.mealType.label}餐照',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                      Text(
+                        BizDate.displayMonthDay(widget.photo.date),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _ViewerCirclePillButton(
+                  tooltip: '删除餐照',
+                  icon: Icons.delete_outline_rounded,
+                  iconSize: 19,
+                  foregroundColor: tokens.coral,
+                  onTap: current == null || _deleting
+                      ? null
+                      : () => _delete(current),
+                ),
+              ],
+            ),
           ),
           Expanded(
             child: photos.isEmpty
-                ? const Center(child: Text('这张餐照已移除'))
+                ? Center(
+                    child: Text(
+                      '这张餐照已移除',
+                      style: TextStyle(color: tokens.inkSecondary),
+                    ),
+                  )
                 : PageView.builder(
                     controller: _pages,
                     onPageChanged: (index) => setState(() => _page = index),
@@ -715,7 +884,7 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
                                 key: ValueKey(photo.id),
                                 photo: photo,
                                 sticker: _sticker,
-                                viewerSticker: _sticker && index == _page
+                                viewerSticker: _sticker && index == activeIndex
                                     ? _viewerSticker(photo)
                                     : null,
                               ),
@@ -728,20 +897,97 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
           ),
           if (current != null)
             Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 18),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('${photos.indexOf(current) + 1} / ${photos.length}'),
-                  const SizedBox(width: 16),
-                  FilledButton.tonal(
-                    onPressed: () => setState(() => _sticker = !_sticker),
-                    child: Text(_sticker ? '查看原图' : '查看贴纸'),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.card.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${activeIndex + 1} / ${photos.length}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkSecondary,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  BodyTraceSoftChip(
+                    key: const ValueKey('viewer_toggle_sticker_button'),
+                    selected: _sticker,
+                    backgroundColor: tokens.card.withValues(alpha: 0.92),
+                    icon: _sticker
+                        ? Icons.photo_outlined
+                        : Icons.auto_awesome_rounded,
+                    label: _sticker ? '查看原图' : '查看贴纸',
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 9,
+                    ),
+                    fontSize: 13,
+                    onTap: () => setState(() => _sticker = !_sticker),
                   ),
                 ],
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _ViewerCirclePillButton extends StatelessWidget {
+  const _ViewerCirclePillButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.iconSize = 18,
+    this.foregroundColor,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final double iconSize;
+  final Color? foregroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final fg = onTap == null
+        ? tokens.inkMuted
+        : (foregroundColor ?? tokens.inkPrimary);
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: tokens.card.withValues(alpha: 0.9),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            customBorder: const CircleBorder(),
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Center(
+                child: Icon(icon, size: iconSize, color: fg),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

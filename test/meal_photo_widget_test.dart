@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:bodytrace_flutter/core/config/app_config.dart';
@@ -6,18 +7,22 @@ import 'package:bodytrace_flutter/core/media/meal_photo_preparer.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/models/auth_models.dart';
 import 'package:bodytrace_flutter/core/models/meal_models.dart';
+import 'package:bodytrace_flutter/core/native/sticker_cutout_service.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
+import 'package:bodytrace_flutter/core/widgets/journal_form_widgets.dart';
 import 'package:bodytrace_flutter/features/capture/meal_photo_camera.dart';
 import 'package:bodytrace_flutter/features/journal/meal_photo_card.dart';
 import 'package:bodytrace_flutter/features/journal/meal_photo_image.dart';
 import 'package:bodytrace_flutter/features/shell/app_shell.dart';
+import 'package:camera/camera.dart' show CameraPreview, XFile;
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show MethodChannel, rootBundle;
+import 'package:flutter/services.dart'
+    show DeviceOrientation, MethodChannel, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -155,6 +160,191 @@ class _PermissionCamera extends CameraPlatform {
 
   @override
   Future<void> dispose(int cameraId) async {}
+}
+
+class _InteractiveCameraPlatform extends CameraPlatform {
+  final _events = StreamController<CameraEvent>.broadcast();
+  final focusPoints = <math.Point<double>?>[];
+  final exposurePoints = <math.Point<double>?>[];
+  final flashModes = <FlashMode>[];
+  final createdCameras = <CameraDescription>[];
+  int _nextId = 1;
+
+  @override
+  Future<List<CameraDescription>> availableCameras() async => const [
+    CameraDescription(
+      name: 'back',
+      lensDirection: CameraLensDirection.back,
+      sensorOrientation: 90,
+    ),
+    CameraDescription(
+      name: 'front',
+      lensDirection: CameraLensDirection.front,
+      sensorOrientation: 270,
+    ),
+  ];
+
+  @override
+  Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() =>
+      Stream<DeviceOrientationChangedEvent>.value(
+        const DeviceOrientationChangedEvent(DeviceOrientation.portraitUp),
+      );
+
+  @override
+  Future<int> createCameraWithSettings(
+    CameraDescription cameraDescription,
+    MediaSettings? mediaSettings,
+  ) async {
+    createdCameras.add(cameraDescription);
+    return _nextId++;
+  }
+
+  @override
+  Future<void> initializeCamera(
+    int cameraId, {
+    ImageFormatGroup imageFormatGroup = ImageFormatGroup.unknown,
+  }) async {
+    Future<void>.microtask(() {
+      if (!_events.isClosed) {
+        _events.add(
+          CameraInitializedEvent(
+            cameraId,
+            1920,
+            1080,
+            ExposureMode.auto,
+            true,
+            FocusMode.auto,
+            true,
+          ),
+        );
+      }
+    });
+  }
+
+  @override
+  Stream<CameraInitializedEvent> onCameraInitialized(int cameraId) =>
+      _events.stream.whereType<CameraInitializedEvent>().where(
+        (e) => e.cameraId == cameraId,
+      );
+
+  @override
+  Stream<CameraResolutionChangedEvent> onCameraResolutionChanged(
+    int cameraId,
+  ) => _events.stream.whereType<CameraResolutionChangedEvent>().where(
+    (e) => e.cameraId == cameraId,
+  );
+
+  @override
+  Stream<CameraClosingEvent> onCameraClosing(int cameraId) =>
+      _events.stream.whereType<CameraClosingEvent>().where(
+        (e) => e.cameraId == cameraId,
+      );
+
+  @override
+  Stream<CameraErrorEvent> onCameraError(int cameraId) =>
+      _events.stream.whereType<CameraErrorEvent>().where(
+        (e) => e.cameraId == cameraId,
+      );
+
+  @override
+  Future<void> setFlashMode(int cameraId, FlashMode mode) async {
+    flashModes.add(mode);
+  }
+
+  @override
+  Future<void> setFocusMode(int cameraId, FocusMode mode) async {}
+
+  @override
+  Future<void> setFocusPoint(int cameraId, math.Point<double>? point) async {
+    focusPoints.add(point);
+  }
+
+  @override
+  Future<void> setExposureMode(int cameraId, ExposureMode mode) async {}
+
+  @override
+  Future<void> setExposurePoint(int cameraId, math.Point<double>? point) async {
+    exposurePoints.add(point);
+  }
+
+  @override
+  Widget buildPreview(int cameraId) =>
+      Container(key: ValueKey('preview_$cameraId'));
+
+  @override
+  Future<void> dispose(int cameraId) async {}
+}
+
+extension _WhereTypeStream<T> on Stream<T> {
+  Stream<R> whereType<R>() => where((event) => event is R).cast<R>();
+}
+
+class _DeleteReadyPhotoApi extends _PhotoApi {
+  final activeIds = <String>['p0', 'p1', 'p2'];
+  final deletedIds = <String>[];
+
+  Map<String, dynamic> summaryJson(String date) => {
+    'date': date,
+    'byMeal': [
+      if (activeIds.isNotEmpty)
+        {
+          'mealType': 'lunch',
+          'photos': [
+            for (var i = 0; i < activeIds.length; i++)
+              {
+                'id': activeIds[i],
+                'date': date,
+                'mealType': 'lunch',
+                'url': 'https://example.test/${activeIds[i]}.jpg',
+                'thumbUrl': 'https://example.test/${activeIds[i]}-thumb.webp',
+                'width': 800,
+                'height': 600,
+                'position': i,
+              },
+          ],
+        },
+    ],
+  };
+
+  @override
+  Future<Response<dynamic>> photoRequest(
+    String method,
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+    required Duration timeout,
+  }) async {
+    methods.add('$method $path');
+    if (method == 'DELETE') {
+      final id = path.split('/').last;
+      deletedIds.add(id);
+      activeIds.remove(id);
+      return Response(
+        requestOptions: RequestOptions(path: path),
+        statusCode: 200,
+        data: {'ok': true},
+      );
+    }
+    return Response(
+      requestOptions: RequestOptions(path: path),
+      statusCode: 200,
+      data: {'photo': null},
+    );
+  }
+
+  @override
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) async {
+    if (path == '/api/v1/summary') {
+      final date = (queryParameters?['date'] ?? '').toString();
+      return summaryJson(date);
+    }
+    return {};
+  }
 }
 
 void main() {
@@ -491,4 +681,233 @@ void main() {
     expect(container.read(bodyTraceControllerProvider).pendingPhotos, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    '真机相机铺满无灰边，支持预热、点击对焦测光、闪光灯三态切换与前后镜头切换',
+    (tester) async {
+      StickerCutoutService.resetWarmStateForTesting();
+      addTearDown(StickerCutoutService.resetWarmStateForTesting);
+      final camera = _InteractiveCameraPlatform();
+      final previous = CameraPlatform.instance;
+      CameraPlatform.instance = camera;
+      addTearDown(() => CameraPlatform.instance = previous);
+
+      var warmUpCalled = 0;
+      const channel = MethodChannel('com.bodytrace/sticker_cutout');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'warmUp') {
+          warmUpCalled++;
+          return {'status': 'ok', 'engine': 'android_onnx_u2netp'};
+        }
+        return {'supported': true};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _open(
+        tester,
+        _LiveController(_PhotoApi()),
+        home: Scaffold(
+          body: MealPhotoCamera(
+            mealType: MealType.lunch,
+            onMealChanged: (_) {},
+            onFinished: (_, _) {},
+          ),
+        ),
+      );
+
+      expect(warmUpCalled, 1);
+      expect(camera.createdCameras.single.lensDirection, CameraLensDirection.back);
+
+      // Viewfinder wraps CameraPreview inside FittedBox(fit: BoxFit.cover) to eliminate gray bars.
+      final coverBox = find.ancestor(
+        of: find.byType(CameraPreview),
+        matching: find.byWidgetPredicate(
+          (w) => w is FittedBox && w.fit == BoxFit.cover,
+        ),
+      );
+      expect(coverBox, findsOneWidget);
+
+      // Tap center of viewfinder -> triggers focus + exposure + focus ring indicator.
+      await tester.tap(find.byKey(const ValueKey('camera_viewfinder_tap_area')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('camera_focus_ring')), findsOneWidget);
+      expect(camera.focusPoints, hasLength(1));
+      expect(camera.focusPoints.single!.x, closeTo(0.5, 0.01));
+      expect(camera.focusPoints.single!.y, closeTo(0.5, 0.01));
+      expect(camera.exposurePoints, hasLength(1));
+      expect(camera.exposurePoints.single!.x, closeTo(0.5, 0.01));
+      expect(camera.exposurePoints.single!.y, closeTo(0.5, 0.01));
+
+      // Focus ring auto-dismisses cleanly after 900ms with no leaked timers.
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const ValueKey('camera_focus_ring')), findsNothing);
+
+      // Cycle flash mode: 闪光关 -> 自动 -> 常亮 -> 闪光关
+      expect(find.text('闪光关'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('camera_flash_toggle')));
+      expect(find.text('自动'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('camera_flash_toggle')));
+      expect(find.text('常亮'), findsOneWidget);
+      await _tap(tester, find.byKey(const ValueKey('camera_flash_toggle')));
+      expect(find.text('闪光关'), findsOneWidget);
+      expect(
+        camera.flashModes.sublist(camera.flashModes.length - 3),
+        [FlashMode.auto, FlashMode.torch, FlashMode.off],
+      );
+
+      // Switch to front lens -> hides flash toggle on front camera.
+      await _tap(tester, find.byKey(const ValueKey('camera_lens_toggle')));
+      expect(camera.createdCameras.last.lensDirection, CameraLensDirection.front);
+      expect(find.byKey(const ValueKey('camera_flash_toggle')), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('相册多选 3 张后可单删中间第 2 张，最终仅上传剩余 2 张', (tester) async {
+    final controller = _LiveController(_PhotoApi())..enterDemoMode();
+    final p1 = Uint8List.sublistView(
+      await rootBundle.load('assets/demo_photos/coffee.jpg'),
+    );
+    final p2 = Uint8List.fromList([...p1, 2]);
+    final p3 = Uint8List.fromList([...p1, 3, 4]);
+    final results = <MealPhotoBatchResult>[];
+
+    final container = await _open(
+      tester,
+      controller,
+      home: Scaffold(
+        body: MealPhotoCamera(
+          mealType: MealType.lunch,
+          onMealChanged: (_) {},
+          onFinished: (_, result) => results.add(result),
+          pickGallery: () async => [
+            XFile.fromData(p1, name: '1.jpg'),
+            XFile.fromData(p2, name: '2.jpg'),
+            XFile.fromData(p3, name: '3.jpg'),
+          ],
+          preparer: _SamplePreparer(),
+        ),
+      ),
+    );
+
+    await _tap(tester, find.byTooltip('相册'));
+    await _tap(tester, find.text('从设备相册选择'));
+    expect(find.text('1 / 3'), findsOneWidget);
+
+    // Navigate to middle photo #2 and delete only that draft.
+    await _tap(tester, find.byTooltip('下一张'));
+    expect(find.text('2 / 3'), findsOneWidget);
+    await _tap(tester, find.byTooltip('移除当前张'));
+
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(find.textContaining('已选择 2 张'), findsOneWidget);
+
+    await _tap(tester, find.text('贴进午餐'));
+    expect(results.single.saved, 2);
+    final savedLengths = container
+        .read(bodyTraceControllerProvider)
+        .demoPhotoBytes
+        .values
+        .map((bytes) => bytes.length)
+        .toSet();
+    expect(savedLengths, {p1.length, p3.length});
+    expect(savedLengths, isNot(contains(p2.length)));
+  });
+
+  testWidgets(
+    '清空贴纸缓存后首页自动恢复白边贴纸；大图页 3 张删第 2 张留在查看器，删空才退页',
+    (tester) async {
+      final png = Uint8List.sublistView(
+        await rootBundle.load('assets/demo_photos/coffee_sticker.png'),
+      );
+      const channel = MethodChannel('com.bodytrace/sticker_cutout');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'isSupported') {
+          return {'supported': true, 'engine': 'ios_vision'};
+        }
+        return {'status': 'ok', 'engine': 'ios_vision', 'pngBytes': png};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final api = _DeleteReadyPhotoApi();
+      final controller = BodyTraceController(
+        secureStore: MemoryKeyValueStore(),
+        apiClient: api,
+        stickerCache: StickerCacheStore.memory(),
+        stickerSourceFetcher: (_) async => Uint8List.fromList([1, 2, 3]),
+        autoBootstrap: false,
+      );
+      final today = controller.state.selectedDate;
+      controller.state = controller.state.copyWith(
+        mode: AppSessionMode.live,
+        user: const AuthUser(id: 'u-step06', name: '测试'),
+        summary: DailySummary.fromJson(api.summaryJson(today)),
+      );
+
+      await _open(
+        tester,
+        controller,
+        home: Scaffold(
+          body: Consumer(
+            builder: (context, ref, _) {
+              final s = ref.watch(bodyTraceControllerProvider);
+              final group =
+                  s.summary?.byMeal.firstOrNull ??
+                  const MealGroup(
+                    mealType: MealType.lunch,
+                    label: '午餐',
+                    entries: [],
+                    photos: [],
+                  );
+              return Center(child: MealPhotoHeroSlot(group: group));
+            },
+          ),
+        ),
+      );
+
+      // Home MealPhotoHeroSlot automatically healed local stickers after cache miss!
+      final healedImages = tester
+          .widgetList<MealPhotoImage>(find.byType(MealPhotoImage))
+          .toList();
+      expect(healedImages, isNotEmpty);
+      expect(healedImages.every((w) => w.sticker != null), isTrue);
+
+      // Tap MealPhotoHeroSlot -> opens _MealPhotoViewer with 3 photos.
+      await _tap(tester, find.byType(MealPhotoHeroSlot));
+      expect(find.text('1 / 3'), findsOneWidget);
+
+      // Swipe to photo #2 (p1) and delete it via BodyTraceSheetFrame.
+      await tester.fling(find.byType(PageView), const Offset(-300, 0), 900);
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+
+      await _tap(tester, find.byTooltip('删除餐照'));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(BodyTraceSheetFrame), findsOneWidget);
+      expect(find.text('删除照片不影响已记录的食物营养。'), findsOneWidget);
+
+      await _tap(tester, find.text('删除'));
+
+      // Stays in viewer showing 2 / 2 instead of popping!
+      expect(api.deletedIds, ['p1']);
+      expect(find.text('午餐餐照'), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+
+      // Delete remaining p2 -> stays in viewer showing 1 / 1.
+      await _tap(tester, find.byTooltip('删除餐照'));
+      await _tap(tester, find.text('删除'));
+      expect(find.text('1 / 1'), findsOneWidget);
+
+      // Delete final photo p0 -> automatically pops back out of viewer!
+      await _tap(tester, find.byTooltip('删除餐照'));
+      await _tap(tester, find.text('删除'));
+      expect(find.text('午餐餐照'), findsNothing);
+      expect(find.byType(MealPhotoHeroSlot), findsOneWidget);
+    },
+  );
 }

@@ -28,7 +28,20 @@ class StickerCutoutService {
     : _channel = channel ?? const MethodChannel(channelName);
 
   static const channelName = 'com.bodytrace/sticker_cutout';
+  static const firstCallTimeout = Duration(seconds: 6);
+  static const steadyCallTimeout = Duration(seconds: 3);
+
+  static final Set<String> _warmedChannels = <String>{};
+
   final MethodChannel _channel;
+
+  @visibleForTesting
+  bool get isEngineWarmed => _warmedChannels.contains(_channel.name);
+
+  @visibleForTesting
+  static void resetWarmStateForTesting() {
+    _warmedChannels.clear();
+  }
 
   Future<bool> isSupported() async {
     if (kIsWeb) return false;
@@ -44,12 +57,39 @@ class StickerCutoutService {
     }
   }
 
+  /// Pre-initializes the native cutout engine (e.g. Android ONNX Runtime
+  /// session) in the background when entering the camera screen. Never throws
+  /// and avoids creating Dart timers so headless widget tests leave zero
+  /// pending timers when the channel is unmocked.
+  Future<void> warmUp() async {
+    if (kIsWeb || _warmedChannels.contains(_channel.name)) return;
+    try {
+      final data = await _channel.invokeMapMethod<String, dynamic>('warmUp');
+      final status = data?['status'] as String?;
+      if (status == 'ok' || status == 'unsupported') {
+        _warmedChannels.add(_channel.name);
+      }
+    } on MissingPluginException {
+      // Unimplemented platform side; first real call still works.
+    } on PlatformException {
+      // Ignore pre-warm errors.
+    } on TypeError {
+      // Ignore unexpected mock responses.
+    }
+  }
+
   Future<StickerCutoutResult> generateDieCutSticker(
     Uint8List sourceImageBytes, {
     double borderWidthPx = 16,
+    Duration? timeout,
   }) async {
     const unsupported = StickerCutoutResult(status: 'unsupported');
     if (kIsWeb) return unsupported;
+    final effectiveTimeout =
+        timeout ??
+        (_warmedChannels.contains(_channel.name)
+            ? steadyCallTimeout
+            : firstCallTimeout);
     try {
       final data = await _channel
           .invokeMapMethod<String, dynamic>('generateSticker', {
@@ -58,9 +98,12 @@ class StickerCutoutService {
             'borderWidthPx': borderWidthPx,
             'paddingPx': 16.0,
           })
-          .timeout(const Duration(seconds: 3));
+          .timeout(effectiveTimeout);
       final png = data?['pngBytes'] as Uint8List?;
       final status = data?['status'] as String? ?? 'error';
+      if (status == 'ok' || status == 'no_subject' || status == 'unsupported') {
+        _warmedChannels.add(_channel.name);
+      }
       return StickerCutoutResult(
         status: status == 'ok' && (png == null || png.isEmpty)
             ? 'error'

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -11,7 +12,9 @@ import '../../core/media/meal_gallery.dart';
 import '../../core/media/meal_photo_preparer.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/native/sticker_cutout_service.dart';
+import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../journal/meal_photo_image.dart';
 
@@ -25,6 +28,7 @@ class MealPhotoCamera extends ConsumerStatefulWidget {
     this.pickGallery,
     this.recoveredGallery,
     this.preparer = const MealPhotoPreparer(),
+    this.cutoutService = const StickerCutoutService(),
   });
 
   final MealType mealType;
@@ -40,6 +44,7 @@ class MealPhotoCamera extends ConsumerStatefulWidget {
   final Future<List<XFile>> Function()? pickGallery;
   final RecoveredMealGallery? recoveredGallery;
   final MealPhotoPreparer preparer;
+  final StickerCutoutService cutoutService;
 
   @override
   ConsumerState<MealPhotoCamera> createState() => _MealPhotoCameraState();
@@ -50,6 +55,12 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
   late final BodyTraceController _controller;
   late final bool _demo;
   CameraController? _camera;
+  List<CameraDescription> _cameras = const [];
+  CameraLensDirection _preferredLens = CameraLensDirection.back;
+  FlashMode _flashMode = FlashMode.off;
+  Offset? _focusPointVisual;
+  int _focusSeq = 0;
+  Timer? _focusTimer;
   bool _cameraReady = false;
   bool _cameraDenied = false;
   int _cameraGeneration = 0;
@@ -79,12 +90,18 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       !_preparing &&
       !_submitting;
 
+  bool get _hasMultipleLensDirections =>
+      _cameras.map((c) => c.lensDirection).toSet().length > 1;
+
   @override
   void initState() {
     super.initState();
     _controller = ref.read(bodyTraceControllerProvider.notifier);
     _demo = ref.read(bodyTraceControllerProvider).isDemo;
     WidgetsBinding.instance.addObserver(this);
+    if (!_demo && !kIsWeb) {
+      unawaited(widget.cutoutService.warmUp());
+    }
     final recovered = widget.recoveredGallery;
     if (recovered != null && recovered.count > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -123,7 +140,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
           devices.isEmpty) {
         return;
       }
+      _cameras = devices;
       final device =
+          devices
+              .where((d) => d.lensDirection == _preferredLens)
+              .firstOrNull ??
           devices
               .where((d) => d.lensDirection == CameraLensDirection.back)
               .firstOrNull ??
@@ -136,9 +157,20 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       _camera = camera;
       await camera.initialize();
       if (mounted && generation == _cameraGeneration && _needsLiveCamera) {
+        _flashMode = FlashMode.off;
+        if (device.lensDirection != CameraLensDirection.front) {
+          try {
+            await camera.setFlashMode(FlashMode.off);
+          } catch (_) {}
+        }
+        if (!mounted || generation != _cameraGeneration || !_needsLiveCamera) {
+          if (identical(_camera, camera)) _stopCamera();
+          return;
+        }
         setState(() {
           _cameraReady = true;
           _cameraDenied = false;
+          _focusPointVisual = null;
         });
       } else if (identical(_camera, camera)) {
         _stopCamera();
@@ -158,9 +190,25 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
     }
   }
 
+  void _clearFocusIndicator() {
+    _focusTimer?.cancel();
+    _focusTimer = null;
+    _focusPointVisual = null;
+  }
+
+  void _turnOffTorchQuietly() {
+    final camera = _camera;
+    if (_flashMode != FlashMode.off && camera != null && _cameraReady) {
+      _flashMode = FlashMode.off;
+      unawaited(camera.setFlashMode(FlashMode.off).catchError((Object _) {}));
+    }
+  }
+
   void _stopCamera() {
     _cameraGeneration++;
     _cameraReady = false;
+    _flashMode = FlashMode.off;
+    _clearFocusIndicator();
     final camera = _camera;
     _camera = null;
     if (camera != null) {
@@ -187,6 +235,8 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
 
   void _reset() {
     _selection++;
+    _clearFocusIndicator();
+    _turnOffTorchQuietly();
     final slot = _slot;
     if (_submitting && slot != null) _controller.cancelMealPhotoUploads(slot);
     _slot = null;
@@ -200,6 +250,151 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
   void _retake() {
     setState(_reset);
     _startCamera();
+  }
+
+  void _removeCurrentDraft() {
+    if (_submitting || _drafts.length <= 1) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      final next = [..._drafts]..removeAt(_previewIndex);
+      _drafts = next;
+      _previewIndex = _previewIndex.clamp(0, next.length - 1);
+      _quotaNote = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _cycleFlashMode() async {
+    final camera = _camera;
+    if (camera == null ||
+        !_cameraReady ||
+        camera.description.lensDirection == CameraLensDirection.front) {
+      return;
+    }
+    final next = switch (_flashMode) {
+      FlashMode.off => FlashMode.auto,
+      FlashMode.auto => FlashMode.torch,
+      _ => FlashMode.off,
+    };
+    HapticFeedback.selectionClick();
+    try {
+      await camera.setFlashMode(next);
+      if (mounted && identical(_camera, camera)) {
+        setState(() => _flashMode = next);
+      }
+    } on CameraException {
+      if (next == FlashMode.torch) {
+        try {
+          await camera.setFlashMode(FlashMode.always);
+          if (mounted && identical(_camera, camera)) {
+            setState(() => _flashMode = FlashMode.always);
+          }
+          return;
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _switchCameraLens() async {
+    if (!_hasMultipleLensDirections || _preparing || _submitting) return;
+    HapticFeedback.selectionClick();
+    final currentDirection =
+        _camera?.description.lensDirection ?? _preferredLens;
+    final nextDirection = currentDirection == CameraLensDirection.back
+        ? CameraLensDirection.front
+        : CameraLensDirection.back;
+    setState(() {
+      _preferredLens = nextDirection;
+      _stopCamera();
+    });
+    await _startCamera();
+  }
+
+  Size _resolvePreviewLogicalSize(CameraValue cameraValue) {
+    final orientation =
+        cameraValue.previewPauseOrientation ??
+        cameraValue.lockedCaptureOrientation ??
+        cameraValue.deviceOrientation;
+    final isLandscape =
+        orientation == DeviceOrientation.landscapeLeft ||
+        orientation == DeviceOrientation.landscapeRight;
+    final raw = cameraValue.previewSize;
+    if (raw != null && raw.width > 0 && raw.height > 0) {
+      return isLandscape
+          ? Size(raw.width, raw.height)
+          : Size(raw.height, raw.width);
+    }
+    final ratio = cameraValue.aspectRatio;
+    final safeRatio = (ratio.isFinite && ratio > 0) ? ratio : (4 / 3);
+    return isLandscape ? Size(360 * safeRatio, 360) : Size(360, 360 * safeRatio);
+  }
+
+  Offset _mapTapToSensorPoint(
+    Offset localPosition,
+    Size boxSize,
+    Size previewLogicalSize,
+  ) {
+    if (boxSize.width <= 0 ||
+        boxSize.height <= 0 ||
+        previewLogicalSize.width <= 0 ||
+        previewLogicalSize.height <= 0) {
+      return const Offset(0.5, 0.5);
+    }
+    final scale = math.max(
+      boxSize.width / previewLogicalSize.width,
+      boxSize.height / previewLogicalSize.height,
+    );
+    final scaledW = previewLogicalSize.width * scale;
+    final scaledH = previewLogicalSize.height * scale;
+    final offsetX = (scaledW - boxSize.width) / 2;
+    final offsetY = (scaledH - boxSize.height) / 2;
+    return Offset(
+      ((localPosition.dx + offsetX) / scaledW).clamp(0.0, 1.0),
+      ((localPosition.dy + offsetY) / scaledH).clamp(0.0, 1.0),
+    );
+  }
+
+  Future<void> _handleViewfinderTap(
+    Offset localPosition,
+    Size boxSize,
+    Size previewLogicalSize,
+  ) async {
+    final camera = _camera;
+    if (camera == null || !_cameraReady || _preparing || _submitting) return;
+    final clampedVisual = Offset(
+      localPosition.dx.clamp(34.0, math.max(34.0, boxSize.width - 34.0)),
+      localPosition.dy.clamp(34.0, math.max(34.0, boxSize.height - 34.0)),
+    );
+    final seq = ++_focusSeq;
+    setState(() => _focusPointVisual = clampedVisual);
+    HapticFeedback.selectionClick();
+    _focusTimer?.cancel();
+    _focusTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted && _focusSeq == seq) {
+        setState(() => _focusPointVisual = null);
+      }
+    });
+
+    final point = _mapTapToSensorPoint(
+      localPosition,
+      boxSize,
+      previewLogicalSize,
+    );
+    try {
+      await camera.setFocusMode(FocusMode.auto);
+    } catch (_) {}
+    if (!mounted || !identical(_camera, camera)) return;
+    try {
+      await camera.setFocusPoint(point);
+    } catch (_) {}
+    if (!mounted || !identical(_camera, camera)) return;
+    try {
+      await camera.setExposureMode(ExposureMode.auto);
+    } catch (_) {}
+    if (!mounted || !identical(_camera, camera)) return;
+    try {
+      await camera.setExposurePoint(point);
+    } catch (_) {}
   }
 
   @override
@@ -276,7 +471,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
             Uint8List? sticker;
             try {
               sticker =
-                  (await const StickerCutoutService().generateDieCutSticker(
+                  (await widget.cutoutService.generateDieCutSticker(
                     jpeg,
                   )).pngBytes;
             } catch (_) {
@@ -292,7 +487,13 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
           }
         }
       }
-      if (_isCurrent(selection, slot)) setState(() => _drafts = drafts);
+      if (_isCurrent(selection, slot)) {
+        if (drafts.isNotEmpty) _turnOffTorchQuietly();
+        setState(() {
+          _drafts = drafts;
+          _previewIndex = 0;
+        });
+      }
     } catch (_) {
       if (_isCurrent(selection, slot)) {
         setState(() => _error = '无法读取餐照，请检查权限，或重新选择 JPEG、PNG 照片。');
@@ -303,7 +504,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
           _preparing = false;
           _picking = false;
         });
-        _startCamera();
+        if (_drafts.isNotEmpty) {
+          _stopCamera();
+        } else {
+          _startCamera();
+        }
       }
       await releasePhotoSources(pictures);
     }
@@ -318,7 +523,8 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
         _submitting) {
       return;
     }
-    final referenceDraft = _drafts[_previewIndex];
+    final safeIndex = _previewIndex.clamp(0, _drafts.length - 1);
+    final referenceDraft = _drafts[safeIndex];
     setState(() {
       _submitting = true;
       _submittingAi = estimateWithAi;
@@ -338,8 +544,11 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       }
     } catch (error) {
       if (_isCurrent(selection, slot)) {
+        final detail = error is ApiException
+            ? error.message
+            : (error is FormatException ? error.message : '请稍后重试。');
         setState(() {
-          _error = '上传失败：$error';
+          _error = '上传失败：$detail';
           _submitting = false;
           _submittingAi = false;
         });
@@ -365,7 +574,10 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
         !BizDate.isFuture(date, referenceToday: state.today);
     final canPick = canAdd && !_preparing && !_submitting;
     final hasDraft = _drafts.isNotEmpty;
-    final draft = hasDraft ? _drafts[_previewIndex] : null;
+    final safePreviewIndex = hasDraft
+        ? _previewIndex.clamp(0, _drafts.length - 1)
+        : 0;
+    final draft = hasDraft ? _drafts[safePreviewIndex] : null;
     final camera = _camera;
 
     return PopScope<bool>(
@@ -441,7 +653,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                                   ),
                                 ),
                             child: MealPhotoImage(
-                              key: ValueKey((_previewIndex, _original)),
+                              key: ValueKey((draft.requestId, _original)),
                               original: MemoryImage(draft.jpeg),
                               sticker: _original ? null : draft.stickerPng,
                               stickerMode: !_original,
@@ -465,7 +677,57 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                           )
                         else if (camera != null && _cameraReady)
                           Positioned.fill(
-                            child: Center(child: CameraPreview(camera)),
+                            child: ValueListenableBuilder<CameraValue>(
+                              valueListenable: camera,
+                              builder: (context, cameraValue, _) {
+                                return LayoutBuilder(
+                                  builder: (context, viewConstraints) {
+                                    final boxSize = viewConstraints.biggest;
+                                    final previewLogicalSize =
+                                        _resolvePreviewLogicalSize(cameraValue);
+                                    return GestureDetector(
+                                      key: const ValueKey(
+                                        'camera_viewfinder_tap_area',
+                                      ),
+                                      behavior: HitTestBehavior.opaque,
+                                      onTapUp: (details) =>
+                                          _handleViewfinderTap(
+                                            details.localPosition,
+                                            boxSize,
+                                            previewLogicalSize,
+                                          ),
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          ClipRect(
+                                            child: FittedBox(
+                                              fit: BoxFit.cover,
+                                              clipBehavior: Clip.hardEdge,
+                                              child: SizedBox(
+                                                width: previewLogicalSize.width,
+                                                height:
+                                                    previewLogicalSize.height,
+                                                child: CameraPreview(camera),
+                                              ),
+                                            ),
+                                          ),
+                                          if (_focusPointVisual != null)
+                                            Positioned(
+                                              left: _focusPointVisual!.dx - 28,
+                                              top: _focusPointVisual!.dy - 28,
+                                              child: IgnorePointer(
+                                                child: _FocusRingIndicator(
+                                                  key: ValueKey(_focusSeq),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                           )
                         else
                           Padding(
@@ -507,6 +769,54 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                             ),
                           ),
                         ),
+                        if (camera != null && _cameraReady)
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            right: 12,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                if (camera.description.lensDirection !=
+                                    CameraLensDirection.front)
+                                  _PreviewOverlayPill(
+                                    pillKey: const ValueKey(
+                                      'camera_flash_toggle',
+                                    ),
+                                    tooltip: '闪光灯',
+                                    icon: switch (_flashMode) {
+                                      FlashMode.auto =>
+                                        Icons.flash_auto_rounded,
+                                      FlashMode.torch ||
+                                      FlashMode.always =>
+                                        Icons.flash_on_rounded,
+                                      FlashMode.off => Icons.flash_off_rounded,
+                                    },
+                                    label: switch (_flashMode) {
+                                      FlashMode.auto => '自动',
+                                      FlashMode.torch ||
+                                      FlashMode.always =>
+                                        '常亮',
+                                      FlashMode.off => '闪光关',
+                                    },
+                                    active: _flashMode != FlashMode.off,
+                                    onTap: _cycleFlashMode,
+                                  )
+                                else
+                                  const SizedBox.shrink(),
+                                if (_hasMultipleLensDirections)
+                                  _PreviewOverlayPill(
+                                    pillKey: const ValueKey(
+                                      'camera_lens_toggle',
+                                    ),
+                                    tooltip: '切换镜头',
+                                    icon: Icons.cameraswitch_outlined,
+                                    label: '镜头',
+                                    onTap: _switchCameraLens,
+                                  ),
+                              ],
+                            ),
+                          ),
                       ],
                       if (draft != null)
                         Positioned(
@@ -536,28 +846,72 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                         ),
                       if (hasDraft && _drafts.length > 1)
                         Positioned(
-                          bottom: 8,
-                          child: Material(
-                            color: t.card,
-                            borderRadius: BorderRadius.circular(32),
-                            child: Row(
+                          bottom: 10,
+                          left: 12,
+                          right: 12,
+                          child: Center(
+                            child: Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
                               children: [
-                                IconButton(
-                                  tooltip: '上一张',
-                                  onPressed: _previewIndex > 0
-                                      ? () => setState(() => _previewIndex--)
-                                      : null,
-                                  icon: const Icon(Icons.chevron_left),
+                                Material(
+                                  color: t.card.withValues(alpha: 0.94),
+                                  borderRadius: BorderRadius.circular(999),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: '上一张',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed:
+                                            !_submitting && _previewIndex > 0
+                                            ? () =>
+                                                  setState(() => _previewIndex--)
+                                            : null,
+                                        icon: const Icon(
+                                          Icons.chevron_left_rounded,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${_previewIndex + 1} / ${_drafts.length}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: t.inkPrimary,
+                                          fontFeatures: AppTheme.tabularNums,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: '下一张',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed:
+                                            !_submitting &&
+                                                _previewIndex + 1 <
+                                                    _drafts.length
+                                            ? () =>
+                                                  setState(() => _previewIndex++)
+                                            : null,
+                                        icon: const Icon(
+                                          Icons.chevron_right_rounded,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                Text(
-                                  '${_previewIndex + 1} / ${_drafts.length}',
-                                ),
-                                IconButton(
-                                  tooltip: '下一张',
-                                  onPressed: _previewIndex + 1 < _drafts.length
-                                      ? () => setState(() => _previewIndex++)
-                                      : null,
-                                  icon: const Icon(Icons.chevron_right),
+                                _PreviewOverlayPill(
+                                  pillKey: const ValueKey(
+                                    'camera_remove_current_draft',
+                                  ),
+                                  tooltip: '移除当前张',
+                                  icon: Icons.delete_outline_rounded,
+                                  label: '移除当前张',
+                                  destructive: true,
+                                  onTap: _submitting
+                                      ? null
+                                      : _removeCurrentDraft,
                                 ),
                               ],
                             ),
@@ -745,22 +1099,80 @@ Future<bool?> _selectDemoSource(BuildContext context) {
   );
 }
 
+class _FocusRingIndicator extends StatelessWidget {
+  const _FocusRingIndicator({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 1.24, end: 1.0),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: Container(
+        key: const ValueKey('camera_focus_ring'),
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: t.card.withValues(alpha: 0.16),
+          boxShadow: BodyTraceTokens.activePillShadow,
+          border: Border.all(
+            color: t.card.withValues(alpha: 0.92),
+            width: 1.8,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: t.card.withValues(alpha: 0.95),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PreviewOverlayPill extends StatelessWidget {
   const _PreviewOverlayPill({
     required this.label,
     required this.onTap,
     this.icon,
+    this.tooltip,
+    this.pillKey,
+    this.active = false,
+    this.destructive = false,
   });
 
   final String label;
   final VoidCallback? onTap;
   final IconData? icon;
+  final String? tooltip;
+  final Key? pillKey;
+  final bool active;
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Material(
-      color: t.card.withValues(alpha: 0.9),
+    final bg = active
+        ? t.charcoal.withValues(alpha: 0.88)
+        : t.card.withValues(alpha: 0.92);
+    final fg = onTap == null
+        ? t.inkMuted
+        : active
+        ? t.inkOnDark
+        : destructive
+        ? t.coral
+        : t.inkPrimary;
+    Widget pill = Material(
+      key: pillKey,
+      color: bg,
       shape: const StadiumBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -771,11 +1183,7 @@ class _PreviewOverlayPill extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(
-                  icon,
-                  size: 14,
-                  color: onTap == null ? t.inkMuted : t.inkPrimary,
-                ),
+                Icon(icon, size: 14, color: fg),
                 const SizedBox(width: 4),
               ],
               Flexible(
@@ -786,7 +1194,7 @@ class _PreviewOverlayPill extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: onTap == null ? t.inkMuted : t.inkPrimary,
+                    color: fg,
                   ),
                 ),
               ),
@@ -795,6 +1203,10 @@ class _PreviewOverlayPill extends StatelessWidget {
         ),
       ),
     );
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      pill = Tooltip(message: tooltip!, child: pill);
+    }
+    return pill;
   }
 }
 

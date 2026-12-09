@@ -8,10 +8,12 @@ import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_io.dart';
 import 'package:bodytrace_flutter/core/models/auth_models.dart';
 import 'package:bodytrace_flutter/core/models/meal_models.dart';
+import 'package:bodytrace_flutter/core/native/sticker_cutout_service.dart';
 import 'package:bodytrace_flutter/core/network/api_client.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uuid/uuid.dart';
@@ -691,5 +693,178 @@ void main() {
     expect(visible(), isEmpty);
     expect(ctrl.current.demoPhotoBytes, isEmpty);
     expect(api.verbs, isEmpty);
+  });
+
+  test('后台贴纸自愈队列：离线空 URL 不记失败，单并发顺序补抠，失败去重防死循环，登出清场', () async {
+    const channel = MethodChannel('test/bodytrace/step06_regen');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final healedPng = Uint8List.fromList([77, 88, 99]);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'isSupported') {
+        return {'supported': true, 'engine': 'ios_vision'};
+      }
+      final input = call.arguments['bytes'] as Uint8List;
+      if (input.single == 2) {
+        return {'status': 'no_subject', 'engine': 'ios_vision'};
+      }
+      return {
+        'status': 'ok',
+        'engine': 'ios_vision',
+        'pngBytes': healedPng,
+      };
+    });
+
+    final downloadedUris = <String>[];
+    var activeDownloads = 0;
+    var maxConcurrentDownloads = 0;
+
+    final lanApi = _Api();
+    final regenContainer = ProviderContainer(
+      overrides: [
+        bodyTraceControllerProvider.overrideWith((_) {
+          final c = BodyTraceController(
+            secureStore: MemoryKeyValueStore(),
+            apiClient: lanApi,
+            stickerCache: StickerCacheStore.memory(),
+            stickerCutout: const StickerCutoutService(channel: channel),
+            debugHttpStickerRegenOverride: true,
+            stickerSourceFetcher: (uri) async {
+              downloadedUris.add(uri.toString());
+              activeDownloads++;
+              if (activeDownloads > maxConcurrentDownloads) {
+                maxConcurrentDownloads = activeDownloads;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              activeDownloads--;
+              if (uri.path.contains('p2')) return Uint8List.fromList([2]);
+              return Uint8List.fromList([1]);
+            },
+            autoBootstrap: false,
+          );
+          c.state = c.state.copyWith(
+            mode: AppSessionMode.live,
+            baseUrl: 'http://192.168.1.10:3000',
+            user: const AuthUser(id: 'u-regen', name: '自愈测试'),
+            selectedDate: _date,
+            today: _date,
+            summary: DailySummary.fromJson({
+              'date': _date,
+              'byMeal': [
+                {
+                  'mealType': 'lunch',
+                  'photos': [
+                    {
+                      'id': 'p1',
+                      'date': _date,
+                      'mealType': 'lunch',
+                      'url': '',
+                      'thumbUrl': '',
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+          return c;
+        }),
+      ],
+    );
+    addTearDown(regenContainer.dispose);
+    final regenCtrl = regenContainer.read(bodyTraceControllerProvider.notifier);
+
+    // 1) Offline stripped snapshot (empty url & thumbUrl) skips without marking failed.
+    final offlineP1 = regenContainer
+        .read(bodyTraceControllerProvider)
+        .summary!
+        .byMeal
+        .single
+        .photos
+        .single;
+    regenCtrl.enqueueStickerRegeneration(offlineP1);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(downloadedUris, isEmpty);
+    expect(regenCtrl.failedStickerRegenerationIds, isEmpty);
+
+    // 2) Live summary arrives with 3 photos (same-origin debug HTTP + HTTPS + no_subject).
+    regenCtrl.state = regenCtrl.state.copyWith(
+      summary: DailySummary.fromJson({
+        'date': _date,
+        'byMeal': [
+          {
+            'mealType': 'lunch',
+            'photos': [
+              {
+                'id': 'p1',
+                'date': _date,
+                'mealType': 'lunch',
+                'url': 'http://192.168.1.10:3000/p1.jpg',
+                'thumbUrl': 'http://192.168.1.10:3000/p1-thumb.webp',
+              },
+              {
+                'id': 'p2',
+                'date': _date,
+                'mealType': 'lunch',
+                'url': 'http://192.168.1.10:3000/p2.jpg',
+                'thumbUrl': 'http://192.168.1.10:3000/p2-thumb.webp',
+              },
+              {
+                'id': 'p3',
+                'date': _date,
+                'mealType': 'lunch',
+                'url': 'https://cdn.example.test/p3.jpg',
+                'thumbUrl': 'https://cdn.example.test/p3-thumb.webp',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    regenContainer.listen(mealStickerProvider('p1'), (_, _) {});
+    regenContainer.listen(mealStickerProvider('p3'), (_, _) {});
+    expect(await regenContainer.read(mealStickerProvider('p1').future), isNull);
+
+    final livePhotos = regenContainer
+        .read(bodyTraceControllerProvider)
+        .summary!
+        .byMeal
+        .single
+        .photos;
+    for (final p in livePhotos) {
+      regenCtrl.enqueueStickerRegeneration(p);
+      regenCtrl.enqueueStickerRegeneration(p);
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    await regenContainer.pump();
+
+    expect(maxConcurrentDownloads, 1);
+    expect(downloadedUris, [
+      'http://192.168.1.10:3000/p1-thumb.webp',
+      'http://192.168.1.10:3000/p2-thumb.webp',
+      'https://cdn.example.test/p3-thumb.webp',
+    ]);
+    expect(
+      await regenContainer.read(mealStickerProvider('p1').future),
+      healedPng,
+    );
+    expect(
+      await regenContainer.read(mealStickerProvider('p3').future),
+      healedPng,
+    );
+    expect(await regenCtrl.readMealSticker('p2'), isNull);
+    expect(regenCtrl.failedStickerRegenerationIds, {'p2'});
+
+    // 3) Re-enqueuing failed p2 does not trigger another download loop.
+    regenCtrl.enqueueStickerRegeneration(livePhotos[1]);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(downloadedUris, hasLength(3));
+
+    // 4) Signing out clears session failure dedup & local sticker cache.
+    await regenCtrl.signOut();
+    expect(regenCtrl.failedStickerRegenerationIds, isEmpty);
   });
 }

@@ -16,9 +16,12 @@ import '../domain/reference_food_helper.dart';
 import '../domain/supplement_helper.dart';
 import '../domain/workout_helper.dart';
 import '../models/workout_models.dart';
-import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kIsWeb, listEquals, visibleForTesting;
 import '../models/trend_models.dart';
+import '../media/meal_sticker_regeneration.dart';
 import '../media/sticker_cache_store.dart';
+import '../native/sticker_cutout_service.dart';
 import '../models/auth_models.dart';
 import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
@@ -321,11 +324,19 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     BodyTraceApiClient? apiClient,
     DeepSeekClient? aiClient,
     StickerCacheStore? stickerCache,
+    StickerCutoutService? stickerCutout,
+    StickerSourceBytesFetcher? stickerSourceFetcher,
+    bool? debugHttpStickerRegenOverride,
     LocalSnapshotCache? snapshotCache,
     this.mealDeleteUndoWindow = const Duration(milliseconds: 4500),
     bool autoBootstrap = true,
   })  : _stickerCache = stickerCache ?? StickerCacheStore(),
+        _stickerCutout = stickerCutout ?? const StickerCutoutService(),
         _snapshotCache = snapshotCache ?? LocalSnapshotCache(),
+        // ignore: prefer_initializing_formals
+        _stickerSourceFetcher = stickerSourceFetcher,
+        // ignore: prefer_initializing_formals
+        _debugHttpStickerRegenOverride = debugHttpStickerRegenOverride,
         _uuid = const Uuid(),
         super(
           BodyTraceState(
@@ -360,6 +371,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   AiConversation _conversation = AiConversation();
   bool _legacyAiKey = false;
   final StickerCacheStore _stickerCache;
+  final StickerCutoutService _stickerCutout;
+  final StickerSourceBytesFetcher? _stickerSourceFetcher;
+  final bool? _debugHttpStickerRegenOverride;
   final LocalSnapshotCache _snapshotCache;
   AccountSnapshot? _snapshot;
   Future<void>? _snapshotQueue;
@@ -381,6 +395,11 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   final _demoMeasurements = <MeasurementEntry>[];
   final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
+  final _stickerRegenQueue = <String, MealPhoto>{};
+  final _failedStickerRegenIds = <String>{};
+  final _inFlightStickerRegen =
+      <String, ({int dateEpoch, Future<Uint8List?> task})>{};
+  bool _stickerRegenDraining = false;
   Future<void> _photoCacheQueue = Future.value();
   int _photoGeneration = 0;
   AppPreferences? _prefs;
