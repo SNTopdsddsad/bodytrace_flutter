@@ -254,14 +254,23 @@ class MealPhotoCapturePill extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final state = ref.watch(bodyTraceControllerProvider);
     final type = group.mealType;
-    final pending = state.pendingPhotosFor(date, type);
-    final busy = state.photosBusyFor(date, type) || state.photoClearing;
-    final remaining = state.remainingPhotoCapacity(date, type);
-    final future = BizDate.isFuture(date, referenceToday: state.today);
-    final isFull = remaining == 0 && group.photos.length >= 6;
-    final disabled = busy || future || remaining <= 0 || pending.isNotEmpty;
+    // 仅订阅当前餐照按钮所需的（是否拍满 6 张、是否禁用）两个原始布尔值，
+    // 避免无关状态（如身体指标、补剂或 AI 草稿）变更触发餐袋内胶囊重建。
+    final (isFull, disabled) = ref.watch(
+      bodyTraceControllerProvider.select((s) {
+        final hasPending = s.pendingPhotos.any(
+          (p) => p.slot.date == date && p.slot.mealType == type,
+        );
+        final busy = s.photosBusyFor(date, type) || s.photoClearing;
+        final remaining = s.remainingPhotoCapacity(date, type);
+        final future = BizDate.isFuture(date, referenceToday: s.today);
+        return (
+          remaining == 0 && group.photos.length >= 6,
+          busy || future || remaining <= 0 || hasPending,
+        );
+      }),
+    );
     final label = isFull
         ? '已满 6/6 张'
         : group.photos.isNotEmpty

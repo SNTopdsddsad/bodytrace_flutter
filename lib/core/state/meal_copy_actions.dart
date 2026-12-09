@@ -1,5 +1,10 @@
+/// 近 14 天历史餐次整餐原子复制（`POST /api/v1/meals/copy`）、局部子集挑拣复用与结果未知核对动作。
+///
+/// 整餐复制携带幂等 `requestId`，若遭遇超时或 5xx 则将请求固化为 [UncertainMealCopy]，
+/// 支持用户先刷新目标餐卡核对入账情况，或使用原 `requestId` 无重复重试。
 part of 'app_state.dart';
 
+/// 整餐原子复制遭遇超时或 5xx 响应结果未知时保存的幂等重试与核对上下文。
 class UncertainMealCopy {
   const UncertainMealCopy({
     required this.requestId,
@@ -15,10 +20,14 @@ class UncertainMealCopy {
   final MealType targetMealType;
   final RecentMealSummary source;
   final String message;
+
+  /// 用户是否已执行过一次目标日期摘要拉取核对。
   final bool summaryChecked;
 }
 
+/// 历史餐次整餐复制、局部挑拣复制与不确定结果恢复扩展动作。
 extension MealCopyActions on BodyTraceController {
+  /// 将近 14 天内的历史餐次 [source] 整餐原子复制到当前选中日期的 [targetMealType]。
   Future<bool> copyMeal({
     required RecentMealSummary source,
     required MealType targetMealType,
@@ -51,9 +60,7 @@ extension MealCopyActions on BodyTraceController {
     );
   }
 
-  /// Copies a user-selected subset of items from a historical meal as snapshot
-  /// entries (`POST /api/v1/meals` mode 2) into [targetMealType] on the
-  /// currently selected date. Use [copyMeal] when copying all items atomically.
+  /// 将用户在历史餐次中局部挑拣的子集 [items] 逐条以营养快照方式复用到当前日期的 [targetMealType]。
   Future<bool> copyMealItems({
     required RecentMealSummary source,
     required MealType targetMealType,
@@ -135,6 +142,7 @@ extension MealCopyActions on BodyTraceController {
           written.add(entry);
         } catch (error) {
           if (!_currentSession(session)) return false;
+          // 部分成功时先将已确认写入的条目应用至面板并刷新，再明确报告已完成比例与失败项。
           if (written.isNotEmpty) {
             _invalidateTrends();
             if (_currentDay(session, day)) {
@@ -169,6 +177,7 @@ extension MealCopyActions on BodyTraceController {
     }
   }
 
+  /// 使用挂起的原幂等 `requestId` 重试上次结果未知的整餐复制。
   Future<bool> retryUncertainMealCopy() async {
     final attempt = _data.uncertainMealCopy;
     if (attempt == null || _data.mealCopyBusy || _clearingRecords) return false;
@@ -178,6 +187,7 @@ extension MealCopyActions on BodyTraceController {
     return _submitMealCopy(attempt);
   }
 
+  /// 执行整餐原子复制请求：明确 4xx 时清除挂起态，超时/5xx 时保留 `uncertainMealCopy` 待核对。
   Future<bool> _submitMealCopy(UncertainMealCopy attempt) async {
     final session = _sessionEpoch;
     final day = _dateEpoch;
@@ -235,7 +245,7 @@ extension MealCopyActions on BodyTraceController {
       _invalidateTrends();
       _data = _data.copyWith(uncertainMealCopy: null);
       if (!_currentDay(session, day)) {
-        // 用户已切走又切回。新发读取，避免较早的当日加载漏掉这次复制。
+        // 用户已切走又切回原日期时重新触发 selectDate，避免早期当日加载漏掉本次复制。
         if (_data.selectedDate == attempt.targetDate) {
           await selectDate(attempt.targetDate);
         }
@@ -251,6 +261,7 @@ extension MealCopyActions on BodyTraceController {
     }
   }
 
+  /// 刷新目标日期摘要并将 `uncertainMealCopy` 标记为已拉取核对态（`summaryChecked: true`）。
   Future<void> verifyUncertainMealCopy() async {
     final attempt = _data.uncertainMealCopy;
     if (attempt == null ||
@@ -285,6 +296,7 @@ extension MealCopyActions on BodyTraceController {
     }
   }
 
+  /// 用户核对确认目标餐次已入账后，关闭待确认提醒并补刷最近餐次与常吃食物。
   Future<void> confirmUncertainMealCopy() async {
     final attempt = _data.uncertainMealCopy;
     if (attempt != null &&

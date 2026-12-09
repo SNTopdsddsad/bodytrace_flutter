@@ -1,10 +1,23 @@
+/// AI 营养估算会话模型、DeepSeek BYOK 本机安全密钥读写、连通性探测与多轮对话生成动作。
+///
+/// 严格遵守 `AGENTS.md`：DeepSeek API Key 仅保存在本机 `SecureKeyValueStore` 中并按账号绑定，
+/// 绝不上传至 BodyTrace 服务端；`notifyAi()` 同步递增 `aiRevision` 以支持窄切片精准刷新。
 part of 'app_state.dart';
 
+/// 单轮或多轮 AI 营养估算对话的可变会话容器。
 class AiConversation {
+  /// 当前待核对或已入账的食物营养草稿列表。
   List<NutritionDraft> drafts = [];
+
+  /// 联网检索引用的网页来源列表。
   List<WebSource> sources = [];
+
+  /// 模型建议的快捷追问词条。
   List<String> replies = [];
+
+  /// 最近最多 6 条的对话上下文历史。
   final history = <Map<String, String>>[];
+
   String input = '', reply = '', error = '', searchWarning = '';
   bool webSearchUsed = false;
   bool visionUsed = false;
@@ -15,20 +28,36 @@ class AiConversation {
   (String, MealType)? pausedTarget;
 }
 
+/// AI 配置管理、连通性探测与营养估算生成扩展动作。
 extension AiActions on BodyTraceController {
+  /// 当前活跃的 AI 营养对话实例。
   AiConversation get ai => _conversation;
+
+  /// 当前账号在本机安全存储中绑定的 AI 模型配置。
   DeepSeekConfig? get aiConfig => _aiConfig;
+
+  /// 是否检测到旧版未按账号隔离的历史密钥（已自动清理并提示重新绑定）。
   bool get legacyAiKey => _legacyAiKey;
+
+  /// 当前对话草稿是否已全部处理完毕（均已记餐或存入食物库）。
   bool get isAiSessionSettled =>
       ai.drafts.isNotEmpty &&
       ai.drafts.every(
         (d) => d.status == DraftStatus.logged || d.status == DraftStatus.stored,
       );
-  void notifyAi() =>
-      _data = _data.copyWith(deepSeekKeyConfigured: _aiConfig != null);
 
+  /// 广播 AI 配置或对话草稿状态更新：仅递增 `aiRevision` 与 `deepSeekKeyConfigured`，不惊动无关根 Tab。
+  void notifyAi() => _data = _data.copyWith(
+    deepSeekKeyConfigured: _aiConfig != null,
+    aiRevision: _data.aiRevision + 1,
+  );
+
+  /// 若上一轮草稿已全部结清且无在途请求，自动重置为空白新对话。
   bool resetAiConversationIfSettled({bool notify = true}) {
-    if (!mounted || ai.writing || ai.generation != null || !isAiSessionSettled) {
+    if (!mounted ||
+        ai.writing ||
+        ai.generation != null ||
+        !isAiSessionSettled) {
       return false;
     }
     ai.generation?.cancel();
@@ -37,6 +66,7 @@ extension AiActions on BodyTraceController {
     return true;
   }
 
+  /// 取消所有在途 AI 请求并清空内存中的密钥引用与对话上下文。
   void _resetAiMemory() {
     for (final request in _aiRequests.toList()) {
       request.cancel();
@@ -47,6 +77,7 @@ extension AiActions on BodyTraceController {
     _conversation = AiConversation();
   }
 
+  /// 清理早期版本未绑定 `userId` 的全局遗留密钥键位。
   Future<void> _removeLegacyAiKeys() async {
     for (final key in [
       StorageKeys.deepSeekApiKey,
@@ -60,6 +91,7 @@ extension AiActions on BodyTraceController {
     }
   }
 
+  /// 从本机安全存储恢复归属于指定用户 [owner] 的 BYOK 配置；跨账号残留自动擦除。
   Future<void> _restoreAiConfig(String owner, int epoch) =>
       _changeAuthStorage(() async {
         final raw = await _secureStore.read(StorageKeys.deepSeekConfig);
@@ -70,6 +102,8 @@ extension AiActions on BodyTraceController {
           await _secureStore.delete(StorageKeys.deepSeekConfig);
         }
       });
+
+  /// 保存或清除当前账号在本机 `SecureKeyValueStore` 中的 AI 模型配置。
   Future<void> setAiConfig(DeepSeekConfig? config) async {
     final epoch = _sessionEpoch;
     if (!_data.isAuthenticated ||
@@ -97,6 +131,7 @@ extension AiActions on BodyTraceController {
     notifyAi();
   }
 
+  /// 统一包裹 AI 网络请求，绑定会话代数守卫、取消令牌监听与超时保护。
   Future<T> _withAiRequest<T>(
     CancelToken token,
     int seconds,
@@ -132,13 +167,18 @@ extension AiActions on BodyTraceController {
     }
   }
 
+  /// 测试候选 AI 配置的模型端点与密钥连通性。
   Future<void> probeAi(DeepSeekConfig config, CancelToken token) =>
       _withAiRequest(token, 15, () async {
         if (config.userId != _data.user?.id) throw const AiError('账号已切换。');
         if (!_data.isDemo) await _aiClient.testConnection(config, token);
       });
+
+  /// 读取已配置的 AI 凭据；未配置时抛出中文引导错误。
   DeepSeekConfig get _requiredConfig =>
       _aiConfig ?? (throw const AiError('请先配置 AI 模型与本机 API Key。'));
+
+  /// 在新建个人食物表单中根据食物名称与品牌单次预填每 100g 营养估算值。
   Future<NutritionEstimate> prefillAi(
     String name,
     String brand,
@@ -150,6 +190,8 @@ extension AiActions on BodyTraceController {
     }
     return _aiClient.estimate(_requiredConfig, name, token, brand: brand);
   });
+
+  /// 手动中止正在进行的 AI 营养生成请求。
   void stopAi() {
     ai.generation?.cancel();
     ai.generation = null;
@@ -158,6 +200,7 @@ extension AiActions on BodyTraceController {
     notifyAi();
   }
 
+  /// 开启新一轮空白对话（存在未决待核对入库/记餐状态时禁止覆盖）。
   void newAiConversation() {
     if (ai.writing ||
         ai.drafts.any(
@@ -172,6 +215,7 @@ extension AiActions on BodyTraceController {
     notifyAi();
   }
 
+  /// 发送自然语言描述或餐照字节，结合个人食物库与标准成分表生成/修订营养草稿。
   Future<void> sendAi(String raw, {Uint8List? imageBytes}) async {
     final text = raw.trim();
     if ((text.isEmpty && imageBytes == null) ||
@@ -185,7 +229,8 @@ extension AiActions on BodyTraceController {
     final chat = ai;
     final token = CancelToken();
     final useVision =
-        imageBytes != null && (_data.isDemo || (_aiConfig?.supportsVision ?? false));
+        imageBytes != null &&
+        (_data.isDemo || (_aiConfig?.supportsVision ?? false));
     chat.input = text;
     chat.error = '';
     chat.searchWarning = '';
@@ -213,6 +258,7 @@ extension AiActions on BodyTraceController {
           chat.stage = AiStage.searching;
           notifyAi();
         }
+        // 并发检索个人食物库与权威标准食物参考库，为大模型提供精准营养锚点。
         final references = await Future.wait([
           if (!_data.foodsLoaded)
             _repo
@@ -287,296 +333,10 @@ extension AiActions on BodyTraceController {
     }
   }
 
+  /// 将 AI 与网络异常规范化为用户可读的中文错误提示。
   String _aiMessage(Object e) => e is AiError
       ? e.message
       : e is ApiException
       ? e.message
       : '操作失败，请重试。';
-
-  Future<void> commitAi(
-    List<NutritionDraft> selected,
-    MealType meal, {
-    required bool Function() sameMeal,
-  }) async {
-    final chat = ai,
-        epoch = _sessionEpoch,
-        day = _dateEpoch,
-        date = _data.selectedDate;
-    if (chat.writing ||
-        chat.generation != null ||
-        !_data.isAuthenticated ||
-        _clearingRecords) {
-      return;
-    }
-    if (chat.pausedTarget != null && chat.pausedTarget != (date, meal)) {
-      chat.error =
-          '请回到 ${chat.pausedTarget!.$1} 的${chat.pausedTarget!.$2.label}继续本批提交。';
-      notifyAi();
-      return;
-    }
-    final future = BizDate.isFuture(date, referenceToday: _data.today);
-    final targets = [
-      for (final d in selected.toSet())
-        if (chat.drafts.contains(d) &&
-            d.editable &&
-            d.validInput &&
-            (!future || (d.personal == null && d.savedFood == null)))
-          (
-            draft: d,
-            food: d.food,
-            grams: d.grams,
-            libraryId: (d.savedFood ?? d.personal)?.id,
-            create:
-                d.personal == null &&
-                d.savedFood == null &&
-                (future || d.saveToLibrary),
-          ),
-    ];
-    if (targets.isEmpty) return;
-    bool active() =>
-        _currentDay(epoch, day) && identical(ai, chat) && sameMeal();
-    chat.writing = true;
-    chat.error = '';
-    notifyAi();
-    NutritionDraft? current;
-    try {
-      await _foodWrite((session) async {
-        for (final item in targets) {
-          if (!active()) {
-            chat.pausedTarget = (date, meal);
-            break;
-          }
-          final d = item.draft;
-          current = d;
-          d.targetDate = date;
-          d.targetMeal = meal;
-          d.message = null;
-          FoodItem? food;
-          if (item.create) {
-            try {
-              d.savedFood = await _createLibraryFood(item.food, session);
-              d.saveToLibrary = false;
-              food = item.food.matchLibraryFood(d.savedFood);
-            } on ApiException catch (e) {
-              if (e.statusCode == null ||
-                  e.statusCode == 408 ||
-                  e.statusCode! >= 500) {
-                d.status = DraftStatus.foodUnknown;
-              }
-              rethrow;
-            }
-            if (future) {
-              d.status = DraftStatus.stored;
-              d.message = '已存入我的食物库';
-              continue;
-            }
-          } else if (item.libraryId != null) {
-            final candidates = _data.isDemo
-                ? _data.foods
-                : await _repo.searchFoods(query: item.food.name);
-            food = item.food.matchLibraryFood(
-              candidates.where((f) => f.id == item.libraryId).firstOrNull,
-            );
-          }
-          if (!active()) {
-            chat.pausedTarget = (date, meal);
-            break;
-          }
-          final double calories;
-          try {
-            if (food != null) {
-              final entry = await _logLibraryFood(
-                food,
-                meal,
-                item.grams,
-                session,
-              );
-              calories = entry.calories;
-            } else {
-              await logQuickSnapshotMeal(
-                mealType: meal,
-                name: item.food.name,
-                grams: item.grams,
-                caloriesPer100g: item.food.calories,
-                proteinPer100g: item.food.protein,
-                carbsPer100g: item.food.carbs,
-                fatPer100g: item.food.fat,
-              );
-              calories = NutritionMath.scaleFromPer100g(
-                item.food.calories,
-                item.grams,
-              );
-            }
-          } on MealSaveUnconfirmed {
-            d.status = DraftStatus.mealUnknown;
-            rethrow;
-          }
-          d.status = DraftStatus.logged;
-          d.selected = false;
-          d.message =
-              '已记入${meal.label} · ${NutritionMath.formatNumber(item.grams)}g · ${NutritionMath.formatNumber(calories)} kcal';
-        }
-      });
-      if (active()) chat.pausedTarget = null;
-    } catch (e) {
-      if (_currentSession(epoch) && identical(ai, chat)) {
-        chat.error = _aiMessage(e);
-        chat.pausedTarget = (date, meal);
-        final failed = current;
-        if (failed != null && failed.editable) {
-          failed.message = failed.savedFood == null
-              ? chat.error
-              : '已存入个人库，记餐失败：${chat.error}。修正后可直接重试。';
-        }
-      }
-    } finally {
-      if (_currentSession(epoch) && identical(chat, ai)) {
-        chat.writing = false;
-        notifyAi();
-      }
-    }
-  }
-
-  Future<List<FoodItem>> aiReviewFoods() async {
-    final epoch = _sessionEpoch;
-    final foods = _data.isDemo ? _data.foods : await _repo.searchFoods();
-    if (!_currentSession(epoch)) throw const AiError('账号已切换。');
-    return foods;
-  }
-
-  Future<List<MealEntry>> aiReviewMeals(NutritionDraft d) async {
-    final epoch = _sessionEpoch;
-    final date = d.targetDate!;
-    final summary = _data.isDemo
-        ? _demoDays[date]
-        : await _repo.getSummary(date);
-    if (!_currentSession(epoch)) throw const AiError('账号已切换。');
-    return summary?.byMeal
-            .where((g) => g.mealType == d.targetMeal)
-            .firstOrNull
-            ?.entries ??
-        [];
-  }
-
-  void reconcileAi(
-    NutritionDraft d, {
-    FoodItem? saved,
-    bool mealFound = false,
-  }) {
-    if (!ai.drafts.contains(d) || ai.writing || ai.generation != null) return;
-    if (d.status != DraftStatus.foodUnknown &&
-        d.status != DraftStatus.mealUnknown) {
-      return;
-    }
-    if (saved != null) {
-      d.savedFood = saved;
-      d.saveToLibrary = false;
-    }
-    d.status = mealFound
-        ? DraftStatus.logged
-        : saved != null &&
-              BizDate.isFuture(d.targetDate!, referenceToday: _data.today)
-        ? DraftStatus.stored
-        : DraftStatus.pending;
-    d.message = mealFound ? '已记入${d.targetMeal!.label}' : null;
-    ai.error = '';
-    notifyAi();
-  }
-}
-
-NutritionEstimate _demoEstimate(
-  String text,
-  List<NutritionDraft> previous, {
-  bool prefill = false,
-  bool hasImage = false,
-}) {
-  NutritionDraft example(
-    String name, {
-    String? id,
-    double? grams,
-    bool skinless = false,
-  }) {
-    final egg = name.contains('蛋');
-    final food = FoodCreatePayload(
-      name: name,
-      calories: egg
-          ? 144
-          : skinless
-          ? 118
-          : 135,
-      protein: egg ? 13 : 8,
-      carbs: egg ? 2 : 18,
-      fat: egg
-          ? 9
-          : skinless
-          ? 2
-          : 4,
-      servingGrams: egg ? 50 : 180,
-    );
-    return NutritionDraft(
-      food: food,
-      grams: grams ?? food.servingGrams!,
-      previousId: id,
-      basisChanged: skinless,
-      assumption: '演示数据，按常见熟制份量估算。',
-    );
-  }
-
-  final items = <NutritionDraft>[];
-  if (previous.isEmpty) {
-    if (prefill) {
-      items.add(example(text));
-    } else if (hasImage && text.isEmpty) {
-      items.add(
-        NutritionDraft(
-          food: const FoodCreatePayload(
-            name: '冰拿铁咖啡',
-            calories: 48,
-            protein: 2.6,
-            carbs: 5.0,
-            fat: 1.9,
-            servingGrams: 300,
-          ),
-          grams: 300,
-          assumption: '演示数据，结合餐照按常见中杯（300ml）估算。',
-        ),
-      );
-    } else {
-      for (final s
-          in text
-              .split(RegExp(r'加上|加|和|[、，,]'))
-              .where((s) => s.trim().isNotEmpty)
-              .take(12)) {
-        items.add(example(String.fromCharCodes(s.trim().runes.take(50))));
-      }
-    }
-  } else {
-    for (final d in previous.where((d) => d.editable)) {
-      if ((text.contains('不要') || text.contains('移除')) &&
-          (text.contains(d.food.name) ||
-              text.contains('全部') ||
-              (text.contains('蛋') && d.food.name.contains('蛋')))) {
-        continue;
-      }
-      items.add(
-        example(
-          d.food.name,
-          id: d.id,
-          grams: text.contains('半') ? (d.grams / 2).clamp(1, 5000) : d.grams,
-          skinless: text.contains('去皮') || text.contains('少油'),
-        ),
-      );
-    }
-    if (text.contains('加') && text.contains('蛋')) items.add(example('煎蛋'));
-  }
-  return NutritionEstimate(
-    items,
-    reply: hasImage
-        ? '已结合餐照生成演示草稿，请核对食物与克数。'
-        : '已按常见份量生成演示草稿，请核对食物与克数。',
-    replies: hasImage
-        ? ['只喝了一半', '换成燕麦奶', '加一个牛角包']
-        : ['只吃了半份', '去皮', '加一个煎蛋'],
-    visionUsed: hasImage,
-  );
 }

@@ -1,35 +1,10 @@
+/// 身体指标（体重、体脂率、血压）时间窗口切换、新增记录、版本冲突修改与面板归并计算。
+///
+/// 严格保证 `kind` 字段互斥、写入携带幂等 UUID `requestId`、修改携带 `version`，
+/// 且血压趋势前后对比仅匹配同一测量时段（如晨间对晨间）。
 part of 'app_state.dart';
 
-/// Snapshot of a measurement entry currently sitting in the delayed-delete undo
-/// window before `DELETE /api/v1/measurements/:id` is dispatched.
-class PendingMeasurementDeletion {
-  const PendingMeasurementDeletion({
-    required this.entry,
-    required this.token,
-    this.previousLatest,
-    this.previousPrevious,
-  });
-
-  final MeasurementEntry entry;
-  final int token;
-  final MeasurementEntry? previousLatest;
-  final MeasurementEntry? previousPrevious;
-}
-
-/// Lightweight one-shot feedback emitted from async background measurement
-/// commits or post-write refresh reconciliations.
-class MeasurementNotice {
-  const MeasurementNotice({
-    required this.id,
-    required this.message,
-    this.isError = false,
-  });
-
-  final int id;
-  final String message;
-  final bool isError;
-}
-
+/// 按业务日期、测量时间、创建时间与记录 ID 降序排列身体指标条目。
 int _compareMeasurementDesc(MeasurementEntry a, MeasurementEntry b) {
   final dateCmp = b.date.compareTo(a.date);
   if (dateCmp != 0) return dateCmp;
@@ -49,6 +24,7 @@ int _compareMeasurementDesc(MeasurementEntry a, MeasurementEntry b) {
   return b.id.compareTo(a.id);
 }
 
+/// 将指标查询范围标识（`'7'` / `'30'` / `'90'` / `'all'`）转换为天数上限。
 int? _measurementRangeDays(String range) => switch (range) {
   '7' => 7,
   '30' => 30,
@@ -56,6 +32,7 @@ int? _measurementRangeDays(String range) => switch (range) {
   _ => null,
 };
 
+/// 判断业务日期 [date] 是否落在以 [today] 为终点的 [range] 时间窗口内。
 bool _isDateWithinRange(String date, String range, String today) {
   final days = _measurementRangeDays(range);
   if (days == null) return true;
@@ -63,6 +40,7 @@ bool _isDateWithinRange(String date, String range, String today) {
   return date.compareTo(cutoff) >= 0;
 }
 
+/// 从候选集合中提取指定指标类型 [kind] 的最新值与上一条可对比值（血压强制匹配同测量时段）。
 (MeasurementEntry?, MeasurementEntry?) _resolveLatestPairForKind(
   MeasurementKind kind,
   Iterable<MeasurementEntry> candidates,
@@ -87,6 +65,7 @@ bool _isDateWithinRange(String date, String range, String today) {
   return (latest, previous);
 }
 
+/// 仅替换指定指标类型 [kind] 的 `latest` / `previous` 与条目列表，保持其余指标摘要不变。
 MeasurementDashboard _withKindSummary(
   MeasurementDashboard current,
   MeasurementKind kind, {
@@ -122,8 +101,7 @@ MeasurementDashboard _withKindSummary(
   );
 }
 
-/// Merges an inserted, updated, or restored entry into the current dashboard
-/// without overwriting concurrent changes to other kinds, entries, or targets.
+/// 将新增、修改或撤销恢复的单条指标无损合入当前面板，不覆盖其他指标类型的并发更新。
 MeasurementDashboard _mergeMeasurementUpsert(
   MeasurementDashboard current,
   MeasurementEntry entry, {
@@ -160,8 +138,7 @@ MeasurementDashboard _mergeMeasurementUpsert(
   );
 }
 
-/// Optimistically removes a single entry while keeping out-of-range fallback
-/// `latest` / `previous` candidates intact so short windows never flash `--`.
+/// 从面板中乐观移除单条记录，同时保留窗口外已缓存的 `latest` / `previous` 候选防止闪烁 `--`。
 MeasurementDashboard _mergeMeasurementRemove(
   MeasurementDashboard current,
   MeasurementEntry entry,
@@ -184,6 +161,7 @@ MeasurementDashboard _mergeMeasurementRemove(
   );
 }
 
+/// 基于全量记录列表 [allEntries] 与查询范围 [range] 重新构建身体指标仪表盘（供演示模式使用）。
 MeasurementDashboard _buildMeasurementDashboard({
   required String range,
   required String today,
@@ -228,32 +206,14 @@ MeasurementDashboard _buildMeasurementDashboard({
   );
 }
 
+/// 身体指标时间窗口切换、新增与修改扩展动作。
 extension MeasurementActions on BodyTraceController {
-  bool get hasPendingMeasurementDeletion =>
-      _pendingMeasurementDelete != null ||
-      _pendingMeasurementDeleteFlush != null;
-
-  void _cancelPendingMeasurementDeleteLocal() {
-    _pendingMeasurementDeleteTimer?.cancel();
-    _pendingMeasurementDeleteTimer = null;
-    _pendingMeasurementDelete = null;
-    _pendingMeasurementCreate = null;
-  }
-
-  void _emitMeasurementNotice(String message, {bool isError = false}) {
-    if (!mounted) return;
-    _data = _data.copyWith(
-      measurementNotice: MeasurementNotice(
-        id: ++_measurementNoticeId,
-        message: message,
-        isError: isError,
-      ),
-    );
-  }
-
+  /// 切换身体指标趋势图时间窗口（`'7'` / `'30'` / `'90'` / `'all'`），失败时回滚先前周期。
   Future<void> setMeasurementRange(String range) async {
     const allowed = {'7', '30', '90', 'all'};
-    if (!allowed.contains(range) || !_data.isAuthenticated || _clearingRecords) {
+    if (!allowed.contains(range) ||
+        !_data.isAuthenticated ||
+        _clearingRecords) {
       return;
     }
     if (range == _data.measurementRange &&
@@ -309,6 +269,7 @@ extension MeasurementActions on BodyTraceController {
     }
   }
 
+  /// 新增单条身体指标记录：相同载荷指纹在弱网重试期间自动复用幂等 `requestId`。
   Future<MeasurementEntry> recordMeasurement(
     MeasurementWritePayload payload, {
     String? requestId,
@@ -326,6 +287,7 @@ extension MeasurementActions on BodyTraceController {
     final session = _sessionEpoch;
     final fingerprint = payload.idempotencyFingerprint;
     final explicitId = requestId?.trim();
+    // 若上次同指纹请求因超时/5xx 结果未知，重试时复用原 requestId 保障服务端幂等去重。
     final effectiveRequestId = (explicitId != null && explicitId.isNotEmpty)
         ? explicitId
         : (_pendingMeasurementCreate != null &&
@@ -388,6 +350,7 @@ extension MeasurementActions on BodyTraceController {
         );
       } on ApiException catch (error) {
         final status = error.statusCode;
+        // 明确客户端 4xx 校验拒绝（非 408 超时）时清除挂起 requestId。
         if (status != null && status != 408 && status < 500) {
           if (_pendingMeasurementCreate?.requestId == effectiveRequestId) {
             _pendingMeasurementCreate = null;
@@ -401,8 +364,7 @@ extension MeasurementActions on BodyTraceController {
       }
       if (!_currentSession(session)) return saved;
 
-      // Apply committed entry immediately so post-write refresh failure never
-      // tricks the user into duplicating the measurement.
+      // 写入确认后立即合入本地面板，防止后续对账 GET 偶发失败误导用户重复点击保存。
       _applyCommittedMeasurementUpsert(saved);
       await _reconcileAfterMeasurementMutation(
         session: session,
@@ -417,6 +379,7 @@ extension MeasurementActions on BodyTraceController {
     }
   }
 
+  /// 修改已有身体指标记录（禁止跨指标类型切换，携带 `version` 检测 409 并发冲突）。
   Future<MeasurementEntry> updateMeasurement({
     required MeasurementEntry existing,
     required MeasurementWritePayload payload,
@@ -495,7 +458,7 @@ extension MeasurementActions on BodyTraceController {
               _data = _data.copyWith(measurements: fresh);
             }
           } catch (_) {
-            // Keep conflict guidance even if refresh fails.
+            // 刷新失败仍正常抛出冲突提示引导用户重试。
           }
           throw const ApiException(
             statusCode: 409,
@@ -520,6 +483,7 @@ extension MeasurementActions on BodyTraceController {
     }
   }
 
+  /// 将服务端已确认落库的身体指标条目立即合入当前仪表盘与档案派生体重。
   void _applyCommittedMeasurementUpsert(MeasurementEntry entry) {
     final current = _data.measurements;
     if (current == null) return;
@@ -534,6 +498,7 @@ extension MeasurementActions on BodyTraceController {
     _data = _data.copyWith(measurements: merged, profile: nextProfile);
   }
 
+  /// 在指标增删改提交后重新拉取服务端仪表盘（体重变更时同步拉取个人档案）并更新离线快照。
   Future<void> _reconcileAfterMeasurementMutation({
     required int session,
     required bool affectsWeightProfile,
@@ -555,259 +520,6 @@ extension MeasurementActions on BodyTraceController {
     } catch (_) {
       if (_currentSession(session)) {
         _emitMeasurementNotice(failureNotice);
-      }
-    }
-  }
-
-  /// Optimistically removes a measurement entry and opens an undo window before
-  /// dispatching `DELETE /api/v1/measurements/:id`.
-  bool stageDeleteMeasurement(MeasurementEntry entry) {
-    if (!_data.isAuthenticated ||
-        _clearingRecords ||
-        _data.measurementWriteBusy) {
-      return false;
-    }
-    final current = _data.measurements;
-    if (current == null || !current.entries.any((e) => e.id == entry.id)) {
-      return false;
-    }
-
-    if (_pendingMeasurementDelete != null) {
-      unawaited(flushPendingMeasurementDeletion());
-    }
-
-    final snapshot = _data.measurements!;
-    final previousLatest = snapshot.latestFor(entry.kind);
-    final previousPrevious = snapshot.previousFor(entry.kind);
-
-    final MeasurementDashboard nextDashboard;
-    if (_data.isDemo) {
-      _demoMeasurements.removeWhere((e) => e.id == entry.id);
-      nextDashboard = _buildMeasurementDashboard(
-        range: _data.measurementRange,
-        today: snapshot.today.isNotEmpty ? snapshot.today : _data.today,
-        allEntries: _demoMeasurements,
-        targetWeightKg: _data.profile.targetWeightKg,
-        legacyWeightKg: snapshot.legacyWeightKg,
-        timeZone: snapshot.timeZone,
-      );
-    } else {
-      nextDashboard = _mergeMeasurementRemove(snapshot, entry);
-    }
-
-    final nextProfile = entry.kind == MeasurementKind.weight
-        ? _data.profile.copyWith(
-            weightKg: nextDashboard.latestWeight?.numericValue,
-          )
-        : _data.profile;
-
-    final pending = PendingMeasurementDeletion(
-      entry: entry,
-      token: ++_pendingMeasurementDeleteToken,
-      previousLatest: previousLatest,
-      previousPrevious: previousPrevious,
-    );
-    _pendingMeasurementDelete = pending;
-    _data = _data.copyWith(
-      measurements: nextDashboard,
-      profile: nextProfile,
-      pendingMeasurementDeletion: pending,
-    );
-    _pendingMeasurementDeleteTimer?.cancel();
-    _pendingMeasurementDeleteTimer = Timer(mealDeleteUndoWindow, () {
-      unawaited(flushPendingMeasurementDeletion());
-    });
-    return true;
-  }
-
-  /// Cancels the pending delayed deletion and restores the entry losslessly
-  /// without clobbering concurrent profile or measurement updates.
-  void undoPendingMeasurementDeletion() {
-    final pending = _pendingMeasurementDelete;
-    if (pending == null) return;
-    _cancelPendingMeasurementDeleteLocal();
-    _restoreMeasurementLocally(pending);
-    _data = _data.copyWith(pendingMeasurementDeletion: null);
-  }
-
-  void _restoreMeasurementLocally(PendingMeasurementDeletion pending) {
-    if (_data.isDemo) {
-      if (!_demoMeasurements.any((e) => e.id == pending.entry.id)) {
-        _demoMeasurements.add(pending.entry);
-        _demoMeasurements.sort(_compareMeasurementDesc);
-      }
-      final current = _data.measurements;
-      if (current == null) return;
-      final rebuilt = _buildMeasurementDashboard(
-        range: _data.measurementRange,
-        today: current.today.isNotEmpty ? current.today : _data.today,
-        allEntries: _demoMeasurements,
-        targetWeightKg: _data.profile.targetWeightKg,
-        legacyWeightKg: current.legacyWeightKg,
-        timeZone: current.timeZone,
-      );
-      final nextProfile = pending.entry.kind == MeasurementKind.weight
-          ? _data.profile.copyWith(weightKg: rebuilt.latestWeight?.numericValue)
-          : _data.profile;
-      _data = _data.copyWith(measurements: rebuilt, profile: nextProfile);
-      return;
-    }
-
-    final current = _data.measurements;
-    if (current == null) return;
-    final merged = _mergeMeasurementUpsert(
-      current,
-      pending.entry,
-      fallbackToday: _data.today,
-      extraCandidateA: pending.previousLatest,
-      extraCandidateB: pending.previousPrevious,
-    );
-    final nextProfile = pending.entry.kind == MeasurementKind.weight
-        ? _data.profile.copyWith(weightKg: merged.latestWeight?.numericValue)
-        : _data.profile;
-    _data = _data.copyWith(measurements: merged, profile: nextProfile);
-  }
-
-  /// Immediately dispatches any staged measurement deletion and awaits in-flight commits.
-  Future<void> flushPendingMeasurementDeletion() {
-    final pending = _pendingMeasurementDelete;
-    if (pending != null) {
-      _cancelPendingMeasurementDeleteLocal();
-      if (mounted) {
-        _data = _data.copyWith(pendingMeasurementDeletion: null);
-      }
-      if (!_data.isDemo) {
-        final session = _sessionEpoch;
-        final previous = _pendingMeasurementDeleteFlush ?? Future<void>.value();
-        final next = previous
-            .catchError((Object _) {})
-            .then((_) => _commitPendingMeasurementDeletion(pending, session));
-        _pendingMeasurementDeleteFlush = next;
-        unawaited(
-          next.whenComplete(() {
-            if (identical(_pendingMeasurementDeleteFlush, next)) {
-              _pendingMeasurementDeleteFlush = null;
-            }
-          }),
-        );
-        return next;
-      }
-    }
-    return _pendingMeasurementDeleteFlush ?? Future<void>.value();
-  }
-
-  Future<void> _commitPendingMeasurementDeletion(
-    PendingMeasurementDeletion pending,
-    int session,
-  ) async {
-    if (!_currentSession(session)) return;
-    try {
-      await _repo.deleteMeasurement(
-        id: pending.entry.id,
-        version: pending.entry.version,
-      );
-    } on ApiException catch (error) {
-      if (!error.isNotFound) {
-        _rollbackFailedMeasurementDeletion(pending, session, error.message);
-        return;
-      }
-    } catch (_) {
-      _rollbackFailedMeasurementDeletion(pending, session, null);
-      return;
-    }
-
-    if (!_currentSession(session)) return;
-    if (_pendingMeasurementDelete == null) {
-      try {
-        final fresh = await _repo.getMeasurements(
-          range: _data.measurementRange,
-        );
-        if (!_currentSession(session) || _pendingMeasurementDelete != null) {
-          return;
-        }
-        final nextProfile = pending.entry.kind == MeasurementKind.weight
-            ? await _repo.getProfile()
-            : _data.profile;
-        if (!_currentSession(session) || _pendingMeasurementDelete != null) {
-          return;
-        }
-        _data = _data.copyWith(measurements: fresh, profile: nextProfile);
-        unawaited(_persistSnapshot());
-      } catch (_) {
-        // Optimistic deletion succeeded on server; refresh will reconcile next.
-      }
-    }
-  }
-
-  void _rollbackFailedMeasurementDeletion(
-    PendingMeasurementDeletion pending,
-    int session,
-    String? detail,
-  ) {
-    if (!_currentSession(session)) return;
-    // Merge only the failed entry back into current state so another pending
-    // or committed deletion is never resurrected.
-    _restoreMeasurementLocally(pending);
-    _emitMeasurementNotice(
-      detail != null && detail.isNotEmpty
-          ? '删除失败：$detail'
-          : '删除${pending.entry.kind.label}记录失败，已为你恢复。',
-      isError: true,
-    );
-  }
-
-  Future<void> deleteMeasurement(MeasurementEntry entry) async {
-    if (!_data.isAuthenticated) return;
-    if (_clearingRecords || _data.measurementWriteBusy) {
-      throw const ApiException(message: '正在同步，请稍候再试。');
-    }
-    final session = _sessionEpoch;
-    _data = _data.copyWith(measurementWriteBusy: true);
-    try {
-      await flushPendingMeasurementDeletion();
-      if (!_currentSession(session) || _clearingRecords) return;
-
-      if (_data.isDemo) {
-        final current = _data.measurements;
-        if (current == null) return;
-        _demoMeasurements.removeWhere((e) => e.id == entry.id);
-        final rebuilt = _buildMeasurementDashboard(
-          range: _data.measurementRange,
-          today: current.today.isNotEmpty ? current.today : _data.today,
-          allEntries: _demoMeasurements,
-          targetWeightKg: _data.profile.targetWeightKg,
-          legacyWeightKg: current.legacyWeightKg,
-          timeZone: current.timeZone,
-        );
-        final nextProfile = entry.kind == MeasurementKind.weight
-            ? _data.profile.copyWith(
-                weightKg: rebuilt.latestWeight?.numericValue,
-              )
-            : _data.profile;
-        _data = _data.copyWith(measurements: rebuilt, profile: nextProfile);
-        return;
-      }
-
-      await _repo.deleteMeasurement(id: entry.id, version: entry.version);
-      if (!_currentSession(session)) return;
-      final current = _data.measurements;
-      if (current != null) {
-        final removed = _mergeMeasurementRemove(current, entry);
-        final nextProfile = entry.kind == MeasurementKind.weight
-            ? _data.profile.copyWith(
-                weightKg: removed.latestWeight?.numericValue,
-              )
-            : _data.profile;
-        _data = _data.copyWith(measurements: removed, profile: nextProfile);
-      }
-      await _reconcileAfterMeasurementMutation(
-        session: session,
-        affectsWeightProfile: entry.kind == MeasurementKind.weight,
-        failureNotice: '记录已删除，面板刷新失败，请下拉刷新。',
-      );
-    } finally {
-      if (_currentSession(session)) {
-        _data = _data.copyWith(measurementWriteBusy: false);
       }
     }
   }

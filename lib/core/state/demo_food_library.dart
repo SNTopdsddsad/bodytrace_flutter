@@ -1,28 +1,43 @@
+/// 演示模式（Demo Mode）个人食物库、权威标准参考食物样例、空日摘要构造与近 14 天历史餐次聚合。
 part of 'app_state.dart';
 
-final _demoFoods = <FoodItem>[
-  for (final (id, name, kcal, protein, carbs, fat, serving, favorite) in const [
-    ('bun', '鲜肉生煎包', 267.0, 12.7, 32.0, 9.8, 120.0, true),
-    ('salad', '鸡胸肉蔬菜沙拉', 173.0, 15.0, 10.2, 5.1, 280.0, true),
-    ('salmon', '炙烤三文鱼配青柠', 280.0, 21.3, 10.9, 12.0, 220.0, false),
-    ('milk', '纯牛奶', 65.0, 3.2, 4.8, 3.6, 250.0, true),
-    ('rice', '米饭', 116.0, 2.6, 25.9, 0.3, 150.0, false),
-    ('apple', '苹果', 53.0, 0.4, 13.7, 0.2, 180.0, false),
-    ('egg', '水煮鸡蛋', 144.0, 13.3, 2.8, 8.8, 50.0, false),
-    ('oats', '原味燕麦片', 377.0, 15.0, 62.0, 7.0, 40.0, false),
-  ])
-    FoodItem(
-      id: id,
-      name: name,
-      calories: kcal,
-      protein: protein,
-      carbs: carbs,
-      fat: fat,
-      servingGrams: serving,
-      isFavorite: favorite,
-    ),
-]..sort(_compareFoods);
+/// 离线演示模式预置的只读个人食物库条目（已按收藏优先及名称排序，防止外部原地修改污染全局样例）。
+final List<FoodItem> _demoFoods = List<FoodItem>.unmodifiable(
+  <FoodItem>[
+    for (final (
+          id,
+          name,
+          kcal,
+          protein,
+          carbs,
+          fat,
+          serving,
+          favorite,
+        )
+        in const [
+          ('bun', '鲜肉生煎包', 267.0, 12.7, 32.0, 9.8, 120.0, true),
+          ('salad', '鸡胸肉蔬菜沙拉', 173.0, 15.0, 10.2, 5.1, 280.0, true),
+          ('salmon', '炙烤三文鱼配青柠', 280.0, 21.3, 10.9, 12.0, 220.0, false),
+          ('milk', '纯牛奶', 65.0, 3.2, 4.8, 3.6, 250.0, true),
+          ('rice', '米饭', 116.0, 2.6, 25.9, 0.3, 150.0, false),
+          ('apple', '苹果', 53.0, 0.4, 13.7, 0.2, 180.0, false),
+          ('egg', '水煮鸡蛋', 144.0, 13.3, 2.8, 8.8, 50.0, false),
+          ('oats', '原味燕麦片', 377.0, 15.0, 62.0, 7.0, 40.0, false),
+        ])
+      FoodItem(
+        id: id,
+        name: name,
+        calories: kcal,
+        protein: protein,
+        carbs: carbs,
+        fat: fat,
+        servingGrams: serving,
+        isFavorite: favorite,
+      ),
+  ]..sort(_compareFoods),
+);
 
+/// 离线演示模式内置的标准食物成分表搜索候选集。
 const _demoReferenceFoods = [
   ReferenceFoodItem(
     id: 810,
@@ -72,6 +87,7 @@ const _demoReferenceFoods = [
   ReferenceFoodItem(id: 5, foodCode: 'DEMO-05', name: '混合菌菇', category: '菌藻类'),
 ];
 
+/// 构造指定业务日期 [date] 下含四餐空列表与当前每日目标的空白饮食摘要。
 DailySummary _emptyMealSummary(String date, DailyGoals goals) => DailySummary(
   date: date,
   totals: MacroTotals.zero,
@@ -88,6 +104,7 @@ DailySummary _emptyMealSummary(String date, DailyGoals goals) => DailySummary(
   ],
 );
 
+/// 从演示模式多日饮食映射 [days] 中聚合以 [date] 为终点的近 14 天可复用历史餐次摘要。
 List<RecentMealSummary> _demoMealHistory(
   String date,
   Map<String, DailySummary> days,
@@ -119,6 +136,7 @@ List<RecentMealSummary> _demoMealHistory(
               for (final e in group.entries)
                 RecentMealItem(
                   id: e.id,
+                  // 若关联食物已从个人库删除则自动抹除 foodId，与后端外键置空语义一致。
                   foodId: foodIds.contains(e.foodId) ? e.foodId : null,
                   name: e.name,
                   grams: e.grams,

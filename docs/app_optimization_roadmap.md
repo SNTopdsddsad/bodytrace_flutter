@@ -26,7 +26,7 @@
 | [x] | **Step 09** | Phase C (P2) | 补剂按昼夜时段本地推送提醒 | 否 | 补齐晚间统一（默认）与 7 时段本地通知提醒（iOS 优先，Android 保编译），让补剂打卡真正“记得吃” |
 | [ ] | **Step 10** | Phase C (P2) | 健康生态同步、桌面小组件与数据导出 | 否 | 衔接 `phase3c` 落地 HealthKit / Health Connect、WidgetKit、CSV/MD 导出 |
 | [x] | **Step 11** | Phase C (P2) | 深色模式、单位偏好与 TDEE 引导 | 否 | 落地 `design.md` 深色主题，让设置页偏好项真正可配置 |
-| [ ] | **Step 12** | Phase C (P2) | 状态层拆分与 4-Tab 重绘治理 | 否 | 根 Tab 全面改用 `.select` 止血，按业务域拆解 6,256 行上帝 Controller |
+| [x] | **Step 12** | Phase C (P2) | 状态层拆分与 4-Tab 重绘治理 | 否 | 根 Tab 全面改用 `.select` 止血，按业务域拆解 26 个状态子模块与 10 个超千行巨型 UI 文件，并落地 Step 10 会话生命周期钩子 |
 
 ---
 
@@ -489,9 +489,9 @@
    - 每拆一个域立刻跑全量测试，确保多账号切换（`sessionEpoch` 监听）与 `clearAllRecords` 联动清理零遗漏。
 
 #### 4. 验收标准
-- [ ] 4 个根 Tab 之间单域状态变更不触发其他 3 个 Tab 重建（有自动化 rebuild count 测试保护）。
-- [ ] `lib/core/state/` 无超过 600 行的上帝类，所有页面文件结构清晰、职责单一。
-- [ ] `flutter analyze` 0 issues、全量 `flutter test` 100% 通过。
+- [x] 4 个根 Tab 之间单域状态变更不触发其他 3 个 Tab 重建（由 `test/step12_architecture_and_rebuild_test.dart` 自动化 rebuild count 测试与 `sessionLifecycleProvider` 生命周期测试保护）。
+- [x] `lib/core/state/` 全部 26 个文件均 `<= 526` 行（无超过 600 行的上帝类），10 个历史超千行巨型 UI 文件全部按 `*_screen.dart` + `widgets/` + `sheets/` 拆解至 `<= 600` 行且补齐中文文档与逻辑注释。
+- [x] `flutter analyze` 0 issues、全量 `flutter test` 100% 通过。
 
 ---
 

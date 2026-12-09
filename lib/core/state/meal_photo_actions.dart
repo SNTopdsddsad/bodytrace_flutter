@@ -1,268 +1,17 @@
+/// 餐照批量上传、崩溃后待核对原图恢复（Pending Recovery）、幂等 `requestId` 查重与餐照删除动作。
+///
+/// 上传前先将全部 JPEG 原图与预抠贴纸落入本机 `pending` 区域，确保进程中断或弱网超时后
+/// 可通过 `requestId` 先查后传安全恢复，绝不静默丢图或产生孤儿文件。
 part of 'app_state.dart';
 
-final mealStickerProvider = FutureProvider.autoDispose
-    .family<Uint8List?, String>((ref, id) {
-      ref.watch(
-        bodyTraceControllerProvider.select(
-          (state) => (state.baseUrl, state.user?.id, state.photoGeneration),
-        ),
-      );
-      final controller = ref.watch(bodyTraceControllerProvider.notifier);
-      final writes = controller._stickerWrites.stream.listen((photoId) {
-        if (photoId == id) ref.invalidateSelf();
-      });
-      ref.onDispose(writes.cancel);
-      return controller.readMealSticker(id);
-    });
-
-class MealPhotoSlot {
-  const MealPhotoSlot._(
-    this.date,
-    this.mealType,
-    this.owner,
-    this._session,
-    this._day,
-    this._generation,
-  );
-  final String date;
-  final MealType mealType;
-  final String owner;
-  final int _session;
-  final int _day;
-  final int _generation;
-  (String, MealType) get _key => (date, mealType);
-}
-
-class MealPhotoDraft {
-  MealPhotoDraft({required this.jpeg, this.stickerPng})
-    : requestId = const Uuid().v4();
-  final String requestId;
-  final Uint8List jpeg;
-  final Uint8List? stickerPng;
-}
-
-class PendingMealPhoto {
-  const PendingMealPhoto._(
-    this.slot,
-    this.requestId,
-    this._sticker,
-    this.message,
-  );
-  final MealPhotoSlot slot;
-  final String requestId;
-  final Uint8List? _sticker;
-  final String message;
-  PendingPhotoKey get _fileKey =>
-      (requestId: requestId, date: slot.date, mealType: slot.mealType);
-}
-
-class MealPhotoBatchResult {
-  const MealPhotoBatchResult(this.saved, [this.message]);
-  final int saved;
-  final String? message;
-}
-
+/// 餐照待传恢复、批量上传、重试对账与幂等删除扩展动作。
 extension MealPhotoActions on BodyTraceController {
-  String _scopedPhotoOwner(String baseUrl, AppSessionMode mode, String id) =>
-      '${Uri.parse(baseUrl).origin}|${mode.name}|$id';
-
-  String? get photoOwner {
-    final id = _data.user?.id;
-    if (id == null || !_data.isAuthenticated) return null;
-    return _scopedPhotoOwner(_data.baseUrl, _data.mode, id);
-  }
-
-  MealPhotoSlot capturePhotoSlot(MealType mealType) {
-    final owner = photoOwner;
-    if (owner == null) throw const ApiException(message: '请先登录。');
-    return MealPhotoSlot._(
-      _data.selectedDate,
-      mealType,
-      owner,
-      _sessionEpoch,
-      _dateEpoch,
-      _photoGeneration,
-    );
-  }
-
-  bool isPhotoSlotCurrent(MealPhotoSlot slot) =>
-      _currentDay(slot._session, slot._day) &&
-      slot._generation == _photoGeneration &&
-      !_clearingRecords &&
-      slot.owner == photoOwner &&
-      slot.date == _data.selectedDate;
-
-  bool _runningPhoto(MealPhotoSlot slot, CancelToken token) =>
-      !token.isCancelled &&
-      isPhotoSlotCurrent(slot) &&
-      identical(_photoRuns[slot._key], token);
-
-  Future<T> _queuePhotoCache<T>(Future<T> Function() operation) {
-    final result = _photoCacheQueue.then((_) => operation());
-    _photoCacheQueue = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return result;
-  }
-
-  void _invalidatePhotoWork() {
-    _photoGeneration++;
-    for (final token in _photoRuns.values) {
-      token.cancel();
-    }
-    _photoRuns.clear();
-    _stickerRegenQueue.clear();
-    _failedStickerRegenIds.clear();
-    _inFlightStickerRegen.clear();
-  }
-
-  @visibleForTesting
-  Set<String> get failedStickerRegenerationIds =>
-      Set<String>.unmodifiable(_failedStickerRegenIds);
-
-  /// Enqueues background single-concurrency sticker regeneration for [photo]
-  /// when local sticker cache is missing (e.g. after device switch or relogin).
-  void enqueueStickerRegeneration(MealPhoto photo) {
-    if (!mounted ||
-        kIsWeb ||
-        photoOwner == null ||
-        _clearingRecords ||
-        _data.photoClearing ||
-        photo.id.isEmpty ||
-        photo.date != _data.selectedDate) {
-      return;
-    }
-    if (_failedStickerRegenIds.contains(photo.id) ||
-        (_inFlightStickerRegen[photo.id]?.dateEpoch == _dateEpoch) ||
-        _stickerRegenQueue.containsKey(photo.id)) {
-      return;
-    }
-    final localBytes = _data.demoPhotoBytes[photo.id];
-    if (localBytes == null &&
-        photo.thumbUrl.trim().isEmpty &&
-        photo.url.trim().isEmpty) {
-      // Offline snapshot strips signed URLs; wait until live URLs arrive.
-      return;
-    }
-    _stickerRegenQueue[photo.id] = photo;
-    if (!_stickerRegenDraining) {
-      unawaited(_drainStickerRegenQueue());
-    }
-  }
-
-  Future<void> _drainStickerRegenQueue() async {
-    if (_stickerRegenDraining) return;
-    _stickerRegenDraining = true;
-    try {
-      while (mounted && _stickerRegenQueue.isNotEmpty) {
-        final nextId = _stickerRegenQueue.keys.first;
-        final photo = _stickerRegenQueue.remove(nextId);
-        if (photo == null) continue;
-        if (photoOwner == null ||
-            _clearingRecords ||
-            _data.photoClearing ||
-            _failedStickerRegenIds.contains(photo.id)) {
-          continue;
-        }
-        if (photo.date != _data.selectedDate) {
-          // User switched away from this date; leave eligible for later visits.
-          continue;
-        }
-        final cached = await readMealSticker(photo.id);
-        if (cached != null) continue;
-        await regenerateMealSticker(photo, preferThumbnail: true);
-      }
-    } finally {
-      _stickerRegenDraining = false;
-    }
-  }
-
-  /// Regenerates and caches a missing die-cut sticker PNG for [photo].
-  /// Shares in-flight work if background healing is already processing [photo].
-  Future<Uint8List?> regenerateMealSticker(
-    MealPhoto photo, {
-    Uint8List? localJpeg,
-    bool preferThumbnail = false,
-  }) {
-    if (kIsWeb || photoOwner == null || photo.id.isEmpty) {
-      return Future<Uint8List?>.value();
-    }
-    final existing = _inFlightStickerRegen[photo.id];
-    if (existing != null && existing.dateEpoch == _dateEpoch) {
-      return existing.task;
-    }
-    final slot = capturePhotoSlot(photo.mealType);
-    if (slot.date != photo.date) return Future<Uint8List?>.value();
-
-    final epoch = _dateEpoch;
-    late final Future<Uint8List?> task;
-    task = _runStickerRegeneration(
-      photo,
-      slot,
-      localJpeg: localJpeg ?? _data.demoPhotoBytes[photo.id],
-      preferThumbnail: preferThumbnail,
-    ).whenComplete(() {
-      if (identical(_inFlightStickerRegen[photo.id]?.task, task)) {
-        _inFlightStickerRegen.remove(photo.id);
-      }
-    });
-    _inFlightStickerRegen[photo.id] = (dateEpoch: epoch, task: task);
-    return task;
-  }
-
-  Future<Uint8List?> _runStickerRegeneration(
-    MealPhoto photo,
-    MealPhotoSlot slot, {
-    Uint8List? localJpeg,
-    required bool preferThumbnail,
-  }) async {
-    final attempt = await downloadAndCutoutSticker(
-      photo: photo,
-      baseUrl: _data.baseUrl,
-      isStillCurrent: () => isPhotoSlotCurrent(slot),
-      localJpeg: localJpeg,
-      preferThumbnail: preferThumbnail,
-      debugMode: _debugHttpStickerRegenOverride ?? kDebugMode,
-      cutout: _stickerCutout,
-      fetcher: _stickerSourceFetcher,
-    );
-    if (!isPhotoSlotCurrent(slot)) return null;
-    if (attempt.status == StickerRegenerationStatus.ok &&
-        attempt.pngBytes != null) {
-      _failedStickerRegenIds.remove(photo.id);
-      final saved = await saveRegeneratedSticker(
-        photo,
-        slot,
-        attempt.pngBytes!,
-      );
-      return saved ? attempt.pngBytes : null;
-    }
-    if (attempt.isPermanentFailure) {
-      _failedStickerRegenIds.add(photo.id);
-    }
-    return null;
-  }
-
-  void _endPhotoSession() {
-    final owner = photoOwner;
-    _invalidatePhotoWork();
-    if (owner != null) {
-      unawaited(
-        _queuePhotoCache(
-          () => _stickerCache.clearUser(owner),
-        ).catchError((Object _) {}),
-      );
-    }
-  }
-
+  /// 登录或冷启动恢复时扫描本机未决待传原图索引（不自动后台补传，交由用户手动核对重试）。
   Future<List<PendingMealPhoto>> _recoverPendingMealPhotos(
     String baseUrl,
     String userId,
   ) async {
     final owner = _scopedPhotoOwner(baseUrl, AppSessionMode.live, userId);
-    // Restore the index before opening this account's journal. Only a manual
-    // retry may GET the original ID or send the recovered JPEG.
     final files = await _queuePhotoCache(
       () => _stickerCache.listPending(owner),
     ).catchError((Object _) => <PendingPhotoKey>[]);
@@ -284,6 +33,7 @@ extension MealPhotoActions on BodyTraceController {
     ];
   }
 
+  /// 取消指定餐次槽位正在进行的餐照上传或删除等待。
   void cancelMealPhotoUploads(MealPhotoSlot slot) {
     if (_currentDay(slot._session, slot._day) &&
         slot._generation == _photoGeneration) {
@@ -291,6 +41,7 @@ extension MealPhotoActions on BodyTraceController {
     }
   }
 
+  /// 为指定餐次槽位申请独占照片任务锁并更新 `activePhotoSlots`。
   CancelToken? _beginPhotoRun(MealPhotoSlot slot) {
     if (!isPhotoSlotCurrent(slot) ||
         _data.mealClearBusy ||
@@ -303,6 +54,7 @@ extension MealPhotoActions on BodyTraceController {
     return token;
   }
 
+  /// 释放指定餐次槽位的照片任务锁并从 `activePhotoSlots` 移除。
   void _endPhotoRun(MealPhotoSlot slot, CancelToken token) {
     token.cancel();
     if (mounted && identical(_photoRuns[slot._key], token)) {
@@ -311,55 +63,7 @@ extension MealPhotoActions on BodyTraceController {
     }
   }
 
-  Future<Uint8List?> readMealSticker(String photoId) async {
-    final owner = photoOwner;
-    final generation = _photoGeneration;
-    if (owner == null) return null;
-    try {
-      final bytes = await _queuePhotoCache(
-        () => _stickerCache.readSticker(owner, photoId),
-      );
-      return mounted && generation == _photoGeneration ? bytes : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<bool> saveRegeneratedSticker(
-    MealPhoto photo,
-    MealPhotoSlot slot,
-    Uint8List png,
-  ) async {
-    bool stillVisible() =>
-        isPhotoSlotCurrent(slot) &&
-        slot.date == photo.date &&
-        slot.mealType == photo.mealType &&
-        _data.summary?.date == slot.date &&
-        _data.summary!.byMeal.any(
-          (group) =>
-              group.mealType == slot.mealType &&
-              group.photos.any((entry) => entry.id == photo.id),
-        );
-    if (!stillVisible() || png.isEmpty) return false;
-    return _queuePhotoCache(() async {
-      if (!stillVisible()) return false;
-      await _writeMealSticker(slot, photo.id, png);
-      return stillVisible();
-    });
-  }
-
-  Future<void> _writeMealSticker(
-    MealPhotoSlot slot,
-    String photoId,
-    Uint8List png,
-  ) async {
-    await _stickerCache.writeSticker(slot.owner, photoId, png);
-    if (_currentSession(slot._session) &&
-        slot._generation == _photoGeneration) {
-      _stickerWrites.add(photoId);
-    }
-  }
-
+  /// 更新或清除单条待核对餐照 [item] 的状态提示文案（传 `null` 表示移出待核对列表）。
   void _setPending(PendingMealPhoto item, String? message) {
     _data = _data.copyWith(
       pendingPhotos: [
@@ -371,6 +75,7 @@ extension MealPhotoActions on BodyTraceController {
     );
   }
 
+  /// 放弃并彻底删除指定餐次槽位下所有未确认的本机待传原图。
   Future<void> discardPendingMealPhotos(MealPhotoSlot slot) async {
     if (!isPhotoSlotCurrent(slot) || _photoRuns.containsKey(slot._key)) return;
     final items = _data.pendingPhotosFor(slot.date, slot.mealType);
@@ -387,13 +92,17 @@ extension MealPhotoActions on BodyTraceController {
     ]);
   }
 
+  /// 上传新选择的餐照草稿批次。
   Future<MealPhotoBatchResult> uploadMealPhotos(
     MealPhotoSlot slot,
     List<MealPhotoDraft> drafts,
   ) => _uploadPhotoBatch(slot, drafts);
+
+  /// 使用最新视图槽位代数重试该餐次下所有待核对餐照。
   Future<MealPhotoBatchResult> retryMealPhotos(MealPhotoSlot slot) =>
       _uploadPhotoBatch(slot, null);
 
+  /// 批量上传或重试核心流程：先全量落盘待传原图，再逐张执行先查后传、绑定贴纸与刷新摘要。
   Future<MealPhotoBatchResult> _uploadPhotoBatch(
     MealPhotoSlot slot,
     List<MealPhotoDraft>? drafts,
@@ -418,7 +127,6 @@ extension MealPhotoActions on BodyTraceController {
         message = '这一餐还可以添加 $capacity 张照片。';
       }
       if (drafts == null) {
-        // A manual retry after returning to this date owns a fresh view epoch.
         for (final item in retry) {
           items.add(
             PendingMealPhoto._(
@@ -430,8 +138,7 @@ extension MealPhotoActions on BodyTraceController {
           );
         }
       } else {
-        // Save every accepted JPEG before the first network call. Android may stop
-        // the process while an earlier photo in this batch is still uploading.
+        // 发起首次网络请求前先将本批所有合法 JPEG 落盘，防止后台进程被系统回收导致后续原图丢失。
         for (final draft in drafts.take(capacity)) {
           if (!_runningPhoto(slot, token)) break;
           if (draft.jpeg.isEmpty || draft.jpeg.length > 8 * 1024 * 1024) {
@@ -497,8 +204,7 @@ extension MealPhotoActions on BodyTraceController {
       }
       return MealPhotoBatchResult(saved, message);
     } finally {
-      // Closing the page cancels the unsent part of a batch. A POST already
-      // dispatched keeps its original JPEG until reconciled by the user.
+      // 若页面中途关闭取消了尚未发出的剩余草稿，清理未进入 pending 列表的磁盘临时文件。
       if (drafts != null &&
           next < items.length &&
           _currentSession(slot._session) &&
@@ -514,10 +220,12 @@ extension MealPhotoActions on BodyTraceController {
     }
   }
 
+  /// 删除已确定不再需要重试的本机待传原图文件。
   Future<void> _releasePendingFile(PendingMealPhoto item) => _queuePhotoCache(
     () => _stickerCache.deletePending(item.slot.owner, item._fileKey),
   ).catchError((Object _) {});
 
+  /// 上传确认成功后将预生成的贴纸 PNG 绑定至正式服务端 `photoId` 并删除待传原图。
   Future<void> _bindPhotoSticker(PendingMealPhoto item, String photoId) {
     final slot = item.slot;
     return _queuePhotoCache(() async {
@@ -536,6 +244,7 @@ extension MealPhotoActions on BodyTraceController {
     });
   }
 
+  /// 解析单张待传照片：先按 `requestId` 查询服务端是否已入账，未入账再执行上传并在超时后二次查重。
   Future<MealPhoto> _resolveMealPhoto(
     PendingMealPhoto item,
     CancelToken token,
@@ -616,7 +325,7 @@ extension MealPhotoActions on BodyTraceController {
         position: position,
       );
     }
-    // From this point, cancelling local waiting cannot recall a server write.
+    // 一旦即将发出 POST，本地取消等待已无法撤回远端落库，因此先标记为待核对。
     _setPending(item, '餐照上传结果待核对。');
     if (!_runningPhoto(slot, token)) {
       throw const ApiException(message: '已停止等待餐照。');
@@ -649,6 +358,7 @@ extension MealPhotoActions on BodyTraceController {
     }
   }
 
+  /// 在本地当日摘要中增删单张餐照并按 `position` 重新排序。
   void _applyPhotoChange(MealPhotoSlot slot, String id, MealPhoto? saved) {
     _mealWriteRevision++;
     final current = _data.summary;
@@ -693,6 +403,7 @@ extension MealPhotoActions on BodyTraceController {
     if (_data.isDemo) _demoDays[slot.date] = summary;
   }
 
+  /// 餐照增删完成后刷新当日摘要以同步最新餐次 `version` 与完整签名 URL。
   Future<void> _refreshPhotoSummary(
     MealPhotoSlot slot,
     CancelToken token,
@@ -717,13 +428,12 @@ extension MealPhotoActions on BodyTraceController {
     }
   }
 
+  /// 幂等删除远端餐照：遭遇 408/5xx 时自动重试第二次 `DELETE`（404 视为已成功删除）。
   Future<void> _deletePhotoOnServer(
     String photoId,
     MealPhotoSlot slot,
     CancelToken token,
   ) async {
-    // DELETE is idempotent. A second DELETE can confirm a lost response even
-    // when the summary omits a photo because its signed URL is unavailable.
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         await _repo.deleteMealPhoto(photoId, cancelToken: token);
@@ -737,6 +447,7 @@ extension MealPhotoActions on BodyTraceController {
     throw const ApiException(message: '餐照删除结果待核对，请重试删除。');
   }
 
+  /// 删除指定餐照并清理后台贴纸自愈队列与本机贴纸缓存。
   Future<void> deleteMealPhoto(MealPhoto photo) async {
     final slot = capturePhotoSlot(photo.mealType);
     if (slot.date != photo.date) {

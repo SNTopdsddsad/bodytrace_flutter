@@ -9,6 +9,7 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 
+/// 打开本机 AI 模型与 API Key 安全配置底部弹窗（密钥仅保存在本机 `SecureKeyValueStore`）。
 Future<void> showDeepSeekConfig(
   BuildContext context, {
   AiProviderPreset? initialProvider,
@@ -20,6 +21,7 @@ Future<void> showDeepSeekConfig(
   builder: (_) => _ConfigSheet(initialProvider: initialProvider),
 );
 
+/// 支持「DeepSeek 官方 / OpenAI 兼容端点」双模式与多模态视觉开关的配置表单。
 class _ConfigSheet extends ConsumerStatefulWidget {
   const _ConfigSheet({this.initialProvider});
 
@@ -209,11 +211,20 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final state = ref.watch(bodyTraceControllerProvider);
+    // 仅通过 select 监听当前账号会话与 aiRevision，隔离饮食/补剂/指标等无关状态刷新
+    final (userId, isAuthenticated, isDemo, _, _) = ref.watch(
+      bodyTraceControllerProvider.select(
+        (s) => (
+          s.user?.id,
+          s.isAuthenticated,
+          s.isDemo,
+          s.aiRevision,
+          s.sessionEpoch,
+        ),
+      ),
+    );
     final ctrl = ref.read(bodyTraceControllerProvider.notifier);
-    if (state.user?.id != owner ||
-        !state.isAuthenticated ||
-        ctrl.ai != original) {
+    if (userId != owner || !isAuthenticated || ctrl.ai != original) {
       return const SizedBox.shrink();
     }
     final stored = ctrl.aiConfig;
@@ -255,7 +266,7 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              state.isDemo
+              isDemo
                   ? '演示模式使用离线示例，无需真实密钥。'
                   : isOfficial
                   ? '密钥仅加密保存在本机，退出账号时清除。饮食描述与相关食物资料将直发 DeepSeek 官方。'

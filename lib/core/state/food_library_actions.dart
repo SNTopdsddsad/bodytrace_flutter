@@ -1,6 +1,12 @@
+/// 个人食物库加载、标准食物参考库检索、食物 CRUD、从食物库记餐及近 14 天历史餐次拉取。
+///
+/// 标准参考食物首次记餐时先检索个人库是否已有同源副本，未存在则自动转存至个人库后再记餐；
+/// 「最近常吃」按实际记餐动作时间前置更新，即使补记昨日饮食也立刻置顶方便连续记录。
 part of 'app_state.dart';
 
+/// 个人食物库管理、标准库转存记餐与近期餐次读取扩展动作。
 extension FoodLibraryActions on BodyTraceController {
+  /// 拉取个人食物目录与最近常吃食物列表，可选同步持久化至离线快照。
   Future<void> loadFoods({bool persistToDisk = true}) async {
     if (!mounted || !_data.isAuthenticated || _data.isDemo) return;
     final session = _sessionEpoch;
@@ -25,6 +31,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   }
 
+  /// 按关键词搜索权威标准食物参考成分库。
   Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {
     final term = query.trim();
     if (term.isEmpty || !_data.isAuthenticated) return const [];
@@ -38,6 +45,7 @@ extension FoodLibraryActions on BodyTraceController {
     return _currentSession(session) ? foods : const [];
   }
 
+  /// 互斥执行食物库写入或基于食物库的记餐动作，维护 `foodWriteBusy` 锁状态。
   Future<T> _foodWrite<T>(Future<T> Function(int session) action) async {
     if (!_data.isAuthenticated || _data.foodWriteBusy || _clearingRecords) {
       throw const ApiException(message: '当前无法提交，请等待本次操作完成。');
@@ -53,6 +61,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   }
 
+  /// 将新增或更新后的 [food] 合入本地有序食物列表与最近食物缓存，并异步更新离线快照。
   void _rememberFood(FoodItem food) {
     _catalogLoad++;
     _recentsLoad++;
@@ -67,6 +76,7 @@ extension FoodLibraryActions on BodyTraceController {
     unawaited(_persistSnapshot());
   }
 
+  /// 在个人食物库创建新食物并写入本地缓存。
   Future<FoodItem> _createLibraryFood(
     FoodCreatePayload payload,
     int session,
@@ -80,9 +90,11 @@ extension FoodLibraryActions on BodyTraceController {
     return food;
   }
 
+  /// 公开新建个人食物接口。
   Future<FoodItem> createFood(FoodCreatePayload payload) =>
       _foodWrite((session) => _createLibraryFood(payload, session));
 
+  /// 更新个人食物库中指定 [id] 的食物属性或收藏状态。
   Future<FoodItem> updateFood(String id, FoodPatchPayload patch) => _foodWrite((
     session,
   ) async {
@@ -110,6 +122,7 @@ extension FoodLibraryActions on BodyTraceController {
     return saved;
   });
 
+  /// 从个人食物库删除指定 [id] 的食物，并同步移出最近常吃列表。
   Future<void> deleteFood(String id) => _foodWrite((session) async {
     if (!_data.isDemo) await _repo.deleteFood(id);
     if (!_currentSession(session)) return;
@@ -126,6 +139,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   });
 
+  /// 校验当前记餐日期非未来日期且克数处于 `1–5000g` 合法区间。
   void _checkMealPortion(double grams) {
     if (BizDate.isFuture(_data.selectedDate, referenceToday: _data.today)) {
       throw const ApiException(message: '不能记录未来日期的饮食。');
@@ -135,6 +149,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   }
 
+  /// 从个人食物库选择 [food] 按指定克数记入当日 [mealType]。
   Future<void> logMealFromFood({
     required FoodItem food,
     required MealType mealType,
@@ -144,6 +159,7 @@ extension FoodLibraryActions on BodyTraceController {
     await _logLibraryFood(food, mealType, grams, session);
   });
 
+  /// 从标准参考库选择 [reference] 记餐：自动复用或转存个人库副本后再写入当日餐次。
   Future<void> logReferenceFood({
     required ReferenceFoodItem reference,
     required MealType mealType,
@@ -176,6 +192,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   });
 
+  /// 基于个人库食物 ID 提交记餐（`POST /api/v1/meals` 模式 1），并将该食物置顶至最近常吃列表。
   Future<MealEntry> _logLibraryFood(
     FoodItem food,
     MealType mealType,
@@ -213,7 +230,7 @@ extension FoodLibraryActions on BodyTraceController {
             ),
           );
     if (!_currentSession(session)) return entry;
-    // "Recently eaten" is ordered by recording time, even when backfilling yesterday.
+    // 「最近常吃」始终按本次记录时间置顶，即便当前正在补记过往日期。
     _recentsLoad++;
     _data = _data.copyWith(
       recentFoods: [
@@ -232,6 +249,7 @@ extension FoodLibraryActions on BodyTraceController {
     return entry;
   }
 
+  /// 拉取以当前选中日期为终点的近 14 天历史餐次列表（供快捷复用面板展示）。
   Future<void> loadRecentMeals() async {
     if (!_data.isAuthenticated) return;
     final load = ++_historyLoad;
@@ -256,6 +274,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   }
 
+  /// 从服务端刷新最近常吃的前 12 项个人食物。
   Future<void> _readRecentFoods(int session) async {
     final load = ++_recentsLoad;
     final foods = await _repo.getRecentFoods();
@@ -264,6 +283,7 @@ extension FoodLibraryActions on BodyTraceController {
     }
   }
 
+  /// 从食物库记餐或整餐复用成功后的并发刷新对账（读异常绝不伪装为记餐 POST 失败）。
   Future<void> _refreshAfterLibraryMeal(
     String date,
     int session,
@@ -274,7 +294,6 @@ extension FoodLibraryActions on BodyTraceController {
       await loadRecentMeals();
       return;
     }
-    // An acknowledged write is never reported as a failed POST if a read fails.
     try {
       await Future.wait([
         _refreshAfterMealWrite(date, session, day, '餐食已保存'),
@@ -289,6 +308,7 @@ extension FoodLibraryActions on BodyTraceController {
   }
 }
 
+/// 个人食物默认排序规则：收藏项优先，其次按名称字典序排列。
 int _compareFoods(FoodItem a, FoodItem b) {
   if (a.isFavorite != b.isFavorite) return a.isFavorite ? -1 : 1;
   return a.name.compareTo(b.name);
