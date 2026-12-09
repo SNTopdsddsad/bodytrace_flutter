@@ -168,7 +168,7 @@ void main() {
     await tester.pumpAndSettle();
     await _tap(tester, find.byTooltip('收藏新品酸奶'));
     await _tap(tester, find.text('仅收藏'));
-    await _tap(tester, find.text('新品酸奶'));
+    await _tap(tester, find.byTooltip('编辑新品酸奶'));
     await tester.enterText(_field('名称'), '新品酸奶二号');
     await _tap(tester, find.text('保存修改'));
     final item = data
@@ -177,7 +177,7 @@ void main() {
         .singleWhere((e) => e.name == '新品酸奶二号');
     expect(item.protein, 12.34);
     expect(item.isFavorite, isTrue);
-    await _tap(tester, find.text('新品酸奶二号'));
+    await _tap(tester, find.byTooltip('编辑新品酸奶二号'));
     await _tap(tester, find.text('删除食物'));
     expect(find.textContaining('保留当时的名称和营养快照'), findsOneWidget);
     await _tap(tester, find.text('取消'));
@@ -277,7 +277,7 @@ void main() {
     expect(find.text('只写一份'), findsOneWidget);
   });
 
-  testWidgets('新建后记餐时下拖，仍只创建一项食物并记录一餐', (tester) async {
+  testWidgets('新建后记餐时显式回填本次克数且下拖只创建并记录一餐', (tester) async {
     final api = _DelayedCatalog()..reads = 1;
     var logged = 0;
     final scope = await _open(
@@ -289,6 +289,27 @@ void main() {
     await tester.enterText(_field('名称'), '小米糕');
     await tester.enterText(_field('热量（kcal）'), '120');
     await tester.enterText(_field('一份的克数（选填）'), '85');
+    await _tap(tester, find.byKey(const ValueKey('food_editor_log_now_toggle')));
+    expect(
+      tester
+          .widget<TextField>(
+            find.descendant(
+              of: find.byKey(const ValueKey('food_editor_log_grams_input')),
+              matching: find.byType(TextField),
+            ),
+          )
+          .controller!
+          .text,
+      '85',
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('food_editor_log_grams_input')),
+        matching: find.byType(TextField),
+      ),
+      '130',
+    );
+    await tester.pump();
     await tester.tap(find.text('存入并记入加餐'));
     await tester.pump();
     expect(api.creates, 1);
@@ -308,10 +329,11 @@ void main() {
     final food = state.foods.singleWhere((item) => item.name == '小米糕');
     expect(api.creates, 1);
     expect(api.meals, hasLength(1));
+    expect(food.servingGrams, 85);
     final entry = state.summary!.allEntries.single;
     expect(entry.foodId, food.id);
     expect(entry.mealType, MealType.snack);
-    expect(entry.grams, 85);
+    expect(entry.grams, 130);
     expect(logged, 1);
   });
 
@@ -343,9 +365,10 @@ void main() {
     expect(api.meals, hasLength(1));
   });
 
-  testWidgets('参考搜索等待 300ms，清空取消搜索，缺失营养不显示为零', (tester) async {
+  testWidgets('参考搜索等待 300ms，清空取消搜索，支持任意克数单次快照不污染个人库且可选存入', (tester) async {
     var logged = 0;
     final data = await _open(tester, _lookup(() => logged++));
+    final initialFoodCount = data.read(bodyTraceControllerProvider).foods.length;
     final search = find.byType(TextField);
     await tester.enterText(search, '鸡');
     await tester.pump(const Duration(milliseconds: 150));
@@ -364,17 +387,74 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
     expect(find.textContaining('可食部 88%'), findsOneWidget);
-    await _tap(tester, find.text('+ 100g 入账'));
-    expect(logged, 1);
-    expect(
-      data
-          .read(bodyTraceControllerProvider)
-          .summary!
-          .allEntries
-          .where((e) => e.name == '鸡蛋（红皮）')
-          .single
-          .calories,
-      156,
+
+    // 1. Default unchecked: arbitrary 75g snapshot does NOT add to personal library
+    await _tap(tester, find.text('鸡蛋（红皮）').last);
+    expect(find.text('膳食纤维 0 g/100g'), findsOneWidget);
+    expect(find.text('顺便存入我的食物库'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('reference_food_grams_input')),
+      '75',
     );
+    await tester.pump();
+    expect(find.text('117'), findsOneWidget);
+    await _tap(tester, find.text('贴进加餐'));
+    expect(logged, 1);
+    final afterSnapshot = data.read(bodyTraceControllerProvider);
+    expect(afterSnapshot.foods.length, initialFoodCount);
+    final snapshotEntry = afterSnapshot.summary!.allEntries
+        .where((e) => e.name == '鸡蛋（红皮）' && e.grams == 75)
+        .single;
+    expect(snapshotEntry.foodId, isNull);
+    expect(snapshotEntry.calories, 117);
+
+    // 2. Checked opt-in: stores into personal library and logs with foodId
+    await _tap(tester, find.text('鸡蛋（红皮）').last);
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('reference_save_to_library_toggle')),
+    );
+    await _tap(tester, find.text('贴进加餐'));
+    expect(logged, 2);
+    final afterStore = data.read(bodyTraceControllerProvider);
+    expect(afterStore.foods.length, initialFoodCount + 1);
+    expect(
+      afterStore.foods.any((f) => f.name == '鸡蛋（红皮）'),
+      isTrue,
+    );
+    final storedEntry = afterStore.summary!.allEntries
+        .where((e) => e.name == '鸡蛋（红皮）' && e.grams == 100)
+        .single;
+    expect(storedEntry.foodId, isNotNull);
+    expect(storedEntry.calories, 156);
+  });
+
+  testWidgets('食物库管理页支持直接选餐次记餐并按收藏与最近使用排序', (tester) async {
+    final data = await _open(tester, const FoodLibraryScreen());
+    // Demo favorites are bun, salad, milk; recentFoods are salmon, salad, bun.
+    // Favorites come first ordered by recent rank (salad -> bun -> milk), then salmon -> others.
+    final saladDy = tester.getTopLeft(find.text('鸡胸肉蔬菜沙拉')).dy;
+    final bunDy = tester.getTopLeft(find.text('鲜肉生煎包')).dy;
+    final milkDy = tester.getTopLeft(find.text('纯牛奶')).dy;
+    final salmonDy = tester.getTopLeft(find.text('炙烤三文鱼配青柠')).dy;
+    expect(saladDy, lessThan(bunDy));
+    expect(bunDy, lessThan(milkDy));
+    expect(milkDy, lessThan(salmonDy));
+
+    // Tap food row directly -> pick 晚餐 & 180g -> log into dinner
+    await _tap(tester, find.text('炙烤三文鱼配青柠'));
+    await _tap(tester, find.text('晚餐'));
+    await tester.enterText(_field('食用克数'), '180');
+    await tester.pump();
+    await _tap(tester, find.text('贴进晚餐'));
+
+    final logged = data
+        .read(bodyTraceControllerProvider)
+        .summary!
+        .allEntries
+        .where((e) => e.foodId == 'salmon' && e.grams == 180);
+    expect(logged, hasLength(1));
+    expect(logged.single.mealType, MealType.dinner);
+    expect(tester.takeException(), isNull);
   });
 }

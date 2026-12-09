@@ -25,6 +25,7 @@ class _Api extends BodyTraceApiClient {
   ApiException? lostMealResponse;
   final summaryReads = <String>[];
   Completer<dynamic>? pendingSearch;
+  Completer<dynamic>? pendingCatalogLoad;
   Completer<dynamic>? pendingHistory;
   Completer<void>? pendingMeal;
   final historyReads = <String>[];
@@ -40,6 +41,8 @@ class _Api extends BodyTraceApiClient {
         if (queryParameters?['q'] != null) {
           searchesByName++;
           if (pendingSearch != null) return pendingSearch!.future;
+        } else if (pendingCatalogLoad != null) {
+          return pendingCatalogLoad!.future;
         }
         return {
           'foods': [...catalog],
@@ -344,5 +347,25 @@ void main() {
     await expectLater(logEgg(), throwsA(isA<ApiException>()));
     expect(api.creates, 1);
     expect(api.meals, isEmpty);
+  });
+
+  test('refreshAll 完成后低优先级异步预热个人食物库且不阻塞主刷新', () async {
+    api.catalog.addAll([
+      {'id': 'f1', 'name': '鸡胸肉', 'calories': 133},
+      {'id': 'f2', 'name': '燕麦片', 'calories': 377},
+    ]);
+    api.pendingCatalogLoad = Completer<dynamic>();
+    expect(controller.state.foodsLoaded, isFalse);
+
+    // refreshAll completes immediately without waiting for slow /api/v1/foods prewarm
+    await controller.refreshAll();
+    expect(controller.state.busy, isFalse);
+    expect(controller.state.foodsLoaded, isFalse);
+
+    api.pendingCatalogLoad!.complete({'foods': [...api.catalog]});
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.state.foodsLoaded, isTrue);
+    expect(controller.state.foods, hasLength(2));
   });
 }

@@ -51,6 +51,124 @@ extension MealCopyActions on BodyTraceController {
     );
   }
 
+  /// Copies a user-selected subset of items from a historical meal as snapshot
+  /// entries (`POST /api/v1/meals` mode 2) into [targetMealType] on the
+  /// currently selected date. Use [copyMeal] when copying all items atomically.
+  Future<bool> copyMealItems({
+    required RecentMealSummary source,
+    required MealType targetMealType,
+    required List<RecentMealItem> items,
+  }) async {
+    if (_data.mealCopyBusy ||
+        _data.mealClearBusy ||
+        _data.uncertainMealCopy != null ||
+        _clearingRecords) {
+      return false;
+    }
+    final date = _data.selectedDate;
+    if (!_data.isAuthenticated) throw const ApiException(message: '请先登录。');
+    if (BizDate.isFuture(date, referenceToday: _data.today)) {
+      throw const ApiException(message: '不能复用到未来日期。');
+    }
+    if (items.isEmpty) {
+      throw const ApiException(message: '请至少选择 1 项食物。');
+    }
+    if (source.date == date && source.mealType == targetMealType) {
+      throw const ApiException(message: '不能将同一天同一餐次复制到自己。');
+    }
+
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    _data = _data.copyWith(mealCopyBusy: true);
+    final written = <MealEntry>[];
+    try {
+      if (hasPendingMealDeletion) {
+        await flushPendingMealDeletion();
+        if (!_currentSession(session)) return false;
+      }
+      for (final item in items) {
+        if (!_currentDay(session, day)) break;
+        try {
+          final MealEntry entry;
+          if (_data.isDemo) {
+            entry = MealEntry(
+              id: _uuid.v4(),
+              date: date,
+              mealType: targetMealType,
+              foodId: null,
+              name: item.name,
+              grams: item.grams,
+              calories: item.calories,
+              protein: item.protein,
+              carbs: item.carbs,
+              fat: item.fat,
+            );
+          } else {
+            entry = await _repo.createMealSnapshot(
+              date: date,
+              mealType: targetMealType,
+              name: item.name,
+              grams: item.grams,
+              caloriesPer100g: NutritionMath.per100gFromTotal(
+                item.calories,
+                item.grams,
+                max: 2000,
+              ),
+              proteinPer100g: NutritionMath.per100gFromTotal(
+                item.protein,
+                item.grams,
+                max: 200,
+              ),
+              carbsPer100g: NutritionMath.per100gFromTotal(
+                item.carbs,
+                item.grams,
+                max: 200,
+              ),
+              fatPer100g: NutritionMath.per100gFromTotal(
+                item.fat,
+                item.grams,
+                max: 200,
+              ),
+            );
+          }
+          if (!_currentSession(session)) return false;
+          written.add(entry);
+        } catch (error) {
+          if (!_currentSession(session)) return false;
+          if (written.isNotEmpty) {
+            _invalidateTrends();
+            if (_currentDay(session, day)) {
+              for (final entry in written) {
+                _applyMealChange(entry.id, entry);
+              }
+              await _refreshAfterLibraryMeal(date, session, day);
+            }
+            throw ApiException(
+              message:
+                  '已复用 ${written.length}/${items.length} 项，「${item.name}」写入失败：${_err(error)}。',
+            );
+          }
+          rethrow;
+        }
+      }
+      if (!_currentSession(session)) return false;
+      if (written.isNotEmpty) _invalidateTrends();
+      if (!_currentDay(session, day)) {
+        if (written.isNotEmpty && _data.selectedDate == date) {
+          await selectDate(date);
+        }
+        return false;
+      }
+      for (final entry in written) {
+        _applyMealChange(entry.id, entry);
+      }
+      await _refreshAfterLibraryMeal(date, session, day);
+      return _currentDay(session, day);
+    } finally {
+      if (_currentSession(session)) _data = _data.copyWith(mealCopyBusy: false);
+    }
+  }
+
   Future<bool> retryUncertainMealCopy() async {
     final attempt = _data.uncertainMealCopy;
     if (attempt == null || _data.mealCopyBusy || _clearingRecords) return false;

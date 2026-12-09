@@ -171,22 +171,36 @@ class BodyTraceLabeledField extends StatelessWidget {
 }
 
 /// Unified bottom-sheet frame with a soft drag handle, safe bottom inset, and
-/// smooth keyboard avoidance.
+/// smooth keyboard avoidance. When [footer] is provided, [child] scrolls inside
+/// a [Flexible] viewport while [footer] remains pinned above the keyboard.
 class BodyTraceSheetFrame extends StatelessWidget {
   const BodyTraceSheetFrame({
     super.key,
     required this.child,
+    this.footer,
     this.backgroundColor,
     this.padding = const EdgeInsets.fromLTRB(20, 10, 20, 22),
   });
 
   final Widget child;
+  final Widget? footer;
   final Color? backgroundColor;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final handle = Center(
+      child: Container(
+        width: 36,
+        height: 4,
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: tokens.pillMuted,
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: backgroundColor ?? tokens.card,
@@ -198,28 +212,35 @@ class BodyTraceSheetFrame extends StatelessWidget {
         ),
         child: SafeArea(
           top: false,
-          child: SingleChildScrollView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: padding,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: tokens.pillMuted,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+          child: footer == null
+              ? SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: padding,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [handle, child],
+                  ),
+                )
+              : Padding(
+                  padding: padding,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      handle,
+                      Flexible(
+                        child: SingleChildScrollView(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          child: child,
+                        ),
+                      ),
+                      footer!,
+                    ],
                   ),
                 ),
-                child,
-              ],
-            ),
-          ),
         ),
       ),
     );

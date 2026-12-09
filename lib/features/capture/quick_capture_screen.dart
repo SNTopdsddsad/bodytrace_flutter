@@ -124,7 +124,6 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
   List<ReferenceFoodItem> _referenceHits = [];
   String? _referenceError;
   bool _referenceSearching = false;
-  int _refGrams = 100;
   bool _savingRef = false;
   Object? _aiSessionKey;
   Uint8List? _referencePhotoBytes;
@@ -446,28 +445,16 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     Navigator.of(context).pop(true);
   }
 
-  Future<void> _logReference(ReferenceFoodItem item) async {
-    if (_savingRef) return;
+  Future<void> _logReference(ReferenceFoodItem item, String date) async {
+    final meal = _mealType;
     final route = ModalRoute.of(context);
-    var message = '已转存至食物库并记入${_mealType.label}';
-    setState(() => _savingRef = true);
-    try {
-      await _ctrl.logReferenceFood(
-        reference: item,
-        mealType: _mealType,
-        grams: _refGrams.toDouble(),
-      );
-    } on MealSaveUnconfirmed catch (error) {
-      message = '食物已存入个人库。${error.message}';
-    } catch (error) {
-      if (mounted && route?.isCurrent == true) {
-        _notify(foodErrorMessage(error));
-      }
-      return;
-    } finally {
-      if (mounted) setState(() => _savingRef = false);
-    }
-    if (!mounted || route?.isCurrent != true) return;
+    final message = await showReferenceFoodGramsSheet(
+      context,
+      item: item,
+      meal: meal,
+      date: date,
+    );
+    if (message == null || !mounted || route?.isCurrent != true) return;
     _notify(message);
     Navigator.of(context).pop(true);
   }
@@ -492,7 +479,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       await _ctrl.logMealFromFood(
         food: result.food,
         mealType: meal,
-        grams: result.food.servingGrams ?? 100,
+        grams: result.logGrams ?? result.food.servingGrams ?? 100,
       );
     } on MealSaveUnconfirmed catch (error) {
       message = '食物已存入个人库。${error.message}';
@@ -1248,15 +1235,12 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
           ),
           const SizedBox(height: 14),
           ReferenceFoodSection(
-            grams: _refGrams,
-            onGramsChanged: (g) => setState(() => _refGrams = g),
             searching: _referenceSearching,
             error: _referenceError,
             items: _referenceHits,
-            busy: writing,
             disabled: disabledLog,
             onRetry: () => _onOmniboxChanged(_omniboxCtrl.text),
-            onLogItem: _logReference,
+            onSelectItem: (item) => _logReference(item, state.selectedDate),
           ),
         ] else ...[
           // 4. Default Idle Unified Flow: Uncertain Banner -> Quick Reuse -> Recent Foods -> Soft Footer

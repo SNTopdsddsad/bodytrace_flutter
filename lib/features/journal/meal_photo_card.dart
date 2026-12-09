@@ -150,6 +150,92 @@ class MealPhotoHeroSlot extends StatelessWidget {
   }
 }
 
+/// Large sticker hero for Screen 04 (`MealDetailScreen`): displays the user's
+/// real meal photo cutout when photos exist for that meal, and opens the
+/// full-screen photo viewer on tap.
+class MealDetailPhotoHero extends StatelessWidget {
+  const MealDetailPhotoHero({
+    super.key,
+    required this.photos,
+    required this.mealLabel,
+    this.size = 168,
+  });
+
+  final List<MealPhoto> photos;
+  final String mealLabel;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final primary = photos.first;
+    final caption = photos.length > 1
+        ? '实拍餐照 ${photos.length} 张 · 轻点看大图'
+        : '实拍餐照贴纸 · 轻点看大图';
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: photos.length > 1
+          ? '查看$mealLabel餐照，共 ${photos.length} 张'
+          : '查看$mealLabel餐照大图',
+      child: InkWell(
+        key: const ValueKey('meal_detail_photo_hero'),
+        onTap: () => openMealPhotoViewer(context, primary),
+        borderRadius: BorderRadius.circular(24),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: size,
+                child: _StoredPhoto(
+                  key: ValueKey(primary.id),
+                  photo: primary,
+                  sticker: true,
+                  thumbnail: false,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.card.withValues(alpha: 0.88),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.photo_outlined,
+                      size: 13,
+                      color: tokens.inkSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      caption,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.inkSecondary,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact frosted pill button to capture a meal photo (or show 6/6 full state).
 class MealPhotoCapturePill extends ConsumerWidget {
   const MealPhotoCapturePill({

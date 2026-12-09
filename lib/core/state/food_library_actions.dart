@@ -1,8 +1,8 @@
 part of 'app_state.dart';
 
 extension FoodLibraryActions on BodyTraceController {
-  Future<void> loadFoods() async {
-    if (!_data.isAuthenticated || _data.isDemo) return;
+  Future<void> loadFoods({bool persistToDisk = true}) async {
+    if (!mounted || !_data.isAuthenticated || _data.isDemo) return;
     final session = _sessionEpoch;
     final load = ++_catalogLoad;
     final recent = ++_recentsLoad;
@@ -10,7 +10,7 @@ extension FoodLibraryActions on BodyTraceController {
       _repo.searchFoods(),
       _repo.getRecentFoods(),
     ]);
-    if (!_currentSession(session) || load != _catalogLoad) return;
+    if (!mounted || !_currentSession(session) || load != _catalogLoad) return;
     _data = _data.copyWith(
       foods: lists[0],
       foodsLoaded: true,
@@ -18,7 +18,11 @@ extension FoodLibraryActions on BodyTraceController {
           ? lists[1].take(12).toList()
           : _data.recentFoods,
     );
-    unawaited(_persistSnapshot());
+    if (persistToDisk) {
+      unawaited(_persistSnapshot());
+    } else {
+      _updateMemorySnapshotFoods();
+    }
   }
 
   Future<List<ReferenceFoodItem>> searchReferenceFoods(String query) async {

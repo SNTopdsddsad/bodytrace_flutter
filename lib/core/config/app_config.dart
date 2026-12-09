@@ -138,6 +138,21 @@ class NutritionMath {
     return round1(previousValue * (nextGrams / previousGrams));
   }
 
+  /// Derives a per-100g value from a recorded serving total so snapshot writes
+  /// round-trip accurately back to the original 1-decimal serving total.
+  static double per100gFromTotal(
+    double total,
+    double grams, {
+    double? max,
+  }) {
+    if (!total.isFinite || !grams.isFinite || grams <= 0 || total <= 0) {
+      return 0;
+    }
+    final raw = (total / grams) * 100.0;
+    final rounded = (raw * 100).round() / 100.0;
+    return max == null ? rounded : rounded.clamp(0.0, max);
+  }
+
   static String formatNumber(double value) {
     final rounded = round1(value);
     if ((rounded - rounded.roundToDouble()).abs() < 0.001) {

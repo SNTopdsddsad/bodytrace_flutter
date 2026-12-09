@@ -47,6 +47,17 @@ class MealSaveUnconfirmed extends ApiException {
       : super(message: '记餐结果待确认，请先在日记中核对 $date 的${mealType.label}记录。');
 }
 
+/// Thrown when moving a meal entry succeeds in creating the new target-meal
+/// record, but fails while removing the original entry.
+class MealMovePartialException extends ApiException {
+  const MealMovePartialException({
+    required this.createdEntry,
+    required super.message,
+  });
+
+  final MealEntry createdEntry;
+}
+
 enum AppSessionMode {
   booting,
   signedOut,
@@ -401,6 +412,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   int _historyLoad = 0;
   int _catalogLoad = 0;
   int _recentsLoad = 0;
+  bool _foodsPrewarming = false;
   bool _clearingRecords = false;
   final _demoDays = <String, DailySummary>{};
   final _demoIntakes = <String, SupplementIntake>{};
@@ -504,6 +516,22 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     );
   }
 
+  void _updateMemorySnapshotFoods() {
+    final current = _snapshot;
+    if (current == null || state.mode != AppSessionMode.live) return;
+    final user = state.user;
+    if (user == null ||
+        current.user.id != user.id ||
+        current.origin != normalizeSnapshotOrigin(state.baseUrl)) {
+      return;
+    }
+    _snapshot = current.copyWith(
+      foods: state.foods,
+      recentFoods: state.recentFoods,
+      foodsLoaded: state.foodsLoaded,
+    );
+  }
+
   Future<void> _persistSnapshot({
     DailySummary? summaryOverride,
     SupplementDashboard? supplementsOverride,
@@ -586,6 +614,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _demoMeasurements.clear();
     _clearingRecords = false;
     _reconnecting = false;
+    _foodsPrewarming = false;
     _resetSupplementWrites();
     _resetWorkoutSession();
     _api.setBearerToken(null);
@@ -1153,6 +1182,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
         summaryOverride: nextSummary,
         supplementsOverride: nextSupplements,
       );
+      unawaited(_prewarmFoodsIfNeeded(session));
       return true;
     } catch (error) {
       if (!_currentSession(session) || load != _dayLoad) return false;
@@ -1168,6 +1198,28 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       return false;
     } finally {
       await history;
+    }
+  }
+
+  Future<void> _prewarmFoodsIfNeeded(int session) async {
+    if (!_currentSession(session) ||
+        state.mode != AppSessionMode.live ||
+        state.foodsLoaded ||
+        _foodsPrewarming) {
+      return;
+    }
+    _foodsPrewarming = true;
+    try {
+      await Future<void>.microtask(() async {
+        if (!_currentSession(session) || state.foodsLoaded) return;
+        await loadFoods(persistToDisk: false);
+      });
+    } catch (_) {
+      // Best-effort low-priority background prewarm; never surface errors.
+    } finally {
+      if (_currentSession(session)) {
+        _foodsPrewarming = false;
+      }
     }
   }
 
@@ -1306,8 +1358,17 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     required double carbsPer100g,
     required double fatPer100g,
   }) async {
+    if (!state.isAuthenticated) {
+      throw const ApiException(message: '请先登录。');
+    }
+    if (_clearingRecords) {
+      throw const ApiException(message: '当前正在清空记录，请稍后再试。');
+    }
     if (BizDate.isFuture(state.selectedDate, referenceToday: state.today)) {
       throw const ApiException(message: '不能记录未来日期的饮食。');
+    }
+    if (!grams.isFinite || grams < 1 || grams > 5000) {
+      throw const ApiException(message: '请填写 1–5000 之间的克数。');
     }
 
     final date = state.selectedDate;
@@ -1350,7 +1411,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       if (!_currentDay(session, day)) return;
     }
     _applyMealChange(entry.id, entry);
-    if (!state.isDemo) {
+    if (state.isDemo) {
+      await loadRecentMeals();
+    } else {
       await Future.wait([_refreshAfterMealWrite(date, session, day, '餐食已保存'), loadRecentMeals()]);
     }
   }
@@ -1407,6 +1470,150 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await Future.wait([_refreshAfterMealWrite(entry.date, session, day, '份量已更新'), loadRecentMeals()]);
     }
     return updated;
+  }
+
+  /// Moves [entry] to [targetMealType] without backend schema changes:
+  /// creates a snapshot record in [targetMealType] first, and only after
+  /// confirmation deletes the original entry. Throws [MealMovePartialException]
+  /// if creation succeeds but deleting the original entry fails.
+  Future<MealEntry> moveMealEntry({
+    required MealEntry entry,
+    required MealType targetMealType,
+  }) async {
+    if (entry.mealType == targetMealType) return entry;
+    if (!state.isAuthenticated) {
+      throw const ApiException(message: '请先登录。');
+    }
+    if (_clearingRecords || state.mealClearBusy) {
+      throw const ApiException(message: '当前正在清空记录，请稍后再试。');
+    }
+    if (BizDate.isFuture(entry.date, referenceToday: state.today)) {
+      throw const ApiException(message: '不能修改未来日期的饮食记录。');
+    }
+    final session = _sessionEpoch;
+    final day = _dateEpoch;
+    if (hasPendingMealDeletion) {
+      await flushPendingMealDeletion();
+      if (!_currentSession(session)) {
+        throw const ApiException(message: '会话已变更，请重新操作。');
+      }
+    }
+
+    final MealEntry created;
+    if (state.isDemo) {
+      created = MealEntry(
+        id: _uuid.v4(),
+        date: entry.date,
+        mealType: targetMealType,
+        foodId: entry.foodId,
+        name: entry.name,
+        grams: entry.grams,
+        calories: entry.calories,
+        protein: entry.protein,
+        carbs: entry.carbs,
+        fat: entry.fat,
+        createdAt: entry.createdAt,
+      );
+      if (entry.date == state.selectedDate) {
+        _applyMealChange(entry.id, null);
+        _applyMealChange(created.id, created);
+        await loadRecentMeals();
+      }
+      return created;
+    }
+
+    final caloriesPer100g = NutritionMath.per100gFromTotal(
+      entry.calories,
+      entry.grams,
+      max: 2000,
+    );
+    final proteinPer100g = NutritionMath.per100gFromTotal(
+      entry.protein,
+      entry.grams,
+      max: 200,
+    );
+    final carbsPer100g = NutritionMath.per100gFromTotal(
+      entry.carbs,
+      entry.grams,
+      max: 200,
+    );
+    final fatPer100g = NutritionMath.per100gFromTotal(
+      entry.fat,
+      entry.grams,
+      max: 200,
+    );
+
+    try {
+      created = await _repo.createMealSnapshot(
+        date: entry.date,
+        mealType: targetMealType,
+        name: entry.name,
+        grams: entry.grams,
+        caloriesPer100g: caloriesPer100g,
+        proteinPer100g: proteinPer100g,
+        carbsPer100g: carbsPer100g,
+        fatPer100g: fatPer100g,
+      );
+    } on ApiException catch (error) {
+      final status = error.statusCode;
+      if (_currentSession(session) &&
+          (status == null || status == 408 || status >= 500)) {
+        _invalidateTrends();
+        if (state.selectedDate == entry.date) {
+          _mealWriteRevision++;
+          await _refreshAfterMealWrite(
+            entry.date,
+            session,
+            day,
+            '移动餐次结果待确认',
+          );
+        }
+        throw ApiException(
+          message:
+              '移至${targetMealType.label}结果待确认，原${entry.mealType.label}记录未删除，请先返回食光页核对。',
+        );
+      }
+      rethrow;
+    }
+
+    if (!_currentSession(session)) {
+      throw const ApiException(message: '会话已变更，请重新操作。');
+    }
+    _invalidateTrends();
+
+    try {
+      await _repo.deleteMeal(entry.id);
+    } catch (error) {
+      final alreadyRemoved = error is ApiException && error.statusCode == 404;
+      if (!alreadyRemoved) {
+        if (_currentDay(session, day) && entry.date == state.selectedDate) {
+          _applyMealChange(created.id, created);
+          await Future.wait([
+            _refreshAfterMealWrite(entry.date, session, day, '已写入目标餐次'),
+            loadRecentMeals(),
+          ]);
+        }
+        throw MealMovePartialException(
+          createdEntry: created,
+          message:
+              '已写入${targetMealType.label}，但移除原${entry.mealType.label}记录失败，请返回食光页手动删除原条目避免重复。',
+        );
+      }
+    }
+
+    if (!_currentSession(session)) {
+      throw const ApiException(message: '会话已变更，请重新操作。');
+    }
+    if (!_currentDay(session, day) || entry.date != state.selectedDate) {
+      return created;
+    }
+    _applyMealChange(entry.id, null);
+    _applyMealChange(created.id, created);
+    await Future.wait([
+      _refreshAfterMealWrite(entry.date, session, day, '餐次已更新'),
+      loadRecentMeals(),
+    ]);
+    return created;
   }
 
   Future<void> deleteMealEntry(String entryId) async {
@@ -1493,6 +1700,19 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
           ),
         );
       }
+    }
+    if (saved != null && !nextGroups.any((g) => g.mealType == saved.mealType)) {
+      nextGroups.add(
+        MealGroup(
+          mealType: saved.mealType,
+          label: saved.mealType.label,
+          entries: [saved],
+          photos: const [],
+          version: state.isDemo
+              ? _demoMealVersion([saved], const [])
+              : null,
+        ),
+      );
     }
     _commitSummaryGroups(current, nextGroups, loggedFoodId: saved?.foodId);
   }

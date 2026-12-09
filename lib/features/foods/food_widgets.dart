@@ -9,8 +9,11 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 
-String foodErrorMessage(Object error) =>
-    error is ApiException ? error.message : error.toString();
+String foodErrorMessage(Object error) {
+  if (error is ApiException) return error.message;
+  if (error is FormatException) return error.message;
+  return '操作失败，请稍后重试。';
+}
 
 String foodNumber(double? value) =>
     value == null ? '-' : NutritionMath.formatNumber(value);
@@ -19,6 +22,30 @@ bool matchesFood(FoodItem food, String query) {
   final needle = query.trim().toLowerCase();
   return food.name.toLowerCase().contains(needle) ||
       (food.brand ?? '').toLowerCase().contains(needle);
+}
+
+/// Orders personal foods with favorites first, then recently used items
+/// (most recent first), and finally alphabetically by name.
+List<FoodItem> sortFoodsForDisplay(
+  Iterable<FoodItem> foods,
+  List<FoodItem> recentFoods,
+) {
+  final recentRank = <String, int>{
+    for (var i = 0; i < recentFoods.length; i++) recentFoods[i].id: i,
+  };
+  return foods.toList()
+    ..sort((a, b) {
+      if (a.isFavorite != b.isFavorite) return a.isFavorite ? -1 : 1;
+      final rankA = recentRank[a.id];
+      final rankB = recentRank[b.id];
+      if (rankA != null || rankB != null) {
+        if (rankA == null) return 1;
+        if (rankB == null) return -1;
+        if (rankA != rankB) return rankA.compareTo(rankB);
+      }
+      final lower = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return lower != 0 ? lower : a.name.compareTo(b.name);
+    });
 }
 
 class FoodSearchField extends StatelessWidget {
@@ -220,22 +247,22 @@ class FoodRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Flexible(
-                        child: Text(
-                          food.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.inkPrimary,
-                          ),
+                      Text(
+                        food.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkPrimary,
                         ),
                       ),
-                      if (food.servingGrams != null) ...[
-                        const SizedBox(width: 6),
+                      if (food.servingGrams != null)
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -255,7 +282,6 @@ class FoodRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 4),
