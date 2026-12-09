@@ -8,6 +8,8 @@ import '../../core/config/app_config.dart';
 import '../../core/domain/supplement_helper.dart';
 import '../../core/models/supplement_models.dart';
 import '../../core/network/api_client.dart';
+import '../../core/notifications/supplement_reminder_models.dart';
+import '../../core/notifications/supplement_reminder_provider.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -17,6 +19,7 @@ import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 import 'supplement_editor_sheet.dart';
 import 'supplement_habit_matrix.dart';
+import 'supplement_reminder_sheet.dart';
 import 'supplement_style.dart';
 
 enum _SupplementsView { today, library, calendar }
@@ -65,6 +68,27 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    ref.listen<SupplementReminderTapEvent?>(
+      supplementReminderControllerProvider.select((s) => s.lastConsumedTap),
+      (prev, next) {
+        if (next != null &&
+            next.id != prev?.id &&
+            _view != _SupplementsView.today) {
+          setState(() => _view = _SupplementsView.today);
+        }
+      },
+    );
+    final reminderBadge = ref.watch(
+      supplementReminderControllerProvider.select(
+        (s) => (
+          s.preferences.masterEnabled,
+          s.preferences.mode,
+          s.preferences.eveningTime,
+          s.preferences.enabledSlotCount,
+          s.permissionStatus,
+        ),
+      ),
+    );
     final state = ref.watch(bodyTraceControllerProvider);
     final dash = state.supplements;
     final date = state.selectedDate;
@@ -207,6 +231,15 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
                             unawaited(ctrl.selectDate(state.today));
                           },
                         ),
+                      _ReminderEntryPill(
+                        key: const ValueKey('supplements-reminder-pill'),
+                        enabled: reminderBadge.$1,
+                        mode: reminderBadge.$2,
+                        eveningTime: reminderBadge.$3,
+                        enabledSlotCount: reminderBadge.$4,
+                        permissionStatus: reminderBadge.$5,
+                        onTap: () => showSupplementReminderSheet(context),
+                      ),
                     ],
                   ),
                 ],
@@ -1800,6 +1833,100 @@ class _DateSelectorPill extends StatelessWidget {
                       color: tokens.inkPrimary,
                       fontFeatures: AppTheme.tabularNums,
                     ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReminderEntryPill extends StatelessWidget {
+  const _ReminderEntryPill({
+    super.key,
+    required this.enabled,
+    required this.mode,
+    required this.eveningTime,
+    required this.enabledSlotCount,
+    required this.permissionStatus,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final SupplementReminderMode mode;
+  final ReminderTimeOfDay eveningTime;
+  final int enabledSlotCount;
+  final ReminderPermissionStatus permissionStatus;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final denied = permissionStatus == ReminderPermissionStatus.denied;
+    final unsupported =
+        permissionStatus == ReminderPermissionStatus.unsupported;
+    final active = enabled && !denied && !unsupported;
+    final label = unsupported
+        ? '提醒'
+        : denied && enabled
+        ? '通知未开'
+        : !enabled
+        ? '提醒'
+        : mode == SupplementReminderMode.eveningDigest
+        ? '晚间 ${eveningTime.formatted}'
+        : enabledSlotCount > 0
+        ? '$enabledSlotCount 段提醒'
+        : '分时段提醒';
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.card.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: BodyTraceTokens.airyCardShadow,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(999),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  active
+                      ? Icons.notifications_active_rounded
+                      : Icons.notifications_none_rounded,
+                  size: 12.5,
+                  color: denied && enabled
+                      ? tokens.coral
+                      : active
+                      ? tokens.sage
+                      : tokens.inkSecondary,
+                ),
+                const SizedBox(width: 4.5),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: denied && enabled
+                        ? tokens.coral
+                        : active
+                        ? tokens.inkPrimary
+                        : tokens.inkSecondary,
+                    fontFeatures: AppTheme.tabularNums,
                   ),
                 ),
               ],

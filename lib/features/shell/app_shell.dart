@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/media/meal_gallery.dart';
 import '../../core/models/measurement_models.dart';
+import '../../core/notifications/supplement_reminder_models.dart';
+import '../../core/notifications/supplement_reminder_provider.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
@@ -36,8 +38,32 @@ class _AppShellState extends ConsumerState<AppShell>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _recoverGallery();
+      if (!mounted) return;
+      _recoverGallery();
+      _consumeReminderTapIfAny();
     });
+  }
+
+  void _consumeReminderTapIfAny() {
+    final event = ref
+        .read(supplementReminderControllerProvider.notifier)
+        .consumePendingTap();
+    if (event == null || !mounted) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.popUntil((route) => route.isFirst);
+    }
+    if (_currentTab != AppTab.supplements) {
+      setState(() => _currentTab = AppTab.supplements);
+    }
+    final bodyState = ref.read(bodyTraceControllerProvider);
+    if (bodyState.selectedDate != bodyState.today) {
+      unawaited(
+        ref
+            .read(bodyTraceControllerProvider.notifier)
+            .selectDate(bodyState.today),
+      );
+    }
   }
 
   @override
@@ -47,6 +73,11 @@ class _AppShellState extends ConsumerState<AppShell>
         ref.read(bodyTraceControllerProvider.notifier).syncTodayIfChanged(
           followToday: () => mounted && ModalRoute.of(context)?.isCurrent == true,
         ),
+      );
+      unawaited(
+        ref
+            .read(supplementReminderControllerProvider.notifier)
+            .refreshOnResume(ref.read(bodyTraceControllerProvider)),
       );
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
@@ -200,6 +231,14 @@ class _AppShellState extends ConsumerState<AppShell>
       (prev, next) {
         if (next != null && next.id != prev?.id) {
           _showOfflineFeedback(next.message, isError: next.isError);
+        }
+      },
+    );
+    ref.listen<SupplementReminderTapEvent?>(
+      supplementReminderControllerProvider.select((s) => s.pendingTap),
+      (prev, next) {
+        if (next != null && next.id != prev?.id) {
+          _consumeReminderTapIfAny();
         }
       },
     );

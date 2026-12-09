@@ -7,11 +7,14 @@ import '../../core/config/app_config.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/debug_log_store.dart';
+import '../../core/notifications/supplement_reminder_models.dart';
+import '../../core/notifications/supplement_reminder_provider.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/debug_log_sheet.dart';
 import '../ai/deepseek_config_sheet.dart';
+import '../supplements/supplement_reminder_sheet.dart';
 import 'profile_editor_sheets.dart';
 
 /// Secondary Settings & Account page pushed from the top-right gear capsule on
@@ -52,6 +55,39 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(bodyTraceControllerProvider);
+    final reminder = ref.watch(
+      supplementReminderControllerProvider.select(
+        (s) => (
+          s.preferences.masterEnabled,
+          s.preferences.mode,
+          s.preferences.eveningTime,
+          s.preferences.enabledSlotCount,
+          s.permissionStatus,
+        ),
+      ),
+    );
+    final reminderEnabled = reminder.$1;
+    final reminderDenied = reminder.$5 == ReminderPermissionStatus.denied;
+    final reminderUnsupported =
+        reminder.$5 == ReminderPermissionStatus.unsupported;
+    final reminderActive =
+        reminderEnabled && !reminderDenied && !reminderUnsupported;
+    final reminderSubtitle = reminderUnsupported
+        ? '当前版本本地推送优先支持 iOS（偏好可先保存）'
+        : !reminderEnabled
+        ? '晚间统一或按昼夜时段提醒，打卡后自动静音'
+        : reminderDenied
+        ? '系统通知未开启 · 点此前往系统设置授权'
+        : reminder.$2 == SupplementReminderMode.eveningDigest
+        ? '晚间 ${reminder.$3.formatted} 统一汇总当日未打卡项'
+        : '按昼夜时段分开提醒 · 已开 ${reminder.$4} 个时段';
+    final reminderChipLabel = reminderUnsupported
+        ? '仅 iOS'
+        : reminderActive
+        ? '已开启'
+        : reminderEnabled && reminderDenied
+        ? '待授权'
+        : '未开启';
     final aiConfig = ref.read(bodyTraceControllerProvider.notifier).aiConfig;
     final aiSubtitle = aiConfig == null
         ? '未配置 · 支持 DeepSeek 官方与 OpenAI 兼容视觉模型'
@@ -193,6 +229,22 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           title: '一拍即贴端侧抠图引擎',
                           subtitle: '当前设备离线运行，不上传原图',
                           trailingValue: _platformCutoutLabel(),
+                        ),
+                        const Divider(),
+                        _SettingsTile(
+                          key: const ValueKey('settings-supplement-reminder-tile'),
+                          icon: Icons.notifications_none_rounded,
+                          iconBg: tokens.honeySoft,
+                          iconColor: tokens.proGoldAccent,
+                          title: '补剂昼夜提醒',
+                          subtitle: reminderSubtitle,
+                          trailing: _StatusChip(
+                            label: reminderChipLabel,
+                            active: reminderActive,
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => showSupplementReminderSheet(context),
                         ),
                       ],
                     ),
@@ -480,6 +532,7 @@ class _SettingsSectionHeader extends StatelessWidget {
 
 class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
+    super.key,
     required this.icon,
     required this.iconBg,
     required this.iconColor,

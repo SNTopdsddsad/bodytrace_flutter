@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/notifications/supplement_reminder_provider.dart';
 import 'core/state/app_state.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/bodytrace_tokens.dart';
@@ -24,6 +25,8 @@ class BodyTraceApp extends ConsumerWidget {
     final mode = ref.watch(
       bodyTraceControllerProvider.select((state) => state.mode),
     );
+    // Keep supplement reminder lifecycle observer alive across session changes.
+    ref.watch(supplementReminderControllerProvider.select((s) => s.scopeId));
 
     return MaterialApp(
       // Drop pushed details and open forms when their account leaves the app.
