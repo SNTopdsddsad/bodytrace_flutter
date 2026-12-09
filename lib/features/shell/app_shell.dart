@@ -12,6 +12,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/floating_dock.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../body/body_screen.dart';
 import '../capture/quick_capture_screen.dart';
 import '../journal/journal_screen.dart';
@@ -41,7 +42,17 @@ class _AppShellState extends ConsumerState<AppShell>
       if (!mounted) return;
       _recoverGallery();
       _consumeReminderTapIfAny();
+      _consumeAccountRestoredNoticeIfAny();
     });
+  }
+
+  void _consumeAccountRestoredNoticeIfAny() {
+    if (!mounted) return;
+    final notice = ref
+        .read(bodyTraceControllerProvider.notifier)
+        .consumeAccountRestoredNotice();
+    if (notice == null || !mounted) return;
+    showBodyTraceToast(context, notice);
   }
 
   void _consumeReminderTapIfAny() {
@@ -231,6 +242,16 @@ class _AppShellState extends ConsumerState<AppShell>
       (prev, next) {
         if (next != null && next.id != prev?.id) {
           _showOfflineFeedback(next.message, isError: next.isError);
+        }
+      },
+    );
+    ref.listen<String?>(
+      bodyTraceControllerProvider.select((s) => s.accountRestoredNotice),
+      (prev, next) {
+        if (next != null && next.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _consumeAccountRestoredNoticeIfAny();
+          });
         }
       },
     );

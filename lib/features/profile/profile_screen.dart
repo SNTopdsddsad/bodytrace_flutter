@@ -572,7 +572,8 @@ class _PassportIdentityCard extends StatelessWidget {
           ),
 
           // Lower Warm Parchment-Gold Pro Bookmark Strip
-          _ProBookmarkStrip(tier: proTier, onTap: onTapPro),
+          if (AppConfig.enableProPreview || proTier != ProfileProTier.preview)
+            _ProBookmarkStrip(tier: proTier, onTap: onTapPro),
         ],
       ),
     );

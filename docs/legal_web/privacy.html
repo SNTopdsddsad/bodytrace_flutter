@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BodyTrace 隐私政策 · BodyTrace</title>
+  <!-- TODO(pre-release): 正式上架前请在单一数据源同步替换最终运营主体名称（当前 BodyTrace（aigcwe.com））与官方联系邮箱（当前 xuwudi404@outlook.com）并重新导出 -->
+  <style>
+    :root {
+      --bg: #F9F8F6;
+      --surface: #FFFFFF;
+      --ink: #1D1D1F;
+      --muted: #6E6D70;
+      --subtle: #8E8D92;
+      --pill-bg: #EFECE6;
+      --pill-ink: #315B43;
+      --accent: #315B43;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.035);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141715;
+        --surface: #1E2520;
+        --ink: #EEF2E9;
+        --muted: #A9B4A7;
+        --subtle: #7F8B7E;
+        --pill-bg: #28342C;
+        --pill-ink: #B7D3A2;
+        --accent: #B7D3A2;
+        --shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      line-height: 1.75;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 40px 20px 72px;
+    }
+    header {
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--pill-ink);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+    }
+    h1 {
+      margin: 16px 0 10px;
+      font-size: 30px;
+      line-height: 1.28;
+      letter-spacing: -0.02em;
+    }
+    .meta {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .meta a, footer a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .meta a:hover, footer a:hover {
+      text-decoration: underline;
+    }
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border-radius: 24px;
+      padding: 24px 26px;
+      box-shadow: var(--shadow);
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+    }
+    .card p {
+      margin: 0 0 12px;
+      font-size: 14.5px;
+      color: var(--muted);
+      text-align: justify;
+    }
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+    footer {
+      margin-top: 32px;
+      padding: 0 4px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--subtle);
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <span class="eyebrow">PRIVACY POLICY · 隐私与数据透明</span>
+      <h1>BodyTrace 隐私政策</h1>
+      <p class="meta">
+        生效日期：2026-12-09 · 更新日期：2026-12-09 · 运营方：BodyTrace（aigcwe.com） · 联系邮箱：<a href="mailto:xuwudi404@outlook.com">xuwudi404@outlook.com</a>
+      </p>
+    </header>
+
+    <div class="stack">
+      <section class="card">
+        <h2>一、引言与适用范围</h2>
+        <p>欢迎使用 BodyTrace（以下简称“本应用”或“我们”）。本应用由 BodyTrace（aigcwe.com） 运营，致力于为您提供克制、清晰、无打扰的日常饮食、身体指标、补剂打卡与力量训练记录服务。</p>
+        <p>我们深知个人健康与饮食记录属于高度私密的信息，因此坚持“最小必要、透明可控、零广告追踪”的数据处理原则。在使用本应用网页端或移动客户端前，请仔细阅读本《隐私政策》。如对本政策有任何疑问，可随时发送邮件至 xuwudi404@outlook.com 与我们联系。</p>
+      </section>
+
+      <section class="card">
+        <h2>二、我们收集与处理的个人信息</h2>
+        <p>1. 账号认证信息（手机号 / 电子邮箱）：当您使用中国大陆手机号（+86）注册或登录时，我们会收集您的手机号码并通过阿里云短信服务发送一次性登录验证码；服务端仅保存带密钥的单向验证码摘要与防刷频控计数，不存储明文验证码。手机注册账号在数据库内自动生成的 .invalid 占位地址仅用于认证架构兼容，不会对外展示或用于邮件营销。若您使用历史邮箱账号登录，我们会保存您的注册邮箱及高强度单向哈希后的密码凭据。</p>
+        <p>2. 饮食记录与餐次照片（Photos）：当您记录三餐与加餐时，我们会保存您录入的食物名称、克数、热量与三大营养素快照、个人食物库及每日营养目标。当您主动拍照或从系统相册选择餐次照片上传时，系统会自动按 EXIF 方向校正并剥离照片中的 EXIF 拍摄设备信息与 GPS 地理位置元数据，转码为 WebP 主图与缩略图存储于腾讯云对象存储（COS）。未在您主动选择照片时，我们绝不会在后台读取或扫描您的系统相册。</p>
+        <p>3. 端侧离线白边贴纸抠图：移动客户端的食物白边贴纸效果在您的设备本地离线完成（基于端侧 U²-Netp ONNX 模型或 iOS Apple Vision 系统视觉能力）。生成的透明背景贴纸 PNG 仅缓存在您设备本机沙盒中用于日记展示，不会上传至第三方抠图服务。</p>
+        <p>4. 身体指标与个人资料（Health）：当您主动填写或记录时，我们会保存您的个人基础资料（性别、身高、目标体重）以及持续测量的体重（kg）、体脂率（%）、晨间/晚间收缩压与舒张压（mmHg）、测量日期时段与备注，仅用于向您本人呈现身体变化曲线与目标差距。</p>
+        <p>5. 每日补剂与本机本地提醒通知：我们会同步保存您的个人补剂库配置（名称、规格、常规时段/星期计划或按需模式）及每日补剂服用打卡快照。补剂按时提醒功能通过设备操作系统的本地通知（Local Notifications）在端侧直接调度，不接入第三方商业推送画像 SDK。</p>
+        <p>6. 力量训练记录（Fitness）：当您使用训练打卡功能时，我们会保存您的个人动作清单、按日期逐组记录的重量（kg）与次数（reps）、单次总容量及个人历史最佳（PR）对比快照。</p>
+      </section>
+
+      <section class="card">
+        <h2>三、自带密钥（BYOK）AI 估算与本机加密存储</h2>
+        <p>本应用的“AI 拍照估算”与“自然语言营养估算”属于完全可选的增强功能，采用用户自带 API Key（BYOK，支持 DeepSeek 或用户自行配置的 OpenAI 兼容多模态/文本端点）模式运行。</p>
+        <p>您的 AI API Key 仅通过操作系统级安全存储（移动端 iOS Keychain / Android EncryptedSharedPreferences，即本机 SecureKeyValueStore；网页端仅限当前浏览器本地按账号隔离存储）加密保存在您的设备本机，绝不上传、中转、记录或备份至 BodyTrace 服务器。</p>
+        <p>当您主动触发 AI 估算时，请求由您的设备直接发送至您所配置的第三方模型服务商接口（例如 api.deepseek.com 或您指定的兼容端点）。发送的食物描述或餐次图片将由该模型服务商按其隐私政策处理，请在启用前查阅并确认对应服务商的数据条款。</p>
+      </section>
+
+      <section class="card">
+        <h2>四、Apple 隐私清单（PrivacyInfo.xcprivacy）对齐与零追踪承诺</h2>
+        <p>我们严格遵循平台隐私规范（包括 iOS PrivacyInfo.xcprivacy 声明）：本应用收集并关联至您账号身份的数据类型仅限于手机号码（Phone Number）、电子邮箱（Email Address）、健康指标（Health）、健身训练（Fitness）以及您主动选择的餐次照片（Photos），且所有数据 100% 仅用于提供应用核心记录与同步功能（App Functionality）。</p>
+        <p>我们不进行任何跨应用或跨网站追踪（NSPrivacyTracking = false），不接入任何第三方广告联盟 SDK、商业行为分析 SDK 或设备指纹追踪代码，亦不会将您的个人健康与饮食数据出售、出租或共享给广告商与数据经纪商。</p>
+        <p>客户端仅因保存本地主题与离线缓存快照（UserDefaults）、管理贴纸与缓存文件生命周期（FileTimestamp）以及计算动画帧与网络请求超时（SystemBootTime）调用必要的系统基础 API，绝不利用上述接口构建设备指纹。</p>
+      </section>
+
+      <section class="card">
+        <h2>五、数据存储安全、清空记录与账号注销（7 天冷静期）</h2>
+        <p>1. 传输与存储安全：客户端与服务端通信全程采用 HTTPS/TLS 加密；云端数据库按用户唯一标识（userId）严格做资源归属隔离，单次写入支持幂等请求编号与乐观并发控制。</p>
+        <p>2. 一键清空历史记录：您可随时在保持账号登录的状态下，通过“清空全部历史记录”（DELETE /api/v1/records）一次性硬删除名下全部饮食记录、餐次照片（同步清理腾讯云 COS 图片对象）、身体指标、补剂服用日志与力量训练打卡日志。</p>
+        <p>3. 账号注销与 7 天冷静期（DELETE /api/v1/account）：您可在移动客户端“设置 → 数据与账号 → 注销账号”提交注销申请。提交后：（a）服务端立即吊销该账号在所有设备上的登录会话令牌，当前客户端立即退出登录，并自动清除本机安全存储中的登录令牌、BYOK AI API Key、食物贴纸缓存、离线快照缓存及已调度的本地补剂提醒通知；（b）账号进入 7 天（168 小时）注销冷静期，以防误触操作；若您在 7 天冷静期内使用原手机号或原邮箱重新登录，系统将自动撤销注销申请并完整恢复您的历史数据；（c）若满 7 天未重新登录，账号将正式完成封存注销：原认证凭据将被清除，绑定的手机号与电子邮箱立即脱敏释放，社交搭子或桌面小组件等关联绑定关系一并解除；此后使用同一手机号或邮箱再次登录时，系统将为您创建全新的独立账号，绝不关联或读取已封存账号的任何历史数据。</p>
+        <p>4. 彻底物理删除协助：若您希望在注销的同时立即物理清除全部云端业务记录与餐次照片，建议先执行“清空全部历史记录”再提交注销申请，或随时发送邮件至 xuwudi404@outlook.com，我们将在核实身份后于 15 个工作日内协助完成处理。</p>
+      </section>
+
+      <section class="card">
+        <h2>六、未成年人保护、政策更新与联系方式</h2>
+        <p>本应用主要面向成年用户提供日常健康记录工具。若您为未满 18 周岁的未成年人（尤其是未满 14 周岁的儿童），请在父母或法定监护人的陪同、指导及明确同意下使用本应用。</p>
+        <p>当本应用的功能范围、数据处理方式或法律法规要求发生重大变更时，我们会同步更新本政策顶部“更新日期”，并通过客户端内协议页（支持云端动态同步与本机离线查阅）及网页端公开公示。</p>
+        <p>运营主体：BodyTrace（aigcwe.com）；隐私与个人信息保护联系邮箱：xuwudi404@outlook.com。</p>
+      </section>
+    </div>
+
+    <footer>
+      <span>BodyTrace（aigcwe.com） · 记录当下，看见变化</span>
+      <a href="./terms.html">查阅《BodyTrace 用户协议》 →</a>
+    </footer>
+  </main>
+</body>
+</html>

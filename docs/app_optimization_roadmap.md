@@ -10,12 +10,13 @@
 
 ## 总览执行看板
 
-> 建议严格按 **Phase A → Phase B → Phase C** 顺序推进；同一 Phase 内若无依赖标注可按需调整顺序。
+> 建议严格按 **Phase A → Phase B → Phase C** 顺序推进；同一 Phase 内若无依赖标注可按需调整顺序。  
+> **正式提审/上线前待办：确认并替换《隐私政策》《用户协议》中的最终运营方名称与官方联系邮箱（当前临时配置为 BodyTrace（aigcwe.com） / xuwudi404@outlook.com）**。
 
 | 状态 | 编号 | 阶段 | 步骤名称 | 后端联动 | 核心解决的问题 |
 | --- | --- | --- | --- | --- | --- |
 | [x] | **Step 01** | Phase A (P0) | 弱网与离线冷启动兜底 | 否 | 解决断网冷启动直接踢回登录页、切日期瞬间白屏 |
-| [ ] | **Step 02** | Phase A (P0) | App Store 强制合规收口 | **是** | 补齐永久注销账号、隐私/条款页，隐藏「Pro 筹备中」占位条 |
+| [x] | **Step 02** | Phase A (P0) | App Store 强制合规收口 | **是** | 落地 7 天冷静期软封存注销、云端动态/本机离线双兜底隐私与条款页，默认隐藏「Pro 筹备中」占位条 |
 | [x] | **Step 03** | Phase A (P0) | 疏通记餐高频 3 大死结 | 否 | 解绑 `+` 强制开相机、AI 会话自动解锁、补全食光/补剂选日期 |
 | [x] | **Step 04** | Phase B (P1) | 拍照→看图估卡与 AI 引擎升级 | 否 | 打通识图估卡、开放兼容端点、官方强制联网与失败降级 |
 | [x] | **Step 05** | Phase B (P1) | 食物库、成分表与餐食详情精修 | 可选 | 成分表任意克数不污染个人库、详情页真贴纸/换餐次、文案去工程化 |
@@ -70,52 +71,54 @@
 
 ---
 
-### Step 02 · App Store 强制合规收口（注销账号 + 隐私/条款 + 隐藏未完成占位）
+### Step 02 · App Store 强制合规收口（7 天冷静期注销 + 云端/离线合规页 + 隐藏未完成占位）
 
 > 本步直接承接并收口 [phase3a_branding_release_and_compliance.md](phase3a_branding_release_and_compliance.md) 中尚未落地的 3 项硬阻塞。
+>
+> **正式提审/上线前待办：确认并替换《隐私政策》《用户协议》中的最终运营方名称与官方联系邮箱（当前临时配置为 BodyTrace（aigcwe.com） / xuwudi404@outlook.com）**。
 
 #### 1. 问题根因
-- 后端 `d:\code\bodytrace` 仅有清空记录 `DELETE /api/v1/records`，缺少永久注销账号接口，违反 **Apple Guideline 5.1.1(v)**。
+- 后端 `d:\code\bodytrace` 仅有清空记录 `DELETE /api/v1/records`，缺少账号注销闭环，违反 **Apple Guideline 5.1.1(v)**。
 - [login_screen.dart](../lib/features/auth/login_screen.dart) 与 [profile_settings_screen.dart](../lib/features/profile/profile_settings_screen.dart) 缺少隐私政策与用户协议入口。
 - [profile_screen.dart](../lib/features/profile/profile_screen.dart#L32) 与 [profile_settings_screen.dart](../lib/features/profile/profile_settings_screen.dart#L136-L161) 在首页与设置页放置了两处「BodyTrace Pro · 筹备中」占位条，点击弹出仅有「知道了」按钮的死胡同窗，易触发 **Apple Guideline 2.1 / 2.2** 占位功能拒审。
 
 #### 2. 涉及文件
 - **后端（`D:\code\bodytrace`）**：
-  - `src/services/account.ts`、`src/app/api/v1/account/route.ts`
-  - `src/app/(public)/privacy/page.tsx`、`src/app/(public)/terms/page.tsx`
-  - `docs/api/records.md`（或新增 `account.md`）与 `docs/openapi.yaml`
-- **移动端（`D:\code\bodytrace_flutter`）**：
-  - `pubspec.yaml`（如使用 `url_launcher` 打开隐私/条款网页；或内置静态条款阅读页 + 线上链接二选一）
+  - `src/services/account.ts`、`src/app/api/v1/account/route.ts`（`DELETE /api/v1/account` + 7 天惰性封存与自动恢复 + `GET /api/v1/profile` 返回 `deletionRestoredAt`）
+  - `src/lib/legal.ts`、`src/app/api/v1/legal/route.ts`、`src/app/privacy/page.tsx`、`src/app/terms/page.tsx`
+  - `docs/api/` 契约文档与后端集成测试
+- **移动端（`D:\code\bodytrace_flutter`，零新增第三方插件，复用 `Dio`）**：
+  - `lib/core/legal/legal_documents.dart`、`lib/features/legal/legal_document_screen.dart`
+  - `docs/legal_web/privacy.html`、`docs/legal_web/terms.html`
   - `lib/core/config/app_config.dart`
-  - `lib/core/repositories/bodytrace_repository.dart`
+  - `lib/core/models/profile_models.dart`、`lib/core/repositories/bodytrace_repository.dart`
   - `lib/core/state/app_state.dart`
   - `lib/features/auth/login_screen.dart`
-  - `lib/features/profile/profile_screen.dart`
-  - `lib/features/profile/profile_settings_screen.dart`
-  - `lib/features/profile/profile_editor_sheets.dart`
+  - `lib/features/profile/profile_screen.dart`、`lib/features/profile/profile_settings_screen.dart`、`lib/features/profile/profile_editor_sheets.dart`
+  - `test/step02_compliance_test.dart`
 
 #### 3. 分步实施方案
-1. **后端新增 `DELETE /api/v1/account` 与静态合规页**：
-   - 严格走 `requireSession(request)` + Origin 校验，仅允许删除当前 `user.id`。
-   - 事务内锁该 `user` 行（与清空/照片保持相同锁序），收集该用户全部 `bodytrace_meal_photo` 的 COS `objectKey / thumbKey`，清理关联业务表、会话表、账号表与幂等键表并删除 `user` 行；事务提交后尽力删除 COS 对象，返回 `200 { "ok": true }`。
-   - 上线公开免登录静态页 `https://www.aigcwe.com/privacy` 与 `https://www.aigcwe.com/terms`，如实披露手机号/饮食/指标/餐照存储及 DeepSeek 本机 BYOK 直连说明。
-   - 运行后端集成测试与 `npm run docs:api` 更新契约文档。
-2. **移动端接入永久注销闭环**：
-   - `BodyTraceRepository` 新增 `Future<void> deleteAccount()` 调用 `DELETE /api/v1/account`。
-   - `BodyTraceController` 新增 `deleteAccount()`：先取消在途照片上传、AI 请求与延迟删除计时器 → 调接口 → 成功后清理安全存储（Token + DeepSeek Key）、本地贴纸缓存、Step 01 离线快照 → `_resetSession(message: '账号已永久注销')`。
-   - `ProfileSettingsScreen` 在「清空全部历史记录」下方新增柔和陶土红入口 **「永久注销账号」**（Demo 模式隐藏或禁用），采用 `BodyTraceSheetFrame` 两步防误触确认（列明全部不可恢复数据范围 + 需手动输入「确认注销」才点亮确认按钮）。
-3. **接入隐私政策与用户协议入口**：
-   - `LoginScreen` 底部增加温和提示条「登录即表示阅读并同意《用户协议》与《隐私政策》」，点击可正常打开阅读（同时遵守合规，不写死强干扰弹窗）。
-   - `ProfileSettingsScreen` 在「数据与账号」或底部增加「隐私政策」「用户协议」两行入口。
-4. **上架前隐藏未完成的 Pro 占位条**：
-   - 在 `AppConfig` 增加编译开关 `static const bool enableProPreview = bool.fromEnvironment('BODYTRACE_PRO_PREVIEW', defaultValue: false);`。
-   - `ProfileScreen` 仅在 `enableProPreview || proTier != ProfileProTier.preview` 时渲染 `_ProBookmarkStrip`；`ProfileSettingsScreen` 同理隐藏「BodyTrace Pro 会员计划 · 筹备中」行，直到 Phase C 商业化真正接通再打开。
+1. **后端新增 7 天冷静期软封存注销（`DELETE /api/v1/account`）与动态合规接口/网页**：
+   - `DELETE /api/v1/account` 兼容移动端 `Authorization: Bearer <token>`（无 `Origin` 头）与 Web Origin 校验；事务内锁 `user` 行记录 `deletionRequestedAt`、清空 `deletionRestoredAt` 并立即吊销全部 `session`（所有已发 Token 即刻返回 `401`），返回 `{ ok: true, graceDays: 7, deletionRequestedAt, effectiveAt }`。
+   - **7 天内重登自动恢复**：冷静期内重新通过手机号验证码或邮箱登录时，自动清空 `deletionRequestedAt` 并记录 `deletionRestoredAt`（由 `GET /api/v1/profile` 下发信号）。
+   - **满 7 天惰性封存与号码释放**：期满未登录账号在后续登录查找/清理时原子写入 `deletedAt`、改写释放原 `phoneNumber` 与 `email`、清除残余认证凭据并调用 `unbindUserSocialRelations` 解除关联绑定；此后同一手机号再次注册将生成全新隔离 `user.id`。
+   - 上线公开免登录 `GET /api/v1/legal` 与 `/privacy`、`/terms` 网页（同步导出零依赖 `docs/legal_web/privacy.html` 与 `terms.html`），单点维护 `LEGAL_OPERATOR_NAME` 与 `LEGAL_CONTACT_EMAIL`，如实披露手机号/饮食/指标/腾讯云 COS 餐照、端侧离线抠图、本机 BYOK AI 密钥直连、7 天注销冷静期规则与非医疗健康参考免责声明。
+2. **移动端接入 7 天冷静期注销与恢复提示闭环**：
+   - `BodyTraceRepository.requestAccountDeletion()` 调用 `DELETE /api/v1/account`。
+   - `BodyTraceController.requestAccountDeletion()`：拒绝演示模式并守卫在途写入，取消待执行延迟删除、在途餐照与 AI 请求 → 调接口 → 彻底清理安全存储（Token + 本机 AI Key）、贴纸缓存、Step 01 离线快照及本地补剂提醒通知 → `_resetSession` 退回登录页提示 7 天冷静期规则。
+   - `ProfileSettingsScreen` 在「清空全部历史记录」下方新增柔和陶土红入口 **「注销账号」**（Demo 模式隐藏），采用 `BodyTraceSheetFrame` 勾选确认防误触（无需手动打字）；7 天内重登命中近期 `deletionRestoredAt` 时弹出轻提示「欢迎回来，已自动撤销注销申请」。
+3. **接入云端同步 + 本机内置离线兜底的隐私政策与用户协议页**：
+   - `LegalDocumentScreen` 首帧零白屏立即展示 `LegalDocuments.fallback` 本机内置条款（离线可用），后台通过 `Dio`（6 秒超时）拉取 `GET /api/v1/legal` 原位静默升级为「云端同步」版本，并提供一键复制网页链接。
+   - `LoginScreen` 增加非阻断温和提示「登录即表示阅读并同意《用户协议》与《隐私政策》」；`ProfileSettingsScreen` 新增「关于与合规」分组提供「隐私政策」「用户协议」双入口。
+4. **上架前隐藏未完成的 Pro 占位条（`BODYTRACE_PRO_PREVIEW`）**：
+   - `AppConfig` 增加编译开关 `static const bool enableProPreview = bool.fromEnvironment('BODYTRACE_PRO_PREVIEW', defaultValue: false);`。
+   - `ProfileScreen` 仅在 `AppConfig.enableProPreview || proTier != ProfileProTier.preview` 时渲染 `_ProBookmarkStrip`；`ProfileSettingsScreen` 默认隐藏「BodyTrace Pro 会员计划 · 筹备中」入口，待商业化接通后再开启。
 
 #### 4. 验收标准
-- [ ] 使用合成测试账号走完「设置 → 永久注销账号 → 输入确认注销 → 回到登录页」，原 Token 调 `/api/v1/goals` 返回 `401`，本机 Key 与缓存清空，其他账号不受影响。
-- [ ] 登录页与设置页均可直接查看隐私政策与用户协议，内容与 `PrivacyInfo.xcprivacy` 一致。
-- [ ] 默认构建下，「我的」页与「设置」页不再出现任何「筹备中 / Coming Soon」占位入口。
-- [ ] `flutter analyze` 与全量测试通过。
+- [x] 走完「设置 → 注销账号 → 勾选知晓规则确认 → 回到登录页」，原 Token 即刻失效返回 `401`，本机 Token、AI Key、贴纸/离线缓存与本地提醒全部清空；7 天内重登自动恢复并提示「欢迎回来，已自动撤销注销申请」，满 7 天封存并释放手机号。
+- [x] 登录页与设置页均可直接查看《隐私政策》与《用户协议》（支持离线内置兜底与云端 `/api/v1/legal` 同步），内容与 `PrivacyInfo.xcprivacy` 一致。
+- [x] 默认构建（`BODYTRACE_PRO_PREVIEW=false`）下，「我的」页与「设置」页不再出现任何「筹备中 / Coming Soon」占位入口。
+- [x] `flutter analyze` 与 `test/step02_compliance_test.dart` 及全量测试通过。
 
 ---
 

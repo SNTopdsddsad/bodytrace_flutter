@@ -134,6 +134,7 @@ class BodyTraceState {
     this.isOfflineCached = false,
     this.hasSavedSession = false,
     this.offlineNotice,
+    this.accountRestoredNotice,
     this.themeMode = ThemeMode.system,
     this.captureDefaultMode = CaptureDefaultMode.lastUsed,
     this.errorMessage,
@@ -180,6 +181,7 @@ class BodyTraceState {
   final bool isOfflineCached;
   final bool hasSavedSession;
   final OfflineNotice? offlineNotice;
+  final String? accountRestoredNotice;
   final ThemeMode themeMode;
   final CaptureDefaultMode captureDefaultMode;
 
@@ -239,6 +241,7 @@ class BodyTraceState {
     bool? isOfflineCached,
     bool? hasSavedSession,
     Object? offlineNotice = _unset,
+    Object? accountRestoredNotice = _unset,
     ThemeMode? themeMode,
     CaptureDefaultMode? captureDefaultMode,
     Object? errorMessage = _unset,
@@ -304,6 +307,9 @@ class BodyTraceState {
       offlineNotice: identical(offlineNotice, _unset)
           ? this.offlineNotice
           : offlineNotice as OfflineNotice?,
+      accountRestoredNotice: identical(accountRestoredNotice, _unset)
+          ? this.accountRestoredNotice
+          : accountRestoredNotice as String?,
       themeMode: themeMode ?? this.themeMode,
       captureDefaultMode: captureDefaultMode ?? this.captureDefaultMode,
       errorMessage: identical(errorMessage, _unset)
@@ -350,11 +356,13 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     StickerSourceBytesFetcher? stickerSourceFetcher,
     bool? debugHttpStickerRegenOverride,
     LocalSnapshotCache? snapshotCache,
+    DateTime Function()? nowUtc,
     this.mealDeleteUndoWindow = const Duration(milliseconds: 4500),
     bool autoBootstrap = true,
   })  : _stickerCache = stickerCache ?? StickerCacheStore(),
         _stickerCutout = stickerCutout ?? const StickerCutoutService(),
         _snapshotCache = snapshotCache ?? LocalSnapshotCache(),
+        _nowUtc = nowUtc ?? (() => DateTime.now().toUtc()),
         // ignore: prefer_initializing_formals
         _stickerSourceFetcher = stickerSourceFetcher,
         // ignore: prefer_initializing_formals
@@ -405,6 +413,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   final StickerSourceBytesFetcher? _stickerSourceFetcher;
   final bool? _debugHttpStickerRegenOverride;
   final LocalSnapshotCache _snapshotCache;
+  final DateTime Function() _nowUtc;
   AccountSnapshot? _snapshot;
   Future<void>? _snapshotQueue;
   int _offlineNoticeId = 0;
@@ -492,6 +501,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   late final BodyTraceApiClient _api;
   late final AuthRepository _authRepo;
   late final BodyTraceRepository _repo;
+  static const String _kLastRestoredNoticeAckKey =
+      'bodytrace.account.last_restored_ack';
+
   int _sessionEpoch = 0;
   int _dateEpoch = 0;
   int _dayLoad = 0;
@@ -501,6 +513,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   int _recentsLoad = 0;
   bool _foodsPrewarming = false;
   bool _clearingRecords = false;
+  bool _deletingAccountInFlight = false;
+  bool _pendingRestorationCheckOnFreshLogin = false;
+  final Set<String> _acknowledgedRestorationKeys = <String>{};
   final _demoDays = <String, DailySummary>{};
   final _demoIntakes = <String, SupplementIntake>{};
   final _demoWorkouts = _DemoWorkouts();
@@ -700,6 +715,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     _demoIntakes.clear();
     _demoMeasurements.clear();
     _clearingRecords = false;
+    _deletingAccountInFlight = false;
+    _pendingRestorationCheckOnFreshLogin = false;
     _reconnecting = false;
     _foodsPrewarming = false;
     _resetSupplementWrites();
@@ -972,6 +989,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   Future<void> _handleUnauthorized() async {
     if (state.mode != AppSessionMode.live) return;
+    // Let an in-flight `DELETE /api/v1/account` handle 401 so pending raw
+    // photos are scrubbed and the 7-day grace-period notice is preserved.
+    if (_deletingAccountInFlight) return;
     _resetSession(message: '会话已过期，请重新登录。');
     await _changeAuthStorage(_deleteSessionKeys);
     await _snapshotQueue;
@@ -1066,6 +1086,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     if (!_currentSession(epoch)) return;
     _endPhotoSession();
     _clearingRecords = false;
+    _deletingAccountInFlight = false;
+    _pendingRestorationCheckOnFreshLogin = true;
     final pending = await _recoverPendingMealPhotos(url, session.user.id);
     if (!_currentSession(epoch)) return;
     _api.setBearerToken(session.token);
@@ -1083,6 +1105,64 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       captureDefaultMode: state.captureDefaultMode,
     );
     await refreshAll();
+  }
+
+  void _maybeEmitAccountRestoredNotice({
+    required String? userId,
+    required String? deletionRestoredAt,
+  }) {
+    if (!mounted || userId == null || userId.trim().isEmpty) return;
+    if (!isRecentAccountRestoration(deletionRestoredAt, nowUtc: _nowUtc())) {
+      return;
+    }
+    final normalizedTs = deletionRestoredAt!.trim();
+    final ackKey =
+        '${normalizeSnapshotOrigin(state.baseUrl)}|${userId.trim()}|$normalizedTs';
+    if (_acknowledgedRestorationKeys.contains(ackKey) ||
+        _prefs?.getString(_kLastRestoredNoticeAckKey) == ackKey) {
+      return;
+    }
+    _acknowledgedRestorationKeys.add(ackKey);
+    final prefs = _prefs;
+    if (prefs != null) {
+      unawaited(
+        prefs
+            .setString(_kLastRestoredNoticeAckKey, ackKey)
+            .catchError((Object _) {}),
+      );
+    }
+    state = state.copyWith(
+      accountRestoredNotice: '欢迎回来，已自动撤销注销申请',
+    );
+  }
+
+  /// Checks whether [deletionRestoredAt] from `GET /api/v1/profile` reflects a
+  /// fresh grace-period cancellation restoration upon the current sign-in.
+  static bool isRecentAccountRestoration(
+    String? deletionRestoredAt, {
+    DateTime? nowUtc,
+  }) {
+    if (deletionRestoredAt == null || deletionRestoredAt.trim().isEmpty) {
+      return false;
+    }
+    final parsed = DateTime.tryParse(deletionRestoredAt.trim())?.toUtc();
+    if (parsed == null) return false;
+    final reference = (nowUtc ?? DateTime.now()).toUtc();
+    final age = reference.difference(parsed);
+    return age >= const Duration(minutes: -2) &&
+        age <= const Duration(minutes: 10);
+  }
+
+  void clearAccountRestoredNotice() {
+    if (!mounted || state.accountRestoredNotice == null) return;
+    state = state.copyWith(accountRestoredNotice: null);
+  }
+
+  String? consumeAccountRestoredNotice() {
+    final notice = state.accountRestoredNotice;
+    if (notice == null || notice.isEmpty) return null;
+    clearAccountRestoredNotice();
+    return notice;
   }
 
   /// Launches rich interactive demo preview matching `docs/design.md`.
@@ -1204,6 +1284,124 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
     await snapshotCleanup;
   }
 
+  /// Submits a 7-day grace-period account deletion (`DELETE /api/v1/account`),
+  /// wipes on-device tokens, BYOK AI keys, sticker cache, and offline snapshots,
+  /// and returns to [LoginScreen] with a clear grace-period notice.
+  Future<AccountDeletionResult> requestAccountDeletion() async {
+    if (state.isDemo) {
+      throw const ApiException(message: '演示模式无需注销账号。');
+    }
+    if (state.mode != AppSessionMode.live) {
+      throw const ApiException(message: '请先登录。');
+    }
+    if (_clearingRecords ||
+        _deletingAccountInFlight ||
+        _pendingMealDeleteFlush != null ||
+        _pendingMeasurementDeleteFlush != null ||
+        _photoRuns.isNotEmpty ||
+        state.activePhotoSlots.isNotEmpty ||
+        state.measurementWriteBusy ||
+        state.workoutWriteBusy ||
+        state.supplementWriteBusy ||
+        state.foodWriteBusy ||
+        state.mealCopyBusy ||
+        state.mealClearBusy ||
+        _conversation.writing) {
+      throw const ApiException(message: '请等待正在进行的操作完成后再申请注销。');
+    }
+
+    // Restore any staged Undo deletions locally (0 network writes) so a failed
+    // deletion attempt never leaves local UI out of sync with the server.
+    undoPendingMealDeletion();
+    undoPendingMeasurementDeletion();
+
+    for (final request in _aiRequests.toList()) {
+      request.cancel();
+    }
+    _aiRequests.clear();
+    _conversation.generation = null;
+    final epoch = _sessionEpoch;
+    final owner = photoOwner;
+    _clearingRecords = true;
+    _deletingAccountInFlight = true;
+    _invalidatePhotoWork();
+    state = state.copyWith(
+      activePhotoSlots: const {},
+      photoGeneration: _photoGeneration,
+    );
+
+    AccountDeletionResult? result;
+    try {
+      result = await _repo.requestAccountDeletion();
+    } on ApiException catch (error) {
+      final reconciled = await _reconcileUncertainAccountDeletion(
+        error: error,
+        epoch: epoch,
+      );
+      if (!reconciled) {
+        if (_currentSession(epoch)) {
+          _clearingRecords = false;
+          _deletingAccountInFlight = false;
+        }
+        rethrow;
+      }
+      result = const AccountDeletionResult(
+        graceDays: 7,
+        deletionRequestedAt: '',
+        effectiveAt: '',
+      );
+    } catch (_) {
+      if (_currentSession(epoch)) {
+        _clearingRecords = false;
+        _deletingAccountInFlight = false;
+      }
+      rethrow;
+    }
+
+    if (owner != null) {
+      await _queuePhotoCache(() async {
+        await _stickerCache.clearPending(owner);
+        await _stickerCache.clearUser(owner);
+      }).catchError((Object _) {});
+    }
+    if (_currentSession(epoch)) {
+      _resetSession(
+        message: '注销申请已提交：7 天内不登录将正式注销，期间重新登录可自动恢复账号。',
+      );
+    } else {
+      _deletingAccountInFlight = false;
+    }
+    await _changeAuthStorage(_deleteSessionKeys);
+    await _photoCacheQueue;
+    await _snapshotQueue;
+    return result;
+  }
+
+  /// Checks whether an uncertain `DELETE /api/v1/account` failure (`401` retry,
+  /// `408` timeout, `5xx`, or dropped connection) actually succeeded in
+  /// revoking the session on the server.
+  Future<bool> _reconcileUncertainAccountDeletion({
+    required ApiException error,
+    required int epoch,
+  }) async {
+    if (error.isUnauthorized) return true;
+    final status = error.statusCode;
+    if (status != null && status != 408 && status < 500) {
+      return false;
+    }
+    if (!_currentSession(epoch)) return false;
+    try {
+      final activeUser = await _authRepo.getSession();
+      if (!_currentSession(epoch)) return false;
+      // `null` means the server revoked our session token (`DELETE /api/v1/account` committed).
+      return activeUser == null;
+    } on ApiException catch (probeError) {
+      return probeError.isUnauthorized;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> syncTodayIfChanged({
     String? nowToday,
     bool Function()? followToday,
@@ -1285,17 +1483,25 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
           load == _dayLoad && identical(state.supplements, priorSupplements)
           ? results[2] as SupplementDashboard
           : state.supplements;
+      final nextProfile = results[4] as UserProfile;
       state = state.copyWith(
         summary: nextSummary,
         measurements: measurements,
         supplements: nextSupplements,
         goals: results[3] as DailyGoals,
-        profile: results[4] as UserProfile,
+        profile: nextProfile,
         today: measurements.today.isNotEmpty ? measurements.today : state.today,
         isOfflineCached: false,
         hasSavedSession: false,
         busy: load == _dayLoad ? false : state.busy,
       );
+      if (_pendingRestorationCheckOnFreshLogin) {
+        _pendingRestorationCheckOnFreshLogin = false;
+        _maybeEmitAccountRestoredNotice(
+          userId: state.user?.id,
+          deletionRestoredAt: nextProfile.deletionRestoredAt,
+        );
+      }
       await _persistSnapshot(
         summaryOverride: nextSummary,
         supplementsOverride: nextSupplements,

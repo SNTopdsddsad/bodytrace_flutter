@@ -11,6 +11,14 @@ class AppConfig {
 
   static const String productionBaseUrl = 'https://www.aigcwe.com';
 
+  /// Hides unfinished BodyTrace Pro preview banners by default for App Store
+  /// compliance (Guideline 2.1); pass `--dart-define=BODYTRACE_PRO_PREVIEW=true`
+  /// when previewing Phase 3C subscription surfaces locally.
+  static const bool enableProPreview = bool.fromEnvironment(
+    'BODYTRACE_PRO_PREVIEW',
+    defaultValue: false,
+  );
+
   static const String _compiledBaseUrl = String.fromEnvironment(
     'BODYTRACE_API_URL',
     defaultValue: '',

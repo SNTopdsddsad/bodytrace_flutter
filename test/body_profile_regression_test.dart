@@ -341,7 +341,10 @@ void main() {
     final container = await _show(
       tester,
       controller,
-      ProfileScreen(onOpenBody: () => openedBody = true),
+      ProfileScreen(
+        onOpenBody: () => openedBody = true,
+        proTier: ProfileProTier.free,
+      ),
     );
 
     // 1. Tap Pro warm-gold bookmark -> preview sheet renders free promise.

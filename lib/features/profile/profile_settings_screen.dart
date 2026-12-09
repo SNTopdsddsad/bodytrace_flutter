@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/legal/legal_documents.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/network/api_client.dart';
@@ -14,7 +15,9 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/debug_log_sheet.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../ai/deepseek_config_sheet.dart';
+import '../legal/legal_document_screen.dart';
 import '../supplements/supplement_reminder_sheet.dart';
 import 'profile_editor_sheets.dart';
 
@@ -32,8 +35,9 @@ class ProfileSettingsScreen extends ConsumerStatefulWidget {
 class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
   bool _clearing = false;
   bool _mutatingAccount = false;
+  bool _deletingAccount = false;
 
-  bool get _busy => _clearing || _mutatingAccount;
+  bool get _busy => _clearing || _mutatingAccount || _deletingAccount;
 
   void _safePop() {
     if (!mounted) return;
@@ -173,33 +177,35 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           ),
                           onTap: _busy ? null : () => showDeepSeekConfig(context),
                         ),
-                        const Divider(),
-                        _SettingsTile(
-                          icon: Icons.workspace_premium_rounded,
-                          iconBg: tokens.honeySoft,
-                          iconColor: tokens.proGoldAccent,
-                          title: 'BodyTrace Pro 会员计划',
-                          subtitle: '健康自动同步 · 桌面小组件 · 手账皮肤',
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: tokens.proBookmarkGradient,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '筹备中',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.proGoldInk,
+                        if (AppConfig.enableProPreview) ...[
+                          const Divider(),
+                          _SettingsTile(
+                            icon: Icons.workspace_premium_rounded,
+                            iconBg: tokens.honeySoft,
+                            iconColor: tokens.proGoldAccent,
+                            title: 'BodyTrace Pro 会员计划',
+                            subtitle: '健康自动同步 · 桌面小组件 · 手账皮肤',
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: tokens.proBookmarkGradient,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '筹备中',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.proGoldInk,
+                                ),
                               ),
                             ),
+                            onTap: () => showProPreviewSheet(context),
                           ),
-                          onTap: () => showProPreviewSheet(context),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -337,6 +343,33 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                               : null,
                           onTap: _busy ? null : _confirmClearRecords,
                         ),
+                        if (!state.isDemo) ...[
+                          const Divider(),
+                          _SettingsTile(
+                            key: const ValueKey('settings-delete-account-tile'),
+                            icon: Icons.person_remove_outlined,
+                            iconBg: tokens.coralSoft,
+                            iconColor: tokens.coral,
+                            title: '注销账号',
+                            titleColor: tokens.coral,
+                            subtitle: '7 天冷静期 · 期满封存账号并释放手机号',
+                            trailing: _deletingAccount
+                                ? SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: tokens.coral,
+                                    ),
+                                  )
+                                : null,
+                            onTap: _busy
+                                ? null
+                                : () => _confirmDeleteAccount(
+                                    state.user?.displayAccountLabel,
+                                  ),
+                          ),
+                        ],
                         const Divider(),
                         _SettingsTile(
                           icon: Icons.logout_rounded,
@@ -349,6 +382,49 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           onTap: _busy
                               ? null
                               : () => _confirmSignOut(isDemo: state.isDemo),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Group 4: Legal & Compliance
+                  const _SettingsSectionHeader('关于与合规'),
+                  AiryCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    child: Column(
+                      children: [
+                        _SettingsTile(
+                          key: const ValueKey('settings-privacy-tile'),
+                          icon: Icons.privacy_tip_outlined,
+                          iconBg: tokens.sageSoft,
+                          iconColor: tokens.sage,
+                          title: '隐私政策',
+                          subtitle: '数据收集范围、端侧离线抠图与本机加密 AI 密钥说明',
+                          onTap: _busy
+                              ? null
+                              : () => openLegalDocument(
+                                  context,
+                                  LegalDocType.privacy,
+                                ),
+                        ),
+                        const Divider(),
+                        _SettingsTile(
+                          key: const ValueKey('settings-terms-tile'),
+                          icon: Icons.description_outlined,
+                          iconBg: tokens.lavenderSoft,
+                          iconColor: tokens.lavender,
+                          title: '用户协议',
+                          subtitle: '服务使用规范、7 天注销冷静期与非医疗健康声明',
+                          onTap: _busy
+                              ? null
+                              : () => openLegalDocument(
+                                  context,
+                                  LegalDocType.terms,
+                                ),
                         ),
                       ],
                     ),
@@ -562,6 +638,34 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
       _safePop();
     } finally {
       if (mounted) setState(() => _mutatingAccount = false);
+    }
+  }
+
+  Future<void> _confirmDeleteAccount(String? accountLabel) async {
+    if (_busy) return;
+    final confirmed = await showAccountDeletionConfirmSheet(
+      context,
+      accountLabel: accountLabel,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _deletingAccount = true);
+    try {
+      await ref
+          .read(bodyTraceControllerProvider.notifier)
+          .requestAccountDeletion();
+      HapticFeedback.mediumImpact();
+      _safePop();
+    } catch (error) {
+      if (!mounted) return;
+      showProfileFloatingFeedback(
+        context,
+        formatUserError(error, fallback: '注销申请提交失败，请检查网络后重试。'),
+        isError: true,
+        aboveDock: false,
+      );
+    } finally {
+      if (mounted) setState(() => _deletingAccount = false);
     }
   }
 }

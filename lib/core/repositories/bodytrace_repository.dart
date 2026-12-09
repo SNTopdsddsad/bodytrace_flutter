@@ -5,6 +5,7 @@ import '../config/app_config.dart';
 import '../models/meal_models.dart';
 import '../models/measurement_models.dart';
 import '../models/profile_models.dart';
+export '../models/profile_models.dart' show AccountDeletionResult;
 import '../models/supplement_models.dart';
 import '../models/trend_models.dart';
 import '../models/workout_models.dart';
@@ -632,6 +633,15 @@ class BodyTraceRepository {
       throw const ApiException(message: '清空结果待核对。');
     }
     return ClearRecordsResult.fromJson(data);
+  }
+
+  /// Submits a 7-day grace-period account deletion request (`DELETE /api/v1/account`).
+  Future<AccountDeletionResult> requestAccountDeletion() async {
+    final data = _asMap(await _api.delete('/api/v1/account'));
+    if (data['ok'] != true) {
+      throw const ApiException(message: '注销申请提交结果待核对，请稍后重试。');
+    }
+    return AccountDeletionResult.fromJson(data);
   }
 
   static List<List<T>> chunkItems<T>(List<T> items, int maxChunkSize) {

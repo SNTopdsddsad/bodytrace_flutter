@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/legal/legal_documents.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/debug_log_store.dart';
 import '../../core/state/app_state.dart';
@@ -15,6 +16,7 @@ import '../../core/widgets/debug_log_sheet.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../legal/legal_document_screen.dart';
 
 enum _LoginTab { phone, email }
 
@@ -404,6 +406,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 10),
+                      _LoginComplianceFooter(
+                        onOpenTerms: () =>
+                            openLegalDocument(context, LegalDocType.terms),
+                        onOpenPrivacy: () =>
+                            openLegalDocument(context, LegalDocType.privacy),
+                      ),
                       if (kDebugMode) ...[
                         const SizedBox(height: 10),
                         TextButton(
@@ -509,6 +518,87 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ],
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginComplianceFooter extends StatelessWidget {
+  const _LoginComplianceFooter({
+    required this.onOpenTerms,
+    required this.onOpenPrivacy,
+  });
+
+  final VoidCallback onOpenTerms;
+  final VoidCallback onOpenPrivacy;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final mutedStyle = TextStyle(
+      fontSize: 12,
+      height: 1.4,
+      color: tokens.inkMuted,
+    );
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('登录即表示阅读并同意', style: mutedStyle),
+        _LegalInlineLink(
+          key: const ValueKey('login-terms-link'),
+          label: '《用户协议》',
+          semanticLabel: '阅读用户协议',
+          onTap: onOpenTerms,
+        ),
+        Text('与', style: mutedStyle),
+        _LegalInlineLink(
+          key: const ValueKey('login-privacy-link'),
+          label: '《隐私政策》',
+          semanticLabel: '阅读隐私政策',
+          onTap: onOpenPrivacy,
+        ),
+      ],
+    );
+  }
+}
+
+class _LegalInlineLink extends StatelessWidget {
+  const _LegalInlineLink({
+    super.key,
+    required this.label,
+    required this.semanticLabel,
+    required this.onTap,
+  });
+
+  final String label;
+  final String semanticLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+                color: tokens.inkSecondary,
+              ),
             ),
           ),
         ),

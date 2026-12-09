@@ -55,6 +55,7 @@ class UserProfile {
     this.heightCm,
     this.weightKg,
     this.targetWeightKg,
+    this.deletionRestoredAt,
   });
 
   /// `male` | `female` | `other` | `null`
@@ -65,6 +66,11 @@ class UserProfile {
   /// avoid `409` conflict per `docs/BodyTrace_API_Reference.md`.
   final double? weightKg;
   final double? targetWeightKg;
+
+  /// Read-only UTC ISO-8601 timestamp populated by `GET /api/v1/profile` when
+  /// a pending 7-day account deletion was auto-cancelled upon re-login.
+  /// Strictly omitted from `PUT /api/v1/profile`.
+  final String? deletionRestoredAt;
 
   String get genderLabel => switch (gender) {
         'male' => '男',
@@ -84,6 +90,7 @@ class UserProfile {
     Object? heightCm = _sentinel,
     Object? weightKg = _sentinel,
     Object? targetWeightKg = _sentinel,
+    Object? deletionRestoredAt = _sentinel,
   }) {
     return UserProfile(
       gender: identical(gender, _sentinel) ? this.gender : gender as String?,
@@ -96,12 +103,16 @@ class UserProfile {
       targetWeightKg: identical(targetWeightKg, _sentinel)
           ? this.targetWeightKg
           : targetWeightKg as double?,
+      deletionRestoredAt: identical(deletionRestoredAt, _sentinel)
+          ? this.deletionRestoredAt
+          : deletionRestoredAt as String?,
     );
   }
 
   /// PUT `/api/v1/profile` requires `gender`, `heightCm`, and `targetWeightKg`
-  /// (nullable, never omitted), and intentionally omits `weightKg` so latest
-  /// measurement weight stays authoritative without triggering 409.
+  /// (nullable, never omitted), and intentionally omits `weightKg` and
+  /// `deletionRestoredAt` so latest measurement weight stays authoritative
+  /// without triggering 409 or sending read-only fields.
   Map<String, dynamic> toPutJson() => {
         'gender': gender,
         'heightCm': heightCm,
@@ -114,6 +125,27 @@ class UserProfile {
       heightCm: (json['heightCm'] as num?)?.toDouble(),
       weightKg: (json['weightKg'] as num?)?.toDouble(),
       targetWeightKg: (json['targetWeightKg'] as num?)?.toDouble(),
+      deletionRestoredAt: json['deletionRestoredAt'] as String?,
+    );
+  }
+}
+
+class AccountDeletionResult {
+  const AccountDeletionResult({
+    required this.graceDays,
+    required this.deletionRequestedAt,
+    required this.effectiveAt,
+  });
+
+  final int graceDays;
+  final String deletionRequestedAt;
+  final String effectiveAt;
+
+  factory AccountDeletionResult.fromJson(Map<String, dynamic> json) {
+    return AccountDeletionResult(
+      graceDays: (json['graceDays'] as num?)?.toInt() ?? 7,
+      deletionRequestedAt: (json['deletionRequestedAt'] as String?) ?? '',
+      effectiveAt: (json['effectiveAt'] as String?) ?? '',
     );
   }
 }
