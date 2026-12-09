@@ -41,12 +41,16 @@ class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
       ref.read(bodyTraceControllerProvider.notifier);
   bool busy = false;
   String? error;
+  WorkoutSplitFilter? selectedSplit;
 
   @override
   void initState() {
     super.initState();
     owner = ctrl.sessionGeneration;
     final exercise = widget.exercise;
+    if (exercise != null) {
+      selectedSplit = ref.read(workoutSplitOverridesProvider)[exercise.id];
+    }
     final draft = ctrl.pendingExerciseDraft;
     final initial = exercise != null
         ? (exercise.name, exercise.note)
@@ -95,13 +99,17 @@ class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
     try {
       if (delete) {
         await ctrl.deleteWorkoutExercise(e!.id);
+        await ref
+            .read(workoutSplitOverridesProvider.notifier)
+            .removeExercise(e.id);
       } else {
         final p = WorkoutExerciseCreatePayload(name.text, note.text);
-        if (e == null) {
-          await ctrl.createWorkoutExercise(p);
-        } else {
-          await ctrl.updateWorkoutExercise(e, p);
-        }
+        final saved = e == null
+            ? await ctrl.createWorkoutExercise(p)
+            : await ctrl.updateWorkoutExercise(e, p);
+        await ref
+            .read(workoutSplitOverridesProvider.notifier)
+            .setSplit(saved.id, selectedSplit);
       }
       if (mounted &&
           ctrl.sessionGeneration == owner &&
@@ -196,8 +204,46 @@ class _Editor extends ConsumerState<WorkoutExerciseEditorSheet> {
           controller: note,
           enabled: !busy,
           maxLength: 255,
-          hintText: '例如：杠铃总重、单只哑铃、固定器械',
+          hintText: '例如：杠铃总重、单只哑铃、固定器械、自重',
           onChanged: (_) => remember(),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 7),
+          child: Text(
+            '训练分化（用于快速筛选，本机保存）',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: tokens.inkMuted,
+            ),
+          ),
+        ),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            BodyTraceSoftChip(
+              label: '自动',
+              selected: selectedSplit == null,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+              fontSize: 12,
+              onTap: busy ? null : () => setState(() => selectedSplit = null),
+            ),
+            for (final split in WorkoutSplitFilter.assignable)
+              BodyTraceSoftChip(
+                label: split.label,
+                selected: selectedSplit == split,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
+                fontSize: 12,
+                onTap: busy
+                    ? null
+                    : () => setState(() => selectedSplit = split),
+              ),
+          ],
         ),
         if (!isCreate) ...[
           const SizedBox(height: 10),

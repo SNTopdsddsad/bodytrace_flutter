@@ -18,6 +18,7 @@ import '../../core/widgets/sticker_hero.dart';
 import '../capture/meal_reuse_panel.dart';
 import '../capture/quick_capture_screen.dart';
 import '../trends/diet_trends_screen.dart';
+import '../workouts/workout_entry_cards.dart';
 import 'meal_action_widgets.dart';
 import 'meal_detail_screen.dart';
 import 'meal_photo_card.dart';
@@ -890,6 +891,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
               ),
             ],
           ),
+          const JournalWorkoutStrip(),
         ],
       ),
     ),

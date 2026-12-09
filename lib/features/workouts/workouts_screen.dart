@@ -14,6 +14,7 @@ import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 import 'workout_exercise_detail_screen.dart';
 import 'workout_exercise_editor_sheet.dart';
+import 'workout_rest_timer.dart';
 import 'workout_set_editor_sheet.dart';
 import 'workout_widgets.dart';
 
@@ -34,6 +35,7 @@ class WorkoutsScreen extends ConsumerStatefulWidget {
 
 class _Screen extends ConsumerState<WorkoutsScreen> {
   _View view = _View.day;
+  WorkoutSplitFilter splitFilter = WorkoutSplitFilter.all;
   late String date;
   late String week;
   bool sortMode = false;
@@ -105,6 +107,9 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
     final today = ref.watch(
       bodyTraceControllerProvider.select((s) => s.today),
     );
+    final timerVisible = ref.watch(
+      workoutRestTimerProvider.select((s) => s.panelVisible),
+    );
     final provider = workoutDashboardProvider((date, week));
     final manage = view == _View.exercises;
 
@@ -131,9 +136,10 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
             ),
             child: Column(
               children: [
-                // Fixed-height single-row header so switching tabs never shifts layout.
-                SizedBox(
-                  height: 40,
+                // Minimum-height single-row header so switching tabs never shifts layout
+                // while safely accommodating large dynamic text scales.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
                   child: Row(
                     children: [
                       const WorkoutBackButton(),
@@ -141,9 +147,14 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
                       Expanded(
                         child: Text(
                           '力量训练',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.headlineMedium,
                         ),
                       ),
+                      const SizedBox(width: 6),
+                      const WorkoutRestTimerTopChip(),
+                      const SizedBox(width: 6),
                       if (manage)
                         WorkoutTopActionPill(
                           label: '+ 新建动作',
@@ -202,11 +213,11 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
                     }
                   }),
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(
+                    padding: EdgeInsets.fromLTRB(
                       BodyTraceTokens.pagePaddingH,
                       6,
                       BodyTraceTokens.pagePaddingH,
-                      40,
+                      timerVisible ? 124 : 40,
                     ),
                     children: [
                       if (manage)
@@ -249,6 +260,13 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
                   ),
                 ),
                 const WorkoutTopFadeOverlay(),
+                if (timerVisible)
+                  const Positioned(
+                    left: BodyTraceTokens.pagePaddingH,
+                    right: BodyTraceTokens.pagePaddingH,
+                    bottom: 12,
+                    child: WorkoutRestTimerFloatingBar(),
+                  ),
               ],
             ),
           ),
@@ -326,12 +344,11 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
 
   Widget dayView(WorkoutDashboard dash, bool busy) {
     final tokens = context.tokens;
+    final splitOverrides = ref.watch(workoutSplitOverridesProvider);
     final done = {for (final e in dash.dayLogs) e.exerciseId};
     final activeExercises = dash.exercises
         .where((e) => e.status == 'active')
         .toList();
-    final activeIds = {for (final e in activeExercises) e.id};
-    final activeDoneCount = done.where(activeIds.contains).length;
     final pending = activeExercises
         .where(
           (e) =>
@@ -339,10 +356,19 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
               ctrl.pendingWorkoutDraft(e.id, date) != null,
         )
         .toList();
+    final filteredPending = pending
+        .where(
+          (e) => matchesWorkoutSplit(
+            e,
+            splitFilter,
+            customSplit: splitOverrides[e.id],
+          ),
+        )
+        .toList();
     final stats = summarizeWorkoutWeek(date, dash.dayLogs);
-    final ratio = activeExercises.isEmpty
-        ? (stats.exerciseCheckins > 0 ? 1.0 : 0.0)
-        : (activeDoneCount / activeExercises.length).clamp(0.0, 1.0);
+    final dayTotalReps = dash.dayLogs.fold<int>(0, (n, e) => n + e.totalReps);
+    final pureBodyweightDay =
+        dash.dayLogs.isNotEmpty && isPureBodyweightHistory(dash.dayLogs);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -353,20 +379,29 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                BizDate.displayHeader(date),
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.inkPrimary,
-                  letterSpacing: -0.2,
-                  fontFeatures: AppTheme.tabularNums,
+              Expanded(
+                child: Text(
+                  BizDate.displayHeader(date),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.inkPrimary,
+                    letterSpacing: -0.2,
+                    fontFeatures: AppTheme.tabularNums,
+                  ),
                 ),
               ),
-              const Spacer(),
-              Text(
-                '左右滑动看近 14 日',
-                style: TextStyle(fontSize: 11, color: tokens.inkMuted),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '左右滑动看近 14 日',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 11, color: tokens.inkMuted),
+                ),
               ),
             ],
           ),
@@ -395,8 +430,8 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Proposal A horizontal Hero: workout dumbbell sticker + sparkles +
-        // borderless 3-col open-air stats + 4pt ultra-thin sage progress thread.
+        // Open-air workout hero: dumbbell sticker + 3-col frameless metrics + PR micro tag
+        // (no misleading full-library denominator or progress bar).
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
           child: Row(
@@ -410,52 +445,42 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     WorkoutStats(
                       [
                         WorkoutStatItem(
                           label: '已练动作',
-                          value: activeExercises.isEmpty
-                              ? '${stats.exerciseCheckins}'
-                              : '$activeDoneCount',
-                          suffix: activeExercises.isEmpty
-                              ? null
-                              : '/${activeExercises.length}',
+                          value: '${stats.exerciseCheckins}',
+                          suffix: ' 项',
                         ),
                         WorkoutStatItem(
                           label: '总组数',
                           value: '${stats.totalSets}',
+                          suffix: ' 组',
                         ),
-                        WorkoutStatItem(
-                          label: '总容量 kg',
-                          value: formatKg(stats.totalVolumeKg),
-                        ),
+                        pureBodyweightDay
+                            ? WorkoutStatItem(
+                                label: '总次数',
+                                value: '$dayTotalReps',
+                                suffix: ' 次',
+                              )
+                            : WorkoutStatItem(
+                                label: '总容量',
+                                value: formatKg(stats.totalVolumeKg),
+                                suffix: ' kg',
+                              ),
                       ],
                       align: CrossAxisAlignment.start,
                       valueFontSize: 18,
                     ),
-                    const SizedBox(height: 10),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        height: 4,
-                        width: double.infinity,
-                        color: tokens.card.withValues(alpha: 0.85),
-                        alignment: Alignment.centerLeft,
-                        child: AnimatedFractionallySizedBox(
-                          duration: const Duration(milliseconds: 280),
-                          curve: Curves.easeOutCubic,
-                          widthFactor: ratio,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: tokens.sage,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                        ),
+                    if (stats.prCount > 0) ...[
+                      const SizedBox(height: 8),
+                      WorkoutMicroTag(
+                        label: '✦ 本日刷新 ${stats.prCount} 项新高',
+                        tone: WorkoutTagTone.honey,
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -479,13 +504,44 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
         ],
 
         WorkoutSectionHeader(
-          title: '待打卡动作',
+          title: '选择动作打卡',
           meta: activeExercises.isEmpty
               ? '暂无启用动作'
               : pending.isEmpty
-              ? '已全部完成'
-              : '剩余 ${pending.length} 项',
+              ? '动作库今日已全部记录'
+              : splitFilter == WorkoutSplitFilter.all
+              ? '${pending.length} 项可选'
+              : '${splitFilter.label} · ${filteredPending.length} 项',
         ),
+
+        if (pending.isNotEmpty) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                for (final (i, filter) in WorkoutSplitFilter.values.indexed) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  BodyTraceSoftChip(
+                    key: ValueKey('workout-split-${filter.key}'),
+                    label: filter.label,
+                    selected: splitFilter == filter,
+                    backgroundColor: tokens.card.withValues(alpha: 0.92),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6.5,
+                    ),
+                    fontSize: 12,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => splitFilter = filter);
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
 
         if (dash.exercises.isEmpty)
           AiryCard(
@@ -561,7 +617,7 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
             child: Column(
               children: [
                 Text(
-                  date == dash.today ? '今日常练已全部达成 ✦' : '当日常练已全部打卡 ✦',
+                  date == dash.today ? '今日动作库已全部记录 ✦' : '当日动作库已全部记录 ✦',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -570,7 +626,9 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  '共完成 ${stats.exerciseCheckins} 项动作、${stats.totalSets} 组，容量 ${formatKg(stats.totalVolumeKg)} kg。',
+                  pureBodyweightDay
+                      ? '共完成 ${stats.exerciseCheckins} 项动作、${stats.totalSets} 组、$dayTotalReps 次。'
+                      : '共完成 ${stats.exerciseCheckins} 项动作、${stats.totalSets} 组，容量 ${formatKg(stats.totalVolumeKg)} kg。',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
@@ -590,13 +648,58 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
               ],
             ),
           )
+        else if (filteredPending.isEmpty)
+          AiryCard(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+            child: Column(
+              children: [
+                Text(
+                  '「${splitFilter.label}」分组下暂无未打卡动作',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  '可切换其他分化筛选，或直接添加一个「${splitFilter.label}」新动作。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    BodyTraceSoftChip(
+                      label: '查看全部动作',
+                      backgroundColor: tokens.pill,
+                      foregroundColor: tokens.inkPrimary,
+                      onTap: () =>
+                          setState(() => splitFilter = WorkoutSplitFilter.all),
+                    ),
+                    BodyTraceSoftChip(
+                      label: '+ 新建动作',
+                      backgroundColor: tokens.sageSoft,
+                      foregroundColor: tokens.sage,
+                      onTap: busy
+                          ? null
+                          : () => showWorkoutExerciseEditor(context),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          )
         else
           AiryCard(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (i, ex) in pending.indexed) ...[
+                for (final (i, ex) in filteredPending.indexed) ...[
                   if (i > 0) const Divider(),
                   _PendingExerciseRow(
                     key: ValueKey('workout-pending-${ex.id}'),

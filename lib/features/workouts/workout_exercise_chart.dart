@@ -31,7 +31,7 @@ class _ChartState extends State<WorkoutExerciseChart> {
   static const double _padTop = 14;
   static const double _padBottom = 22;
 
-  bool volume = true;
+  bool primaryMetric = true;
   String? selectedId;
 
   String _formatDate(String date, {required bool includeYear}) => includeYear
@@ -54,23 +54,44 @@ class _ChartState extends State<WorkoutExerciseChart> {
       );
     }
 
+    final bodyweightOnly = isPureBodyweightHistory(points);
     final chosen =
         points.where((e) => e.id == selectedId).firstOrNull ?? points.last;
-    final values = [
-      for (final e in points) volume ? e.totalVolumeKg : e.maxWeightKg,
-    ];
-    final prFlags = [
+    final values = <double>[
       for (final e in points)
-        volume ? e.comparison.isVolumePr : e.comparison.isMaxWeightPr,
+        bodyweightOnly
+            ? (primaryMetric ? e.totalReps.toDouble() : maxSetReps(e.sets).toDouble())
+            : (primaryMetric ? e.totalVolumeKg : e.maxWeightKg),
     ];
+    final prFlags = <bool>[];
+    if (bodyweightOnly) {
+      var bestSoFar = -1.0;
+      for (var i = 0; i < values.length; i++) {
+        final v = values[i];
+        final isPr = i > 0 && v > bestSoFar;
+        if (v > bestSoFar) bestSoFar = v;
+        prFlags.add(isPr);
+      }
+    } else {
+      for (final e in points) {
+        prFlags.add(
+          primaryMetric ? e.comparison.isVolumePr : e.comparison.isMaxWeightPr,
+        );
+      }
+    }
     final chosenIndex = points.indexOf(chosen);
-    final chosenVal = volume ? chosen.totalVolumeKg : chosen.maxWeightKg;
-    final chosenDelta = volume
-        ? chosen.comparison.volumeDeltaKg
-        : chosen.comparison.maxWeightDeltaKg;
-    final isChosenPr = volume
-        ? chosen.comparison.isVolumePr
-        : chosen.comparison.isMaxWeightPr;
+    final chosenVal = values[chosenIndex];
+    final double? chosenDelta;
+    if (bodyweightOnly) {
+      chosenDelta = chosenIndex == 0
+          ? null
+          : values[chosenIndex] - values[chosenIndex - 1];
+    } else {
+      chosenDelta = primaryMetric
+          ? chosen.comparison.volumeDeltaKg
+          : chosen.comparison.maxWeightDeltaKg;
+    }
+    final isChosenPr = prFlags[chosenIndex];
     final crossYear =
         points.first.date.substring(0, 4) != points.last.date.substring(0, 4);
 
@@ -91,11 +112,13 @@ class _ChartState extends State<WorkoutExerciseChart> {
               ),
               const Spacer(),
               SegmentedPill<bool>(
-                selected: volume,
+                selected: primaryMetric,
                 style: SegmentedPillStyle.onCard,
                 compact: true,
-                items: const [(true, '单次总容量'), (false, '最大重量')],
-                onChanged: (v) => setState(() => volume = v),
+                items: bodyweightOnly
+                    ? const [(true, '总次数'), (false, '单组最高')]
+                    : const [(true, '单次总容量'), (false, '最大重量')],
+                onChanged: (v) => setState(() => primaryMetric = v),
               ),
             ],
           ),
@@ -139,7 +162,9 @@ class _ChartState extends State<WorkoutExerciseChart> {
                     ],
                     const Spacer(),
                     Text(
-                      '${formatKg(chosenVal)} kg',
+                      bodyweightOnly
+                          ? '${chosenVal.round()} 次'
+                          : '${formatKg(chosenVal)} kg',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w700,
@@ -149,13 +174,19 @@ class _ChartState extends State<WorkoutExerciseChart> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      chosen.comparison.isFirstRecord
+                      (bodyweightOnly
+                              ? chosenIndex == 0
+                              : chosen.comparison.isFirstRecord)
                           ? '首次基准'
+                          : bodyweightOnly
+                          ? formatSignedInt((chosenDelta ?? 0).round(), '次')
                           : formatSignedKg(chosenDelta ?? 0),
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: chosen.comparison.isFirstRecord
+                        color: (bodyweightOnly
+                                ? chosenIndex == 0
+                                : chosen.comparison.isFirstRecord)
                             ? tokens.inkMuted
                             : (chosenDelta ?? 0) > 0
                             ? tokens.sage
@@ -223,7 +254,8 @@ class _ChartState extends State<WorkoutExerciseChart> {
                               includeYear: crossYear,
                             )
                           : null,
-                      isVolume: volume,
+                      isVolume: !bodyweightOnly && primaryMetric,
+                      isIntegerMetric: bodyweightOnly,
                       tokens: tokens,
                       padLeft: _padLeft,
                       padRight: _padRight,
@@ -278,6 +310,7 @@ class _ChartPainter extends CustomPainter {
     required this.firstDateLabel,
     required this.lastDateLabel,
     required this.isVolume,
+    required this.isIntegerMetric,
     required this.tokens,
     required this.padLeft,
     required this.padRight,
@@ -291,6 +324,7 @@ class _ChartPainter extends CustomPainter {
   final String firstDateLabel;
   final String? lastDateLabel;
   final bool isVolume;
+  final bool isIntegerMetric;
   final BodyTraceTokens tokens;
   final double padLeft;
   final double padRight;
@@ -305,7 +339,9 @@ class _ChartPainter extends CustomPainter {
     final rawMin = values.reduce(math.min);
     final rawMax = values.reduce(math.max);
     final span = rawMax - rawMin;
-    final minPad = isVolume
+    final minPad = isIntegerMetric
+        ? math.max(2.0, rawMax * 0.12)
+        : isVolume
         ? math.max(20.0, rawMax * 0.08)
         : math.max(2.0, rawMax * 0.06);
     final pad = math.max(span * 0.28, minPad);
@@ -330,6 +366,7 @@ class _ChartPainter extends CustomPainter {
 
     final range = maxVal - minVal;
     String formatTick(double v) {
+      if (isIntegerMetric) return v.round().toString();
       if (v >= 1000 && range >= 300) {
         return '${(v / 1000).toStringAsFixed(1)}k';
       }
@@ -458,5 +495,6 @@ class _ChartPainter extends CustomPainter {
       old.firstDateLabel != firstDateLabel ||
       old.lastDateLabel != lastDateLabel ||
       old.isVolume != isVolume ||
+      old.isIntegerMetric != isIntegerMetric ||
       old.tokens != tokens;
 }

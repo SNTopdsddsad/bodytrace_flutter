@@ -7,9 +7,13 @@ import 'package:bodytrace_flutter/core/state/app_state.dart';
 import 'package:bodytrace_flutter/core/theme/app_theme.dart';
 import 'package:bodytrace_flutter/core/widgets/journal_form_widgets.dart';
 import 'package:bodytrace_flutter/features/body/body_screen.dart';
+import 'package:bodytrace_flutter/features/journal/journal_screen.dart';
+import 'package:bodytrace_flutter/features/workouts/workout_entry_cards.dart';
 import 'package:bodytrace_flutter/features/workouts/workout_exercise_chart.dart';
+import 'package:bodytrace_flutter/features/workouts/workout_rest_timer.dart';
 import 'package:bodytrace_flutter/features/workouts/workout_set_editor_sheet.dart';
 import 'package:bodytrace_flutter/features/workouts/workout_widgets.dart';
+import 'package:bodytrace_flutter/features/workouts/workouts_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -279,7 +283,7 @@ void registerWorkoutScenarios({bool device = false}) {
       await ctrl.setWorkoutArchived(ex.id, true);
     }
     await t.pumpAndSettle();
-    expect(find.text('今日常练已全部达成 ✦'), findsNothing);
+    expect(find.text('今日动作库已全部记录 ✦'), findsNothing);
     expect(find.text('当前没有启用中的常练动作'), findsOneWidget);
     await tap(t, find.text('去动作库恢复'));
     expect(find.text('已归档'), findsOneWidget);
@@ -310,8 +314,9 @@ void registerWorkoutScenarios({bool device = false}) {
       find.descendant(of: maxSetCard, matching: find.text('+ 加一组')),
       findsNothing,
     );
-    // Hero numerator only counts active exercises, never > denominator (e.g. 3/1)
-    expect(find.text('1/1', findRichText: true), findsOneWidget);
+    // Hero displays open-air count without a misleading "/totalLibrary" denominator
+    expect(find.text('1/1', findRichText: true), findsNothing);
+    expect(find.text('1 项', findRichText: true), findsOneWidget);
 
     // Trigger validation error in a compact viewport + keyboard, then verify clearing on edit
     final ex2 = await ctrl.createWorkoutExercise(
@@ -329,9 +334,9 @@ void registerWorkoutScenarios({bool device = false}) {
       await t.pumpAndSettle();
     }
     await tap(t, find.text('保存打卡'));
-    expect(find.textContaining('0.01–1000'), findsOneWidget);
+    expect(find.textContaining('0–1000'), findsOneWidget);
     await tap(t, find.text('+2.5kg'));
-    expect(find.textContaining('0.01–1000'), findsNothing);
+    expect(find.textContaining('0–1000'), findsNothing);
     await tap(t, find.text('+1次'));
     await tap(t, find.text('保存打卡'));
     if (!device) {
@@ -339,6 +344,244 @@ void registerWorkoutScenarios({bool device = false}) {
       await t.pumpAndSettle();
     }
     expect(find.byType(WorkoutSetEditorSheet), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Step 07：无全库分母、0 kg 自重全链路、纯自重走势、分化筛选与组间计时器', (t) async {
+    final ctrl = await open(t);
+    final today = ctrl.state.today;
+    final yesterday = BizDate.shift(today, -1);
+
+    // Verify no "/N" library denominator in hero when only a subset is trained
+    final initialExercises = (await ctrl.loadWorkoutDashboard(
+      today,
+      today,
+    )).exercises;
+    expect(
+      find.textContaining('/${initialExercises.length}', findRichText: true),
+      findsNothing,
+    );
+
+    // Split filter: switch to 自重 and verify Pull-up appears while Bench Press hides
+    await tap(t, find.byKey(const ValueKey('workout-split-bodyweight')));
+    expect(find.text('引体向上'), findsOneWidget);
+    expect(find.text('杠铃平板卧推'), findsNothing);
+
+    final pullUp = initialExercises.singleWhere((e) => e.name == '引体向上');
+    // Seed an earlier 0 kg session so trend chart has 2 points and compares reps
+    await ctrl.createWorkoutLog(
+      pullUp.id,
+      yesterday,
+      WorkoutLogUpdatePayload(const [
+        WorkoutSet(weightKg: 0, reps: 8),
+        WorkoutSet(weightKg: 0, reps: 8),
+      ], null),
+    );
+    await t.pumpAndSettle();
+
+    // Check in today with 0 kg × 10 (3 sets) via bodyweight auto-fill + copy-last-set
+    final pullUpRow = find.byKey(ValueKey('workout-pending-${pullUp.id}'));
+    await tap(t, find.descendant(of: pullUpRow, matching: find.text('打卡')));
+    expect(t.widget<TextField>(setField('重量 kg').first).controller!.text, '0');
+    await type(t, setField('次数').first, '10');
+    await tap(t, find.text('+ 复制上一组'));
+    // Auto rest timer starts when adding a set
+    expect(find.textContaining('休息 '), findsOneWidget);
+    await tap(
+      t,
+      find.descendant(
+        of: find.byType(WorkoutSetEditorSheet),
+        matching: find.text('+15s'),
+      ),
+    );
+    await tap(t, find.text('+ 复制上一组'));
+    await tap(t, find.text('保存打卡'));
+    expect(find.byType(WorkoutSetEditorSheet), findsNothing);
+
+    // Floating rest timer persists on WorkoutsScreen and supports pause / reset
+    expect(find.byType(WorkoutRestTimerFloatingBar), findsOneWidget);
+    await tap(t, find.text('暂停'));
+    expect(find.text('继续'), findsOneWidget);
+    await tap(t, find.byTooltip('重置计时'));
+    await tap(t, find.byTooltip('收起计时器'));
+
+    // Card renders 自重 × 10 instead of 0 × 10 and reps delta instead of 0 kg
+    final pullUpCard = find.ancestor(
+      of: find.text('引体向上'),
+      matching: find.byType(WorkoutEntryCard),
+    );
+    expect(
+      find.descendant(
+        of: pullUpCard,
+        matching: find.text('自重 × 10', findRichText: true),
+      ),
+      findsNWidgets(3),
+    );
+    expect(
+      find.descendant(of: pullUpCard, matching: find.text('↑ +14 次')),
+      findsOneWidget,
+    );
+
+    // Open single-exercise detail: auto-switches to total reps / single-set peak reps
+    await tap(
+      t,
+      find.descendant(of: pullUpCard, matching: find.text('走势')),
+    );
+    expect(find.text('历史最高总次数'), findsOneWidget);
+    expect(find.text('单组最多次数'), findsOneWidget);
+    expect(find.text('总次数'), findsOneWidget);
+    expect(find.text('单组最高'), findsOneWidget);
+    await tap(t, find.text('单组最高'));
+    expect(find.text('10 次'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Step 07：BodyScreen 与 JournalScreen 动态展示实时力量训练摘要', (t) async {
+    if (!device) {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(390, 844);
+      addTearDown(t.view.reset);
+    }
+    final ctrl = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    final scope = ProviderContainer(
+      overrides: [bodyTraceControllerProvider.overrideWith((_) => ctrl)],
+    );
+    addTearDown(scope.dispose);
+
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: BodyScreen(
+              selectedKind: MeasurementKind.weight,
+              onKindChanged: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('body-workout-entry-card')), findsOneWidget);
+    expect(find.textContaining('本周已练'), findsOneWidget);
+
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: JournalScreen(
+              onOpenSupplements: () {},
+              onOpenBody: () {},
+              onOpenCapture: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final strip = find.byKey(const ValueKey('journal-workout-strip'));
+    await t.scrollUntilVisible(
+      strip,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    expect(strip, findsOneWidget);
+    expect(find.textContaining('力量训练'), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Step 07 回归：360×800 与 1.3x 大字号下零溢出、历史补录不自动弹计时、退页自动清理计时器', (
+    t,
+  ) async {
+    if (!device) {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(360, 800);
+      addTearDown(t.view.reset);
+    }
+    final ctrl = BodyTraceController(
+      secureStore: MemoryKeyValueStore(),
+      autoBootstrap: false,
+    )..enterDemoMode();
+    final scope = ProviderContainer(
+      overrides: [bodyTraceControllerProvider.overrideWith((_) => ctrl)],
+    );
+    addTearDown(scope.dispose);
+
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: scope,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    BodyWorkoutEntryCard(onTap: () => openWorkouts(context)),
+                    const JournalWorkoutStrip(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+
+    await tap(t, find.byKey(const ValueKey('body-workout-entry-card')));
+    // Switch to a past date and verify "+ 复制上一组" does not auto-trigger timer
+    final pastDay = BizDate.shift(ctrl.state.today, -1);
+    await tap(t, find.byKey(ValueKey('workout-date-$pastDay')));
+    final ex = (await ctrl.loadWorkoutDashboard(
+      pastDay,
+      pastDay,
+    )).exercises.first;
+    final pastRow = find.byKey(ValueKey('workout-pending-${ex.id}'));
+    await tap(t, find.descendant(of: pastRow, matching: find.text('打卡')));
+    await type(t, setField('重量 kg').first, '60');
+    await type(t, setField('次数').first, '8');
+    await tap(t, find.text('+ 复制上一组'));
+    expect(find.textContaining('休息 '), findsNothing);
+
+    // Manually start timer inside sheet and verify zero overflow at 360px + 1.3x
+    await tap(
+      t,
+      find.descendant(
+        of: find.byType(WorkoutSetEditorSheet),
+        matching: find.text('90s'),
+      ),
+    );
+    expect(find.textContaining('休息 '), findsOneWidget);
+    expect(t.takeException(), isNull);
+
+    await tap(t, find.text('保存打卡'));
+    expect(find.byType(WorkoutRestTimerFloatingBar), findsOneWidget);
+
+    // Switch to 动作库 tab while timer chip is active in 360px + 1.3x header
+    await tap(t, find.text('动作库'));
+    expect(find.text('+ 新建动作'), findsOneWidget);
+    expect(t.takeException(), isNull);
+
+    // Pop WorkoutsScreen: autoDispose timer cleans up cleanly with no leak
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(scope.read(workoutRestTimerProvider).isActive, isFalse);
     expect(t.takeException(), isNull);
   });
 }

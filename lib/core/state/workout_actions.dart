@@ -1,5 +1,55 @@
 part of 'app_state.dart';
 
+const _workoutSplitPrefPrefix = 'bodytrace.workout.splits.v1.';
+
+final _workoutPrefScopeProvider = Provider<String>((ref) {
+  final ctrl = ref.watch(bodyTraceControllerProvider.notifier);
+  final scope = ref.watch(
+    bodyTraceControllerProvider.select(
+      (s) => (s.mode, s.user?.id, s.baseUrl, ctrl.sessionGeneration),
+    ),
+  );
+  if (scope.$1 == AppSessionMode.demo) return 'demo';
+  return '${scope.$3}|${scope.$2 ?? 'anon'}';
+});
+
+class WorkoutSplitOverridesNotifier
+    extends StateNotifier<Map<String, WorkoutSplitFilter>> {
+  WorkoutSplitOverridesNotifier(this._ctrl, this._scope)
+    : super(_ctrl._readWorkoutSplitsSync(_scope));
+
+  final BodyTraceController _ctrl;
+  final String _scope;
+
+  Future<void> setSplit(String exerciseId, WorkoutSplitFilter? split) async {
+    final normalized = split == WorkoutSplitFilter.all ? null : split;
+    if (state[exerciseId] == normalized) return;
+    final next = Map<String, WorkoutSplitFilter>.of(state);
+    if (normalized == null) {
+      next.remove(exerciseId);
+    } else {
+      next[exerciseId] = normalized;
+    }
+    state = Map.unmodifiable(next);
+    unawaited(_ctrl._writeWorkoutSplits(_scope, next));
+  }
+
+  Future<void> removeExercise(String exerciseId) async {
+    if (!state.containsKey(exerciseId)) return;
+    await setSplit(exerciseId, null);
+  }
+}
+
+final workoutSplitOverridesProvider =
+    StateNotifierProvider<
+      WorkoutSplitOverridesNotifier,
+      Map<String, WorkoutSplitFilter>
+    >((ref) {
+      final ctrl = ref.watch(bodyTraceControllerProvider.notifier);
+      final scope = ref.watch(_workoutPrefScopeProvider);
+      return WorkoutSplitOverridesNotifier(ctrl, scope);
+    });
+
 final _workoutReadScope = Provider((ref) {
   final ctrl = ref.watch(bodyTraceControllerProvider.notifier);
   return ref.watch(
@@ -64,6 +114,26 @@ class WorkoutLogConflict extends ApiException {
 }
 
 extension WorkoutActions on BodyTraceController {
+  Map<String, WorkoutSplitFilter> _readWorkoutSplitsSync(String scope) =>
+      decodeWorkoutSplits(_prefs?.getString('$_workoutSplitPrefPrefix$scope'));
+
+  Future<void> _writeWorkoutSplits(
+    String scope,
+    Map<String, WorkoutSplitFilter> map,
+  ) async {
+    try {
+      _prefs ??= await AppPreferences.create();
+      final key = '$_workoutSplitPrefPrefix$scope';
+      if (map.isEmpty) {
+        await _prefs!.remove(key);
+      } else {
+        await _prefs!.setString(key, encodeWorkoutSplits(map));
+      }
+    } catch (_) {
+      // Local split preferences are best-effort and never block training.
+    }
+  }
+
   WorkoutExerciseCreatePayload? get pendingExerciseDraft =>
       _pendingWorkoutExercise?.draft;
   WorkoutLogUpdatePayload? pendingWorkoutDraft(

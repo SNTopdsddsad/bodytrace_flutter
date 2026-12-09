@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/sticker_hero.dart';
+import '../workouts/workout_entry_cards.dart';
 import '../workouts/workouts_screen.dart';
 import 'body_editor_sheets.dart';
 import 'body_trend_chart.dart';
@@ -462,7 +463,7 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
               const SizedBox(height: 12),
 
               // Dedicated Breathing Workout Entry Card (visible above the fold)
-              _WorkoutEntryCard(onTap: () => openWorkouts(context)),
+              BodyWorkoutEntryCard(onTap: () => openWorkouts(context)),
               const SizedBox(height: 12),
 
               // Hairline-separated History Card with tap-to-edit & undoable delete
@@ -1065,90 +1066,6 @@ class _ActionCapsule extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _WorkoutEntryCard extends StatelessWidget {
-  const _WorkoutEntryCard({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return AiryCard(
-      radius: BodyTraceTokens.miniCardRadius,
-      gradient: tokens.mealPouchGradient('lunch'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onTap();
-      },
-      child: Row(
-        children: [
-          const StickerHero(
-            assetPath: StickerAssets.workout,
-            size: 46,
-            showSparkles: false,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      '力量训练',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.sageSoft,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '训练手账',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.sage,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '记录动作组数、容量走势与周复盘',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: tokens.inkSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 20,
-            color: tokens.inkMuted,
-          ),
-        ],
       ),
     );
   }

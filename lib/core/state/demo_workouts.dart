@@ -25,6 +25,7 @@ class _DemoWorkouts {
       final id = 'demo-ex-${exercises.length}';
       createExercise(id, WorkoutExerciseCreatePayload(name, note));
     }
+    createExercise('demo-ex-5', WorkoutExerciseCreatePayload('引体向上', '自重'));
     final monday = getWeekRange(today).start;
     for (final (offset, index, weight) in [
       (-7, 0, 50.0),

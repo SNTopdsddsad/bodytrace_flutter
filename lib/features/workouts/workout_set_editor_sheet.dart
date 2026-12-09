@@ -9,6 +9,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
+import 'workout_rest_timer.dart';
 import 'workout_widgets.dart';
 
 Future<void> showWorkoutSetEditor(
@@ -102,6 +103,20 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
 
   String? get exerciseId => widget.exercise?.id ?? widget.entry?.exerciseId;
 
+  bool get _isTodaySession =>
+      widget.date == ref.read(bodyTraceControllerProvider).today;
+
+  bool _isExerciseBodyweightHint() {
+    final ex = widget.exercise;
+    if (ex == null) return false;
+    final customSplit = ref.read(workoutSplitOverridesProvider)[ex.id];
+    if (customSplit != null) {
+      return customSplit == WorkoutSplitFilter.bodyweight ||
+          isBodyweightExerciseHint(ex);
+    }
+    return isBodyweightExerciseHint(ex);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -116,8 +131,22 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
       initialSets.add(initialSets.last);
     }
     fill(initialSets);
+    final initialHint = widget.hint;
+    final preferBodyweight = initialHint != null
+        ? isPureBodyweightSets(initialHint.sets)
+        : _isExerciseBodyweightHint();
+    if (initialSets.isEmpty && preferBodyweight) {
+      rows.first.weight.text = '0';
+    }
     activeRow = rows.isEmpty ? 0 : rows.length - 1;
     note.text = draft?.note ?? entry?.note ?? '';
+    if (widget.appendNewSet && _isTodaySession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(workoutRestTimerProvider.notifier).startIfAutoOnAddSet();
+        }
+      });
+    }
   }
 
   void _attachFocus(_RowFields row) {
@@ -183,11 +212,33 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
     final current = double.tryParse(row.weight.text.trim());
     final fallback = (hint != null && hint.sets.isNotEmpty)
         ? hint.sets.first.weightKg
+        : _isExerciseBodyweightHint()
+        ? 0.0
         : 20.0;
     final base = current != null && current.isFinite ? current : fallback;
     final next = ((base + delta) * 100).round() / 100;
-    final clamped = next.clamp(0.5, 1000.0);
+    final clamped = next.clamp(0.0, 1000.0);
     row.weight.text = _formatInputKg(clamped);
+    row.weight.selection = TextSelection.collapsed(
+      offset: row.weight.text.length,
+    );
+    HapticFeedback.selectionClick();
+    changed();
+  }
+
+  void _toggleBodyweight(WorkoutPreviousHint? hint) {
+    if (busy || rows.isEmpty) return;
+    final idx = activeRow.clamp(0, rows.length - 1);
+    final row = rows[idx];
+    final current = double.tryParse(row.weight.text.trim());
+    if (current != null && current == 0) {
+      final restored = (hint != null && hint.sets.isNotEmpty && hint.sets.first.weightKg > 0)
+          ? _formatInputKg(hint.sets.first.weightKg)
+          : '';
+      row.weight.text = restored;
+    } else {
+      row.weight.text = '0';
+    }
     row.weight.selection = TextSelection.collapsed(
       offset: row.weight.text.length,
     );
@@ -257,12 +308,15 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
         .where(
           (s) =>
               s.weightKg.isFinite &&
-              s.weightKg >= 0.01 &&
+              s.weightKg >= 0 &&
               s.weightKg <= 1000 &&
               s.reps > 0 &&
               s.reps <= 200,
-        );
+        )
+        .toList();
     final m = computeWorkoutMetrics(draft);
+    final pureBodyweight = draft.isNotEmpty && isPureBodyweightSets(draft);
+    final peakReps = maxSetReps(draft);
     final remote = conflict?.current;
     final hint =
         widget.hint ??
@@ -284,6 +338,10 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
         ctrl.pendingWorkoutDraft(exerciseId!, widget.date) != null;
 
     final safeActiveRow = rows.isEmpty ? 0 : activeRow.clamp(0, rows.length - 1);
+    final activeWeight = rows.isEmpty
+        ? null
+        : double.tryParse(rows[safeActiveRow].weight.text.trim());
+    final activeIsBodyweight = activeWeight != null && activeWeight == 0;
     final exerciseTitle = widget.entry?.exerciseName ?? widget.exercise!.name;
     final modeSubtitle = widget.appendNewSet
         ? '${BizDate.displayHeader(widget.date)} · 已为你追加一组'
@@ -382,6 +440,12 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
                   child: Row(
                     children: [
                       _QuickStepPill(
+                        label: '自重',
+                        selected: activeIsBodyweight,
+                        onTap: busy ? null : () => _toggleBodyweight(hint),
+                      ),
+                      const SizedBox(width: 5),
+                      _QuickStepPill(
                         label: '-2.5kg',
                         onTap: busy ? null : () => _stepWeight(-2.5, hint),
                       ),
@@ -479,7 +543,10 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
                     enabled: !busy,
                     semanticLabel: '重量 kg',
                     hintText: '0',
-                    suffixText: 'kg',
+                    suffixText:
+                        (double.tryParse(row.weight.text.trim()) == 0)
+                        ? '自重'
+                        : 'kg',
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -554,6 +621,11 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
                     _attachFocus(next);
                     rows.add(next);
                     activeRow = rows.length - 1;
+                    if (_isTodaySession) {
+                      ref
+                          .read(workoutRestTimerProvider.notifier)
+                          .startIfAutoOnAddSet();
+                    }
                     changed();
                   },
             child: Padding(
@@ -574,11 +646,14 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
           ),
         ),
         const SizedBox(height: 10),
+        const WorkoutRestTimerInlineBar(),
+        const SizedBox(height: 10),
 
         // Borderless 4-column open-air live metrics summary strip
         Semantics(
-          label:
-              '共 ${rows.length} 组 · ${m.totalReps} 次 · 最大 ${formatKg(m.maxWeightKg)} kg · 总容量 ${formatKg(m.totalVolumeKg)} kg',
+          label: pureBodyweight
+              ? '共 ${rows.length} 组 · ${m.totalReps} 次 · 单组最高 $peakReps 次 · 自重训练'
+              : '共 ${rows.length} 组 · ${m.totalReps} 次 · 最大 ${formatKg(m.maxWeightKg)} kg · 总容量 ${formatKg(m.totalVolumeKg)} kg',
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
             decoration: BoxDecoration(
@@ -586,19 +661,30 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
-              children: [
-                _LiveMetricCell(label: '组数', value: '${m.setCount}'),
-                _LiveMetricCell(label: '总次数', value: '${m.totalReps}'),
-                _LiveMetricCell(
-                  label: '最大 kg',
-                  value: formatKg(m.maxWeightKg),
-                ),
-                _LiveMetricCell(
-                  label: '总容量 kg',
-                  value: formatKg(m.totalVolumeKg),
-                  highlight: true,
-                ),
-              ],
+              children: pureBodyweight
+                  ? [
+                      _LiveMetricCell(label: '组数', value: '${m.setCount}'),
+                      _LiveMetricCell(label: '总次数', value: '${m.totalReps}'),
+                      _LiveMetricCell(label: '单组最高', value: '$peakReps 次'),
+                      const _LiveMetricCell(
+                        label: '模式',
+                        value: '自重',
+                        highlight: true,
+                      ),
+                    ]
+                  : [
+                      _LiveMetricCell(label: '组数', value: '${m.setCount}'),
+                      _LiveMetricCell(label: '总次数', value: '${m.totalReps}'),
+                      _LiveMetricCell(
+                        label: '最大 kg',
+                        value: formatKg(m.maxWeightKg),
+                      ),
+                      _LiveMetricCell(
+                        label: '总容量 kg',
+                        value: formatKg(m.totalVolumeKg),
+                        highlight: true,
+                      ),
+                    ],
             ),
           ),
         ),
@@ -680,19 +766,36 @@ class _Editor extends ConsumerState<WorkoutSetEditorSheet> {
 }
 
 class _QuickStepPill extends StatelessWidget {
-  const _QuickStepPill({required this.label, required this.onTap});
+  const _QuickStepPill({
+    required this.label,
+    required this.onTap,
+    this.selected = false,
+  });
 
   final String label;
   final VoidCallback? onTap;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final bg = onTap == null
+        ? tokens.pillMuted
+        : selected
+        ? tokens.charcoal
+        : tokens.card;
+    final fg = onTap == null
+        ? tokens.inkMuted
+        : selected
+        ? tokens.inkOnDark
+        : tokens.inkPrimary;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: onTap == null ? tokens.pillMuted : tokens.card,
+        color: bg,
         borderRadius: BorderRadius.circular(999),
-        boxShadow: onTap == null ? null : BodyTraceTokens.activePillShadow,
+        boxShadow: onTap == null || selected
+            ? null
+            : BodyTraceTokens.activePillShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -708,7 +811,7 @@ class _QuickStepPill extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
-                color: onTap == null ? tokens.inkMuted : tokens.inkPrimary,
+                color: fg,
                 fontFeatures: AppTheme.tabularNums,
               ),
             ),

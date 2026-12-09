@@ -156,6 +156,27 @@ class WorkoutExerciseDetailScreen extends ConsumerWidget {
                           final noteText = ex.note?.trim() ?? '';
                           final shortNote =
                               noteText.isNotEmpty && noteText.length <= 18;
+                          final bodyweightOnly = isPureBodyweightHistory(
+                            detail.history,
+                          );
+                          ({int value, String date})? bestTotalReps;
+                          ({int value, String date})? bestSingleSetReps;
+                          if (bodyweightOnly) {
+                            for (final e in detail.history.reversed) {
+                              if (bestTotalReps == null ||
+                                  e.totalReps > bestTotalReps.value) {
+                                bestTotalReps = (
+                                  value: e.totalReps,
+                                  date: e.date,
+                                );
+                              }
+                              final peak = maxSetReps(e.sets);
+                              if (bestSingleSetReps == null ||
+                                  peak > bestSingleSetReps.value) {
+                                bestSingleSetReps = (value: peak, date: e.date);
+                              }
+                            }
+                          }
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -214,26 +235,55 @@ class WorkoutExerciseDetailScreen extends ConsumerWidget {
                               ),
                               const SizedBox(height: 12),
                               WorkoutStats(
-                                [
-                                  WorkoutStatItem(
-                                    label: '历史最高容量',
-                                    value: s.bestVolume == null
-                                        ? '—'
-                                        : '${formatKg(s.bestVolume!.valueKg)} kg',
-                                    change: s.bestVolume == null
-                                        ? null
-                                        : formatPeakDate(s.bestVolume!.date),
-                                  ),
-                                  WorkoutStatItem(
-                                    label: '历史最大重量',
-                                    value: s.bestMaxWeight == null
-                                        ? '—'
-                                        : '${formatKg(s.bestMaxWeight!.valueKg)} kg',
-                                    change: s.bestMaxWeight == null
-                                        ? null
-                                        : formatPeakDate(s.bestMaxWeight!.date),
-                                  ),
-                                ],
+                                bodyweightOnly
+                                    ? [
+                                        WorkoutStatItem(
+                                          label: '历史最高总次数',
+                                          value: bestTotalReps == null
+                                              ? '—'
+                                              : '${bestTotalReps.value} 次',
+                                          change: bestTotalReps == null
+                                              ? null
+                                              : formatPeakDate(
+                                                  bestTotalReps.date,
+                                                ),
+                                        ),
+                                        WorkoutStatItem(
+                                          label: '单组最多次数',
+                                          value: bestSingleSetReps == null
+                                              ? '—'
+                                              : '${bestSingleSetReps.value} 次',
+                                          change: bestSingleSetReps == null
+                                              ? null
+                                              : formatPeakDate(
+                                                  bestSingleSetReps.date,
+                                                ),
+                                        ),
+                                      ]
+                                    : [
+                                        WorkoutStatItem(
+                                          label: '历史最高容量',
+                                          value: s.bestVolume == null
+                                              ? '—'
+                                              : '${formatKg(s.bestVolume!.valueKg)} kg',
+                                          change: s.bestVolume == null
+                                              ? null
+                                              : formatPeakDate(
+                                                  s.bestVolume!.date,
+                                                ),
+                                        ),
+                                        WorkoutStatItem(
+                                          label: '历史最大重量',
+                                          value: s.bestMaxWeight == null
+                                              ? '—'
+                                              : '${formatKg(s.bestMaxWeight!.valueKg)} kg',
+                                          change: s.bestMaxWeight == null
+                                              ? null
+                                              : formatPeakDate(
+                                                  s.bestMaxWeight!.date,
+                                                ),
+                                        ),
+                                      ],
                                 align: CrossAxisAlignment.start,
                                 valueFontSize: 20,
                               ),

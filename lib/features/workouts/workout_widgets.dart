@@ -666,11 +666,24 @@ class WorkoutEntryCard extends StatelessWidget {
     final c = e.comparison;
     final tokens = context.tokens;
 
+    final isBodyweight = isPureBodyweightEntry(e);
     final String deltaLabel;
     final WorkoutTagTone deltaTone;
     if (c.isFirstRecord) {
       deltaLabel = '首次基准';
       deltaTone = WorkoutTagTone.pill;
+    } else if (isBodyweight) {
+      final rd = c.repsDelta ?? 0;
+      if (rd > 0) {
+        deltaLabel = '↑ +$rd 次';
+        deltaTone = WorkoutTagTone.sage;
+      } else if (rd < 0) {
+        deltaLabel = '$rd 次';
+        deltaTone = WorkoutTagTone.pill;
+      } else {
+        deltaLabel = '次数持平';
+        deltaTone = WorkoutTagTone.pill;
+      }
     } else {
       final vd = c.volumeDeltaKg ?? 0;
       final pct = c.volumeDeltaPct;
@@ -802,7 +815,9 @@ class WorkoutEntryCard extends StatelessWidget {
                       ),
                       child: Text.rich(
                         TextSpan(
-                          text: formatKg(s.weightKg),
+                          text: isBodyweightSet(s)
+                              ? '自重'
+                              : formatKg(s.weightKg),
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -874,24 +889,43 @@ class WorkoutEntryCard extends StatelessWidget {
                     color: tokens.inkSecondary,
                     fontFeatures: AppTheme.tabularNums,
                   ),
-                  children: [
-                    const TextSpan(text: '容量 '),
-                    TextSpan(
-                      text: '${formatKg(e.totalVolumeKg)} kg',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                    const TextSpan(text: ' · 最大 '),
-                    TextSpan(
-                      text: '${formatKg(e.maxWeightKg)} kg',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                  ],
+                  children: isBodyweight
+                      ? [
+                          const TextSpan(text: '自重 · 共 '),
+                          TextSpan(
+                            text: '${e.totalReps} 次',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                          const TextSpan(text: ' · 单组最高 '),
+                          TextSpan(
+                            text: '${maxSetReps(e.sets)} 次',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ]
+                      : [
+                          const TextSpan(text: '容量 '),
+                          TextSpan(
+                            text: '${formatKg(e.totalVolumeKg)} kg',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                          const TextSpan(text: ' · 最大 '),
+                          TextSpan(
+                            text: '${formatKg(e.maxWeightKg)} kg',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.inkPrimary,
+                            ),
+                          ),
+                        ],
                 ),
               ),
               WorkoutMicroTag(label: deltaLabel, tone: deltaTone),
