@@ -37,15 +37,23 @@ void main() {
     }
     final owner = ctrl.sessionGeneration,
         uuid = repo.newRequestId(),
-        name = 'D2 真机验收-$uuid';
+        name = 'D2 真机验收-$uuid',
+        bwUuid = repo.newRequestId(),
+        bwName = 'Step07 自重验收-$bwUuid';
     final create = WorkoutExerciseCreatePayload(name, '本轮测试'),
+        bwCreate = WorkoutExerciseCreatePayload(bwName, '自重'),
         today = BizDate.today();
     final first = BizDate.shift(getWeekRange(today).start, -28),
         second = BizDate.shift(first, 2);
     final ids = <String>{};
     WorkoutLogUpdatePayload set(double kg) =>
         WorkoutLogUpdatePayload([WorkoutSet(weightKg: kg, reps: 8)], null);
+    WorkoutLogUpdatePayload bwSet(int reps) => WorkoutLogUpdatePayload([
+      WorkoutSet(weightKg: 0, reps: reps),
+      WorkoutSet(weightKg: 0, reps: reps),
+    ], null);
     String? exerciseId;
+    String? bwExerciseId;
     try {
       final ex = await repo.createWorkoutExercise(create, uuid);
       exerciseId = ex.id;
@@ -80,19 +88,66 @@ void main() {
       expect(snapshot.exerciseName, name);
       expect(day.weekReview.entries.where((e) => ids.contains(e.id)).length, 2);
       await ctrl.updateWorkoutLog(snapshot, set(60));
+
+      // Step 07 live verification: 0 kg bodyweight create, comparison, update & detail
+      final bwEx = await repo.createWorkoutExercise(bwCreate, bwUuid);
+      bwExerciseId = bwEx.id;
+      final bwLog1 = await ctrl.createWorkoutLog(bwEx.id, first, bwSet(10));
+      ids.add(bwLog1.id);
+      expect(
+        (
+          bwLog1.totalVolumeKg,
+          bwLog1.maxWeightKg,
+          bwLog1.totalReps,
+          bwLog1.comparison.isFirstRecord,
+          bwLog1.comparison.isVolumePr,
+          bwLog1.comparison.isMaxWeightPr,
+        ),
+        (0.0, 0.0, 20, true, false, false),
+      );
+      final bwLog2 = await ctrl.createWorkoutLog(bwEx.id, second, bwSet(12));
+      ids.add(bwLog2.id);
+      expect(
+        (
+          bwLog2.totalVolumeKg,
+          bwLog2.maxWeightKg,
+          bwLog2.totalReps,
+          bwLog2.comparison.volumeDeltaPct,
+          bwLog2.comparison.repsDelta,
+          bwLog2.comparison.isVolumePr,
+          bwLog2.comparison.isMaxWeightPr,
+        ),
+        (0.0, 0.0, 24, null, 4, false, false),
+      );
+      final bwUpdated = await ctrl.updateWorkoutLog(bwLog2, bwSet(15));
+      expect(bwUpdated.version, bwLog2.version + 1);
+      expect((bwUpdated.totalReps, bwUpdated.comparison.repsDelta), (30, 10));
+      final bwDetail = await ctrl.loadWorkoutDetail(bwEx.id);
+      expect(bwDetail.history.length, 2);
+      expect(isPureBodyweightHistory(bwDetail.history), isTrue);
     } finally {
       if (ctrl.sessionGeneration != owner) fail('验收期间会话已切换，需核对本轮唯一动作 $name。');
+      final testNames = {name, bwName};
       final owned = (await repo.getWorkoutExercises())
-          .where((e) => e.id == exerciseId || e.name == name)
+          .where(
+            (e) =>
+                e.id == exerciseId ||
+                e.id == bwExerciseId ||
+                testNames.contains(e.name),
+          )
           .toList();
-      final ownExerciseIds = {?exerciseId, ...owned.map((e) => e.id)};
+      final ownExerciseIds = {
+        ?exerciseId,
+        ?bwExerciseId,
+        ...owned.map((e) => e.id),
+      };
       for (final d in [first, second]) {
         final dash = await ctrl.loadWorkoutDashboard(d, first);
         for (final entry in dash.dayLogs.where(
           (e) =>
               ids.contains(e.id) ||
               ownExerciseIds.contains(e.exerciseId) ||
-              e.exerciseName == name,
+              testNames.contains(e.exerciseName),
         )) {
           await ctrl.deleteWorkoutLog(entry);
         }
@@ -101,19 +156,24 @@ void main() {
         await ctrl.deleteWorkoutExercise(e.id);
       }
       expect(
-        (await repo.getWorkoutExercises()).where((e) => e.name == name),
+        (await repo.getWorkoutExercises()).where(
+          (e) => testNames.contains(e.name),
+        ),
         isEmpty,
       );
       for (final d in [first, second]) {
         expect(
-          (await ctrl.loadWorkoutDashboard(
-            d,
-            first,
-          )).dayLogs.where((e) => ids.contains(e.id) || e.exerciseName == name),
+          (await ctrl.loadWorkoutDashboard(d, first)).dayLogs.where(
+            (e) => ids.contains(e.id) || testNames.contains(e.exerciseName),
+          ),
           isEmpty,
         );
       }
     }
-    binding.reportData = {'liveWorkouts': true, 'cleanupVerified': true};
+    binding.reportData = {
+      'liveWorkouts': true,
+      'liveBodyweightZeroKg': true,
+      'cleanupVerified': true,
+    };
   });
 }
