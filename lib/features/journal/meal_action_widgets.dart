@@ -5,6 +5,7 @@ import '../../core/config/app_config.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 
 /// Shared bottom sheet to edit a meal entry's grams with proportional snapshot
 /// scaling (used by both Screen 01 long-press menu and Screen 04 detail view).
@@ -638,7 +639,6 @@ Future<bool> showClearMealConfirmDialog({
   required String today,
   required MealGroup group,
 }) async {
-  final tokens = context.tokens;
   final datePrefix = date == today ? '今日' : BizDate.displayMonthDay(date);
   final entryCount = group.entries.length;
   final photoCount = group.photos.length;
@@ -649,83 +649,12 @@ Future<bool> showClearMealConfirmDialog({
     (false, false) => '当前餐次已为空，确认后不会删除任何记录。',
   };
 
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => Dialog(
-      backgroundColor: tokens.card,
-      elevation: 0,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BodyTraceTokens.cardRadius),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '清空$datePrefix${group.label}？',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: tokens.inkPrimary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              summaryLine,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.5,
-                color: tokens.inkSecondary,
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  style: TextButton.styleFrom(
-                    backgroundColor: tokens.pill,
-                    foregroundColor: tokens.inkPrimary,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text(
-                    '取消',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  style: TextButton.styleFrom(
-                    backgroundColor: tokens.coralSoft,
-                    foregroundColor: tokens.coral,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text(
-                    '确认清空',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    ),
+  return showBodyTraceConfirmSheet(
+    context,
+    title: '清空$datePrefix${group.label}？',
+    description: summaryLine,
+    confirmLabel: '确认清空',
   );
-  return confirmed == true;
 }
 
 /// Floating charcoal undo pill displayed cleanly above the FloatingDock during

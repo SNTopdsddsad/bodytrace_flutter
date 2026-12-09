@@ -23,10 +23,13 @@ class _FakeMeasurementApi extends BodyTraceApiClient {
 
   bool failGetMeasurements = false;
   bool failRange90Once = false;
+  bool failNextCreateTimeout = false;
+  bool failNextCreateBadRequest = false;
   bool failNextPatchConflict = false;
   Set<String> failDeleteIds = {};
   Completer<void>? holdDelete;
   final List<String> deletedIds = [];
+  final List<String> createRequestIds = [];
   int rangeRequests = 0;
 
   Map<String, dynamic> _buildDashboardJson(String range) {
@@ -147,6 +150,16 @@ class _FakeMeasurementApi extends BodyTraceApiClient {
   }) async {
     if (path == '/api/v1/measurements') {
       final body = data! as Map<String, dynamic>;
+      final reqId = body['requestId'] as String;
+      createRequestIds.add(reqId);
+      if (failNextCreateTimeout) {
+        failNextCreateTimeout = false;
+        throw const ApiException(statusCode: 503, message: '网络超时，结果未确认');
+      }
+      if (failNextCreateBadRequest) {
+        failNextCreateBadRequest = false;
+        throw const ApiException(statusCode: 400, message: '参数校验未通过');
+      }
       final m = Map<String, dynamic>.from(
         body['measurement'] as Map<String, dynamic>,
       );
@@ -480,5 +493,86 @@ void main() {
     expect(ctrl.state.profile.targetWeightKg, 72.5);
     expect(ctrl.state.measurements!.targetWeightKg, 72.5);
     expect(ctrl.state.measurements!.entries, isEmpty);
+  });
+
+  test('setMeasurementRange 支持 all 拉取 90 天前的全部历史记录', () async {
+    final today = BizDate.today();
+    final api = _FakeMeasurementApi(today: today)
+      ..serverEntries.addAll([
+        {'id': 'w-now', 'kind': 'weight', 'date': today, 'value': '70.20', 'version': 1},
+        {
+          'id': 'w-60',
+          'kind': 'weight',
+          'date': BizDate.shift(today, -60),
+          'value': '72.00',
+          'version': 1,
+        },
+        {
+          'id': 'w-180',
+          'kind': 'weight',
+          'date': BizDate.shift(today, -180),
+          'value': '76.50',
+          'version': 1,
+        },
+      ]);
+    final ctrl = await _bootLiveController(api);
+    addTearDown(ctrl.dispose);
+
+    expect(ctrl.state.measurements!.entries.map((e) => e.id), ['w-now']);
+    await ctrl.setMeasurementRange('90');
+    expect(ctrl.state.measurements!.entries.map((e) => e.id), ['w-now', 'w-60']);
+
+    await ctrl.setMeasurementRange('all');
+    expect(ctrl.state.measurementRange, 'all');
+    expect(
+      ctrl.state.measurements!.entries.map((e) => e.id),
+      ['w-now', 'w-60', 'w-180'],
+    );
+  });
+
+  test('recordMeasurement 超时或 5xx 重试同一载荷时自动复用 requestId 幂等重放', () async {
+    final today = BizDate.today();
+    final api = _FakeMeasurementApi(today: today);
+    final ctrl = await _bootLiveController(api);
+    addTearDown(ctrl.dispose);
+
+    final payload = MeasurementWritePayload.weight(date: today, kg: 68.50);
+    api.failNextCreateTimeout = true;
+    await expectLater(
+      ctrl.recordMeasurement(payload),
+      throwsA(isA<ApiException>()),
+    );
+    expect(api.createRequestIds, hasLength(1));
+
+    // Retry with identical payload -> reuses the exact same UUID requestId.
+    final saved = await ctrl.recordMeasurement(payload);
+    expect(saved.value, '68.50');
+    expect(api.createRequestIds, hasLength(2));
+    expect(api.createRequestIds[1], api.createRequestIds[0]);
+
+    // Subsequent distinct measurement generates a fresh UUID requestId.
+    await ctrl.recordMeasurement(
+      MeasurementWritePayload.weight(
+        date: BizDate.shift(today, -1),
+        kg: 68.80,
+      ),
+    );
+    expect(api.createRequestIds, hasLength(3));
+    expect(api.createRequestIds[2], isNot(api.createRequestIds[0]));
+
+    // Deterministic 4xx validation error clears pending requestId so retry mints a new one.
+    final badThenFixedPayload = MeasurementWritePayload.weight(
+      date: BizDate.shift(today, -2),
+      kg: 69.10,
+    );
+    api.failNextCreateBadRequest = true;
+    await expectLater(
+      ctrl.recordMeasurement(badThenFixedPayload),
+      throwsA(isA<ApiException>()),
+    );
+    expect(api.createRequestIds, hasLength(4));
+    await ctrl.recordMeasurement(badThenFixedPayload);
+    expect(api.createRequestIds, hasLength(5));
+    expect(api.createRequestIds[4], isNot(api.createRequestIds[3]));
   });
 }

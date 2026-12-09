@@ -62,11 +62,23 @@ class BodyTrendChart extends StatelessWidget {
   static const double _padTop = 14;
   static const double _padBottom = 22;
 
-  int get _windowDays => switch (range) {
-    '7' => 7,
-    '90' => 90,
-    _ => 30,
-  };
+  int _resolveWindowDays(List<MeasurementEntry> filtered) {
+    if (range == 'all') {
+      if (filtered.isEmpty) return 30;
+      var earliest = filtered.first.date;
+      for (final e in filtered) {
+        if (e.date.compareTo(earliest) < 0) earliest = e.date;
+      }
+      final span =
+          BizDate.parse(today).difference(BizDate.parse(earliest)).inDays + 1;
+      return span.clamp(7, 3650);
+    }
+    return switch (range) {
+      '7' => 7,
+      '90' => 90,
+      _ => 30,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +94,7 @@ class BodyTrendChart extends StatelessWidget {
               .toList()
         : entries;
 
-    final days = _windowDays;
+    final days = _resolveWindowDays(filtered);
     final dates = [
       for (var i = -(days - 1); i <= 0; i++) BizDate.shift(today, i),
     ];
@@ -164,6 +176,7 @@ class BodyTrendChart extends StatelessWidget {
         if (activeDates.isEmpty)
           _EmptyChartState(
             kind: kind,
+            range: range,
             days: days,
             accentColor: accentColor,
             accentSoftColor: accentSoftColor,
@@ -287,7 +300,12 @@ class _RangeCapsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    const options = [('7', '7天'), ('30', '30天'), ('90', '90天')];
+    const options = [
+      ('7', '7天'),
+      ('30', '30天'),
+      ('90', '90天'),
+      ('all', '全部'),
+    ];
 
     return Container(
       padding: const EdgeInsets.all(2.5),
@@ -381,7 +399,7 @@ class _MiniPillOption extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 9.5, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4),
           decoration: BoxDecoration(
             color: active ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
@@ -434,6 +452,7 @@ class _LegendItem extends StatelessWidget {
 class _EmptyChartState extends StatelessWidget {
   const _EmptyChartState({
     required this.kind,
+    required this.range,
     required this.days,
     required this.accentColor,
     required this.accentSoftColor,
@@ -441,6 +460,7 @@ class _EmptyChartState extends StatelessWidget {
   });
 
   final MeasurementKind kind;
+  final String range;
   final int days;
   final Color accentColor;
   final Color accentSoftColor;
@@ -449,6 +469,9 @@ class _EmptyChartState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final emptyCopy = range == 'all'
+        ? '还没有${kind.label}记录'
+        : '近 $days 天还没有${kind.label}记录';
     return SizedBox(
       height: 128,
       child: Center(
@@ -456,7 +479,7 @@ class _EmptyChartState extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              '近 $days 天还没有${kind.label}记录',
+              emptyCopy,
               style: TextStyle(fontSize: 12.5, color: tokens.inkMuted),
             ),
             const SizedBox(height: 10),
@@ -788,17 +811,25 @@ class _GapAwareBodyChartPainter extends CustomPainter {
       }
 
       final haloPaint = Paint()..color = cardColor;
+      final denseMode = dates.length > 90;
       for (var i = 0; i < series.length; i++) {
         final v = series[i];
         if (v == null) continue;
         final pt = Offset(xAt(i), yAt(v));
         final isSelected = i == selIndex;
+        final prevNull = i == 0 || series[i - 1] == null;
+        final nextNull = i == series.length - 1 || series[i + 1] == null;
+        final isEndpointOrIsolated = prevNull || nextNull;
         if (isSelected && primary) {
           canvas.drawCircle(
             pt,
             7.5,
             Paint()..color = color.withValues(alpha: 0.18),
           );
+        }
+        if (denseMode && !isSelected && !isEndpointOrIsolated) {
+          canvas.drawCircle(pt, 2.0, Paint()..color = color);
+          continue;
         }
         canvas.drawCircle(pt, isSelected ? 5.2 : 4.3, haloPaint);
         canvas.drawCircle(
@@ -858,13 +889,18 @@ class _GapAwareBodyChartPainter extends CustomPainter {
     }
 
     // Date ticks (start, mid, today)
+    final crossesYear =
+        BizDate.parse(dates.first).year != BizDate.parse(dates.last).year;
     final tickIndices = [0, dates.length ~/ 2, dates.length - 1];
     for (var t = 0; t < tickIndices.length; t++) {
       final idx = tickIndices[t];
       final dt = BizDate.parse(dates[idx]);
+      final tickText = crossesYear
+          ? '${dt.year % 100}/${dt.month}/${dt.day}'
+          : '${dt.month}/${dt.day}';
       final tp = TextPainter(
         text: TextSpan(
-          text: '${dt.month}/${dt.day}',
+          text: tickText,
           style: TextStyle(
             fontSize: 10,
             color: labelColor,

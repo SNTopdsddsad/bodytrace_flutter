@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/domain/supplement_helper.dart';
 import '../../core/models/supplement_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
@@ -143,49 +142,13 @@ class _EditorState extends ConsumerState<SupplementEditorSheet> {
     if (saving || ctrl.sessionGeneration != session) return;
     final item = widget.item;
     if (remove) {
-      final tokens = context.tokens;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          backgroundColor: tokens.card,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          title: Text(
-            '删除补剂？',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: tokens.inkPrimary,
-            ),
-          ),
-          content: Text(
-            '将从个人清单移除，已记录的服用日志和当时的剂量会保留。',
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.5,
-              color: tokens.inkSecondary,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              style: TextButton.styleFrom(foregroundColor: tokens.inkSecondary),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(c, true),
-              style: TextButton.styleFrom(foregroundColor: tokens.coral),
-              child: const Text(
-                '确认删除',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
+      final ok = await showBodyTraceConfirmSheet(
+        context,
+        title: '删除补剂？',
+        description: '将从个人清单移除，已记录的服用日志和当时的剂量会保留。',
+        confirmLabel: '确认删除',
       );
-      if (ok != true || !mounted || ctrl.sessionGeneration != session) return;
+      if (!ok || !mounted || ctrl.sessionGeneration != session) return;
     }
     setState(() {
       saving = true;
@@ -237,11 +200,7 @@ class _EditorState extends ConsumerState<SupplementEditorSheet> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          error = e is FormatException
-              ? e.message
-              : e is ApiException
-              ? e.message
-              : '保存失败，请重试。';
+          error = formatUserError(e, fallback: '保存失败，请重试。');
         });
       }
     } finally {

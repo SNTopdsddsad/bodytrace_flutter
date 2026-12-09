@@ -31,9 +31,25 @@ void main() {
           body: Consumer(
             builder: (context, ref, child) {
               final state = ref.watch(bodyTraceControllerProvider);
-              return MealPhotoCard(
-                date: state.selectedDate,
-                group: state.summary!.byMeal.single,
+              final group = state.summary!.byMeal.single;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      MealPhotoHeroSlot(group: group),
+                      const SizedBox(width: 12),
+                      MealPhotoCapturePill(
+                        date: state.selectedDate,
+                        group: group,
+                      ),
+                    ],
+                  ),
+                  MealPendingPhotosNotice(
+                    date: state.selectedDate,
+                    group: group,
+                  ),
+                ],
               );
             },
           ),

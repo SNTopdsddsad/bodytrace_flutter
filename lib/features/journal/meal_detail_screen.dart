@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/meal_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -82,12 +81,6 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
     _entry = widget.initialEntry;
   }
 
-  String _errorMessage(Object error, String fallback) {
-    if (error is ApiException) return error.message;
-    if (error is FormatException) return error.message;
-    return fallback;
-  }
-
   Future<void> _editGrams() async {
     if (_saving) return;
     final next = await showMealGramsEditorSheet(context, _entry);
@@ -102,8 +95,11 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
       setState(() => _entry = updated);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_errorMessage(error, '份量更新失败，请稍后重试。'))),
+      showBodyTraceToast(
+        context,
+        formatUserError(error, fallback: '份量更新失败，请稍后重试。'),
+        isError: true,
+        aboveDock: false,
       );
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -120,19 +116,23 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
       if (!mounted) return;
       HapticFeedback.lightImpact();
       setState(() => _entry = moved);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已移至${target.label}')));
+      showBodyTraceToast(context, '已移至${target.label}', aboveDock: false);
     } on MealMovePartialException catch (error) {
       if (!mounted) return;
       setState(() => _entry = error.createdEntry);
-      ScaffoldMessenger.of(
+      showBodyTraceToast(
         context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+        error.message,
+        isError: true,
+        aboveDock: false,
+      );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_errorMessage(error, '移动餐次失败，请稍后重试。'))),
+      showBodyTraceToast(
+        context,
+        formatUserError(error, fallback: '移动餐次失败，请稍后重试。'),
+        isError: true,
+        aboveDock: false,
       );
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -285,8 +285,11 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_errorMessage(error, '删除记录失败，请稍后重试。'))),
+      showBodyTraceToast(
+        context,
+        formatUserError(error, fallback: '删除记录失败，请稍后重试。'),
+        isError: true,
+        aboveDock: false,
       );
     }
   }
@@ -338,16 +341,32 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
                   // Top bar
                   Row(
                     children: [
-                      IconButton(
-                        onPressed: _saving
-                            ? null
-                            : () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          Icons.arrow_back_ios_new_rounded,
-                          size: 18,
-                          color: tokens.inkPrimary,
+                      Semantics(
+                        button: true,
+                        enabled: !_saving,
+                        label: '返回',
+                        child: Tooltip(
+                          message: '返回',
+                          child: Material(
+                            color: tokens.card.withValues(alpha: 0.84),
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _saving
+                                  ? null
+                                  : () => Navigator.of(context).pop(),
+                              child: SizedBox(
+                                width: 36,
+                                height: 36,
+                                child: Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 22,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        tooltip: '返回',
                       ),
                     const Spacer(),
                     InkWell(

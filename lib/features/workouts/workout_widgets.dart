@@ -7,18 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/domain/workout_helper.dart';
 import '../../core/models/workout_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 
-String workoutError(Object error) => switch (error) {
-  ApiException e => e.message,
-  FormatException e => e.message,
-  _ => '训练数据加载或保存失败，请重试。',
-};
+String workoutError(Object error) =>
+    formatUserError(error, fallback: '训练数据加载或保存失败，请重试。');
 
 /// Floating stadium charcoal / coral feedback banner consistent with BodyScreen.
 void showWorkoutFeedback(
@@ -26,28 +22,12 @@ void showWorkoutFeedback(
   String message, {
   bool isError = false,
 }) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  final tokens = context.tokens;
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-        backgroundColor: isError ? tokens.coral : tokens.charcoal,
-        shape: const StadiumBorder(),
-        duration: const Duration(seconds: 3),
-        content: Text(
-          message,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: tokens.inkOnDark,
-          ),
-        ),
-      ),
-    );
+  showBodyTraceToast(
+    context,
+    message,
+    isError: isError,
+    aboveDock: false,
+  );
 }
 
 /// Remove only this route when its owner's session (or log generation) ends.
@@ -99,52 +79,12 @@ Future<bool> confirmWorkout(
   String title,
   String message,
   String action,
-) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (c) {
-        final tokens = c.tokens;
-        return AlertDialog(
-          backgroundColor: tokens.card,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(BodyTraceTokens.cardRadius),
-          ),
-          title: Text(
-            title,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-              color: tokens.inkPrimary,
-            ),
-          ),
-          content: Text(
-            message,
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.55,
-              color: tokens.inkSecondary,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              style: TextButton.styleFrom(foregroundColor: tokens.inkSecondary),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(c, true),
-              style: TextButton.styleFrom(foregroundColor: tokens.coral),
-              child: Text(
-                action,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        );
-      },
-    ) ??
-    false;
+) => showBodyTraceConfirmSheet(
+  context,
+  title: title,
+  description: message,
+  confirmLabel: action,
+);
 
 /// Circular translucent white back button matching v2 Sticker Journal.
 class WorkoutBackButton extends StatelessWidget {

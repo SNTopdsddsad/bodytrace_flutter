@@ -12,6 +12,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/debug_log_sheet.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 
@@ -70,8 +71,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       await ref.read(bodyTraceControllerProvider.notifier).sendPhoneOtp(phone);
       if (!mounted) return;
       _startCooldown(60);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('验证码已发送，请查收短信。')),
+      showBodyTraceToast(
+        context,
+        '验证码已发送，请查收短信。',
+        aboveDock: false,
       );
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -81,7 +84,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(() => _localError = error.message);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _localError = error.toString());
+      setState(
+        () => _localError = formatUserError(
+          error,
+          fallback: '验证码发送失败，请稍后重试。',
+        ),
+      );
     } finally {
       if (mounted) setState(() => _sendingOtp = false);
     }
@@ -126,7 +134,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } on ApiException catch (error) {
       if (mounted) setState(() => _localError = error.message);
     } catch (error) {
-      if (mounted) setState(() => _localError = error.toString());
+      if (mounted) {
+        setState(
+          () => _localError = formatUserError(
+            error,
+            fallback: '登录失败，请检查网络或服务端配置。',
+          ),
+        );
+      }
     }
   }
 
@@ -140,7 +155,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } on ApiException catch (error) {
       if (mounted) setState(() => _localError = error.message);
     } catch (error) {
-      if (mounted) setState(() => _localError = error.toString());
+      if (mounted) {
+        setState(
+          () => _localError = formatUserError(
+            error,
+            fallback: '连接失败，请检查网络后重试。',
+          ),
+        );
+      }
     }
   }
 
@@ -150,7 +172,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       await _syncServerUrl();
       if (mounted) setState(() => _localError = null);
     } catch (error) {
-      if (mounted) setState(() => _localError = error.toString());
+      if (mounted) {
+        setState(
+          () => _localError = formatUserError(
+            error,
+            fallback: '恢复默认服务端失败，请重试。',
+          ),
+        );
+      }
     }
   }
 

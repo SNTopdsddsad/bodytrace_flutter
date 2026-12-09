@@ -4,11 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/measurement_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../workouts/workout_entry_cards.dart';
 import '../workouts/workouts_screen.dart';
@@ -66,27 +66,7 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
 
   void _showFloatingFeedback(String message, {bool isError = false}) {
     if (!mounted) return;
-    final tokens = context.tokens;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final dockOffset =
-        (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(20, 0, 20, dockOffset),
-          backgroundColor: isError ? tokens.coral : tokens.charcoal,
-          shape: const StadiumBorder(),
-          duration: const Duration(seconds: 3),
-          content: Text(
-            message,
-            style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
-          ),
-        ),
-      );
+    showBodyTraceToast(context, message, isError: isError);
   }
 
   Future<void> _openCreateSheet({
@@ -97,6 +77,7 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
     if (state.measurementWriteBusy) return;
     final kind = widget.selectedKind;
     final latest = state.measurements?.latestFor(kind);
+    final beforeNoticeId = state.measurementNotice?.id;
 
     final payload = await showMeasurementEditorSheet(
       context: context,
@@ -105,70 +86,53 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
       referenceLatest: latest,
       initialDate: initialDate,
       initialBpPeriod: initialBpPeriod,
+      onSubmit: (submitted, requestId) async {
+        await ref
+            .read(bodyTraceControllerProvider.notifier)
+            .recordMeasurement(submitted, requestId: requestId);
+      },
     );
     if (payload == null || !mounted) return;
     HapticFeedback.lightImpact();
-    final beforeNoticeId = ref
+    setState(() => _selectedChartDate = payload.date);
+    final afterNoticeId = ref
         .read(bodyTraceControllerProvider)
         .measurementNotice
         ?.id;
-    try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .recordMeasurement(payload);
-      if (!mounted) return;
-      setState(() => _selectedChartDate = payload.date);
-      final afterNoticeId = ref
-          .read(bodyTraceControllerProvider)
-          .measurementNotice
-          ?.id;
-      if (afterNoticeId == beforeNoticeId) {
-        _showFloatingFeedback(
-          '已保存 ${BizDate.displayMonthDay(payload.date)} 的${kind.label}记录',
-        );
-      }
-    } catch (error) {
-      if (!mounted) return;
-      final message = error is ApiException ? error.message : '保存失败：$error';
-      _showFloatingFeedback(message, isError: true);
+    if (afterNoticeId == beforeNoticeId) {
+      _showFloatingFeedback(
+        '已保存 ${BizDate.displayMonthDay(payload.date)} 的${kind.label}记录',
+      );
     }
   }
 
   Future<void> _openEditSheet(MeasurementEntry entry) async {
     final state = ref.read(bodyTraceControllerProvider);
     if (state.measurementWriteBusy) return;
+    final beforeNoticeId = state.measurementNotice?.id;
 
     final payload = await showMeasurementEditorSheet(
       context: context,
       kind: entry.kind,
       today: state.today,
       existing: entry,
+      onSubmit: (submitted, _) async {
+        await ref
+            .read(bodyTraceControllerProvider.notifier)
+            .updateMeasurement(existing: entry, payload: submitted);
+      },
     );
     if (payload == null || !mounted) return;
     HapticFeedback.lightImpact();
-    final beforeNoticeId = ref
+    setState(() => _selectedChartDate = payload.date);
+    final afterNoticeId = ref
         .read(bodyTraceControllerProvider)
         .measurementNotice
         ?.id;
-    try {
-      await ref
-          .read(bodyTraceControllerProvider.notifier)
-          .updateMeasurement(existing: entry, payload: payload);
-      if (!mounted) return;
-      setState(() => _selectedChartDate = payload.date);
-      final afterNoticeId = ref
-          .read(bodyTraceControllerProvider)
-          .measurementNotice
-          ?.id;
-      if (afterNoticeId == beforeNoticeId) {
-        _showFloatingFeedback(
-          '已更新 ${BizDate.displayMonthDay(payload.date)} 的${entry.kind.label}记录',
-        );
-      }
-    } catch (error) {
-      if (!mounted) return;
-      final message = error is ApiException ? error.message : '更新失败：$error';
-      _showFloatingFeedback(message, isError: true);
+    if (afterNoticeId == beforeNoticeId) {
+      _showFloatingFeedback(
+        '已更新 ${BizDate.displayMonthDay(payload.date)} 的${entry.kind.label}记录',
+      );
     }
   }
 
@@ -201,8 +165,10 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
       _showFloatingFeedback(msg);
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '保存目标失败：$error';
-      _showFloatingFeedback(message, isError: true);
+      _showFloatingFeedback(
+        formatUserError(error, fallback: '保存目标体重失败，请稍后重试。'),
+        isError: true,
+      );
     }
   }
 
@@ -214,8 +180,10 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
           .setMeasurementRange(range);
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '切换时间范围失败，请重试。';
-      _showFloatingFeedback(message, isError: true);
+      _showFloatingFeedback(
+        formatUserError(error, fallback: '切换时间范围失败，请重试。'),
+        isError: true,
+      );
     }
   }
 
@@ -273,11 +241,11 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
           onRefresh: () =>
               ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               BodyTraceTokens.pagePaddingH,
               12,
               BodyTraceTokens.pagePaddingH,
-              118,
+              110 + bottomInset,
             ),
             children: [
               // Clean single-CTA header: zero subtitle clutter or mismatched buttons.
@@ -503,20 +471,45 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
                       ],
                     ),
                     const SizedBox(height: 6),
-                    if (kindEntries.isEmpty)
+                    if (kindEntries.isEmpty) ...[
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 18),
                         child: Center(
                           child: Text(
-                            '还没有${kind.label}记录，点上方「+ 记一笔」开始。',
+                            state.measurementRange == 'all'
+                                ? '还没有${kind.label}记录，点上方「+ 记一笔」开始。'
+                                : '当前周期内暂无${kind.label}记录。',
                             style: TextStyle(
                               fontSize: 12.5,
                               color: tokens.inkMuted,
                             ),
                           ),
                         ),
-                      )
-                    else ...[
+                      ),
+                      if (state.measurementRange != 'all') ...[
+                        const Divider(),
+                        TextButton(
+                          onPressed: state.measurementRangeBusy
+                              ? null
+                              : () {
+                                  setState(() => _showAllHistory = true);
+                                  _changeRange('all');
+                                },
+                          style: TextButton.styleFrom(
+                            foregroundColor: tokens.inkSecondary,
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            minimumSize: const Size(0, 36),
+                          ),
+                          child: const Text(
+                            '查看全部历史',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ] else ...[
                       for (var i = 0; i < visibleHistory.length; i++) ...[
                         if (i > 0) const Divider(),
                         _MeasurementRow(
@@ -526,26 +519,63 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
                           onDelete: () => _stageDelete(visibleHistory[i]),
                         ),
                       ],
-                      if (kindEntries.length > 5) ...[
+                      if (kindEntries.length > 5 ||
+                          state.measurementRange != 'all') ...[
                         const Divider(),
-                        TextButton(
-                          onPressed: () => setState(
-                            () => _showAllHistory = !_showAllHistory,
-                          ),
-                          style: TextButton.styleFrom(
-                            foregroundColor: tokens.inkSecondary,
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            minimumSize: const Size(0, 36),
-                          ),
-                          child: Text(
-                            _showAllHistory
-                                ? '收起记录'
-                                : '展开全部 ${kindEntries.length} 笔记录',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
+                        Row(
+                          children: [
+                            if (kindEntries.length > 5)
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: () => setState(
+                                    () => _showAllHistory = !_showAllHistory,
+                                  ),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: tokens.inkSecondary,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    minimumSize: const Size(0, 36),
+                                  ),
+                                  child: Text(
+                                    _showAllHistory
+                                        ? '收起记录'
+                                        : '展开全部 ${kindEntries.length} 笔记录',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (state.measurementRange != 'all')
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: state.measurementRangeBusy
+                                      ? null
+                                      : () {
+                                          setState(
+                                            () => _showAllHistory = true,
+                                          );
+                                          _changeRange('all');
+                                        },
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: tokens.inkSecondary,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                    minimumSize: const Size(0, 36),
+                                  ),
+                                  child: const Text(
+                                    '查看全部历史',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ],
@@ -677,8 +707,9 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
       final avgStr = nums.isEmpty
           ? '--'
           : '${(nums.reduce((a, b) => a + b) / nums.length).toStringAsFixed(1)}%';
+      final rangeLabel = range == 'all' ? '全部' : '$range天';
       return Text(
-        '$range天均值 $avgStr  ·  共 ${entries.length} 笔',
+        '$rangeLabel均值 $avgStr  ·  共 ${entries.length} 笔',
         style: TextStyle(
           fontSize: 11.5,
           color: tokens.inkMuted,

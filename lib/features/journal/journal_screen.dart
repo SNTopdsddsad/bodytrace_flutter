@@ -8,7 +8,6 @@ import '../../core/config/app_config.dart';
 import '../../core/domain/meal_reuse_helper.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/models/profile_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -57,26 +56,7 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
 
   void _showFloatingFeedback(String message, {bool isError = false}) {
     if (!mounted) return;
-    final tokens = context.tokens;
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final dockOffset = (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(20, 0, 20, dockOffset),
-          backgroundColor: isError ? tokens.coral : tokens.charcoal,
-          shape: const StadiumBorder(),
-          duration: const Duration(seconds: 3),
-          content: Text(
-            message,
-            style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
-          ),
-        ),
-      );
+    showBodyTraceToast(context, message, isError: isError);
   }
 
   void _deleteEntry(MealEntry entry) {
@@ -99,8 +79,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '更新份量失败，请稍后重试。';
-      _showFloatingFeedback(message, isError: true);
+      _showFloatingFeedback(
+        formatUserError(error, fallback: '更新份量失败，请稍后重试。'),
+        isError: true,
+      );
     }
   }
 
@@ -224,8 +206,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       group = await controller.prepareMealForClear(mealType);
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '无法读取餐次信息，请稍后重试。';
-      _showFloatingFeedback(message, isError: true);
+      _showFloatingFeedback(
+        formatUserError(error, fallback: '无法读取餐次信息，请稍后重试。'),
+        isError: true,
+      );
       return;
     } finally {
       _preparingClear = false;
@@ -275,8 +259,10 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       _showFloatingFeedback(conflict.message, isError: true);
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '清空失败，请稍后重试。';
-      _showFloatingFeedback(message, isError: true);
+      _showFloatingFeedback(
+        formatUserError(error, fallback: '清空失败，请稍后重试。'),
+        isError: true,
+      );
     }
   }
 
@@ -957,7 +943,7 @@ class _IntakeProgressCard extends StatelessWidget {
     final remainingText = NutritionMath.formatNumber(remainingCal.abs());
     final isOver = hasCalGoal && remainingCal < 0 && remainingText != '0';
     final isHit = hasCalGoal && remainingText == '0';
-    final accent = isOver ? tokens.coral : tokens.sage;
+    final accent = isOver ? tokens.calorieOver : tokens.calorieInRange;
 
     return AiryCard(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
@@ -1063,8 +1049,8 @@ class _IntakeProgressCard extends StatelessWidget {
                   value: summary.totals.carbs,
                   goal: goalCarbs,
                   color: summary.totals.carbs > goalCarbs && goalCarbs > 0
-                      ? tokens.coral
-                      : tokens.honey,
+                      ? tokens.calorieOver
+                      : tokens.macroCarbs,
                 ),
               ),
               const SizedBox(width: 12),
@@ -1073,7 +1059,7 @@ class _IntakeProgressCard extends StatelessWidget {
                   label: '蛋白质',
                   value: summary.totals.protein,
                   goal: goalProtein,
-                  color: tokens.sage,
+                  color: tokens.macroProtein,
                 ),
               ),
               const SizedBox(width: 12),
@@ -1083,8 +1069,8 @@ class _IntakeProgressCard extends StatelessWidget {
                   value: summary.totals.fat,
                   goal: goalFat,
                   color: summary.totals.fat > goalFat && goalFat > 0
-                      ? tokens.coral
-                      : tokens.peach,
+                      ? tokens.calorieOver
+                      : tokens.macroFat,
                 ),
               ),
             ],

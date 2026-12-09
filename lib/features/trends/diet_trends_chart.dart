@@ -105,26 +105,45 @@ class DietTrendsChart extends StatelessWidget {
               children: [
                 if (showBars) ...[
                   _LegendChip(
-                    color: tokens.sage,
-                    label: '达标热量',
+                    color: mode == TrendChartMode.combined
+                        ? tokens.calorieInRange.withValues(alpha: 0.42)
+                        : tokens.calorieInRange,
+                    label: '达标区间',
                     isLine: false,
                   ),
                   _LegendChip(
-                    color: tokens.peach,
+                    color: Color.lerp(tokens.pillMuted, tokens.inkMuted, 0.45)!,
+                    label: '偏低/未满',
+                    isLine: false,
+                  ),
+                  _LegendChip(
+                    color: tokens.calorieOver,
                     label: '超出目标',
                     isLine: false,
                   ),
                 ],
                 if (showProtein && !showAllMacros)
                   _LegendChip(
-                    color: tokens.blue,
+                    color: tokens.macroProtein,
                     label: '蛋白质 (g)',
                     isLine: true,
                   ),
                 if (showAllMacros) ...[
-                  _LegendChip(color: tokens.sage, label: '碳水', isLine: true),
-                  _LegendChip(color: tokens.blue, label: '蛋白质', isLine: true),
-                  _LegendChip(color: tokens.peach, label: '脂肪', isLine: true),
+                  _LegendChip(
+                    color: tokens.macroCarbs,
+                    label: '碳水',
+                    isLine: true,
+                  ),
+                  _LegendChip(
+                    color: tokens.macroProtein,
+                    label: '蛋白质',
+                    isLine: true,
+                  ),
+                  _LegendChip(
+                    color: tokens.macroFat,
+                    label: '脂肪',
+                    isLine: true,
+                  ),
                 ],
               ],
             ),
@@ -281,7 +300,7 @@ class _DietTrendPlotPainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = tokens.hairline
       ..strokeWidth = 1;
-    final rightTickColor = tokens.blue.withValues(alpha: 0.78);
+    final rightTickColor = tokens.macroProtein.withValues(alpha: 0.82);
     for (final level in const [0.0, 0.5, 1.0]) {
       final y = baseY - level * plotHeight;
       canvas.drawLine(
@@ -314,13 +333,14 @@ class _DietTrendPlotPainter extends CustomPainter {
       }
     }
 
-    // 3. Calorie bars + dashed goal line with compact tag.
+    // 3. Calorie bars + step-wise dashed goal line matching each day's goal.
     if (showBars) {
       final maxBarW = points.length <= 7
           ? 18.0
           : (points.length <= 30 ? 6.5 : 2.6);
       final barW = math.min(maxBarW, math.max(1.8, step * 0.52));
       final barRadius = math.min(6.0, barW / 2);
+      final combinedMode = mode == TrendChartMode.combined;
 
       for (var i = 0; i < points.length; i++) {
         final p = points[i];
@@ -336,10 +356,29 @@ class _DietTrendPlotPainter extends CustomPainter {
           continue;
         }
         final top = math.min(baseY - 4, yKcal(p.totals.calories));
-        final over = p.totals.calories > p.goalCalories;
-        final color = over ? tokens.peach : tokens.sage;
-        final barPaint = Paint()
-          ..color = color.withValues(alpha: isSelected ? 1.0 : 0.44);
+        final over = p.isOverGoal;
+        final under = p.isUnderGoalBand;
+        final Color baseColor;
+        if (over) {
+          baseColor = tokens.calorieOver;
+        } else if (under) {
+          baseColor = Color.lerp(tokens.pillMuted, tokens.inkMuted, 0.52)!;
+        } else {
+          baseColor = tokens.calorieInRange;
+        }
+        final double alpha;
+        if (combinedMode) {
+          alpha = over
+              ? (isSelected ? 0.88 : 0.42)
+              : under
+              ? (isSelected ? 0.78 : 0.40)
+              : (isSelected ? 0.48 : 0.24);
+        } else {
+          alpha = under
+              ? (isSelected ? 0.92 : 0.55)
+              : (isSelected ? 1.0 : 0.44);
+        }
+        final barPaint = Paint()..color = baseColor.withValues(alpha: alpha);
         final rect = Rect.fromLTRB(x - barW / 2, top, x + barW / 2, baseY);
         canvas.drawRRect(
           RRect.fromRectAndCorners(
@@ -351,22 +390,61 @@ class _DietTrendPlotPainter extends CustomPainter {
         );
       }
 
-      final goal = points.last.goalCalories;
-      if (goal > 0) {
-        final goalY = yKcal(goal);
+      final goalPaint = Paint()
+        ..color = tokens.inkMuted.withValues(alpha: 0.65)
+        ..strokeWidth = 1.1
+        ..strokeCap = StrokeCap.round;
+
+      final segments = <({int start, int end, double goal})>[];
+      for (var i = 0; i < points.length; i++) {
+        final g = points[i].goalCalories;
+        if (g <= 0) continue;
+        if (segments.isNotEmpty &&
+            segments.last.end == i - 1 &&
+            (segments.last.goal - g).abs() <= 0.01) {
+          final prev = segments.removeLast();
+          segments.add((start: prev.start, end: i, goal: prev.goal));
+        } else {
+          segments.add((start: i, end: i, goal: g));
+        }
+      }
+
+      for (var s = 0; s < segments.length; s++) {
+        final seg = segments[s];
+        final x0 = seg.start == 0 ? padLeft : padLeft + step * seg.start;
+        final x1 = seg.end == points.length - 1
+            ? size.width - padRight
+            : padLeft + step * (seg.end + 1);
+        final gy = yKcal(seg.goal);
+        if (s > 0 && segments[s - 1].end == seg.start - 1) {
+          final prevY = yKcal(segments[s - 1].goal);
+          _drawDashedLine(
+            canvas,
+            Offset(x0, prevY),
+            Offset(x0, gy),
+            goalPaint,
+            dash: 3,
+            gap: 3,
+          );
+        }
         _drawDashedLine(
           canvas,
-          Offset(padLeft, goalY),
-          Offset(size.width - padRight, goalY),
-          Paint()
-            ..color = tokens.inkMuted.withValues(alpha: 0.65)
-            ..strokeWidth = 1.1
-            ..strokeCap = StrokeCap.round,
+          Offset(x0, gy),
+          Offset(x1, gy),
+          goalPaint,
           dash: 4,
           gap: 4,
         );
+      }
 
-        final goalLabel = '目标 ${NutritionMath.formatNumber(goal)}';
+      if (segments.isNotEmpty) {
+        final hasMultipleGoals = segments.any(
+          (s) => (s.goal - segments.first.goal).abs() > 0.01,
+        );
+        final selectedGoal = points[selected].goalCalories;
+        final tagGoal = selectedGoal > 0 ? selectedGoal : segments.last.goal;
+        final goalY = yKcal(tagGoal);
+        final goalLabel = '目标 ${NutritionMath.formatNumber(tagGoal)}';
         final tp = _layoutText(
           goalLabel,
           color: tokens.inkSecondary,
@@ -375,7 +453,13 @@ class _DietTrendPlotPainter extends CustomPainter {
         );
         final pillW = tp.width + 12;
         final pillH = tp.height + 4;
-        final pillX = padLeft + 4;
+        final maxPillX = math.max(
+          padLeft + 4,
+          size.width - padRight - pillW - 4,
+        );
+        final pillX = hasMultipleGoals
+            ? (cx(selected) - pillW / 2).clamp(padLeft + 4, maxPillX).toDouble()
+            : padLeft + 4;
         final pillY = math.max(padTop - 10, goalY - pillH - 3);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -456,11 +540,11 @@ class _DietTrendPlotPainter extends CustomPainter {
     }
 
     if (showAllMacros) {
-      drawSeries((p) => p.totals.carbs, tokens.sage, withFill: true);
-      drawSeries((p) => p.totals.fat, tokens.peach);
-      drawSeries((p) => p.totals.protein, tokens.blue);
+      drawSeries((p) => p.totals.carbs, tokens.macroCarbs, withFill: true);
+      drawSeries((p) => p.totals.fat, tokens.macroFat);
+      drawSeries((p) => p.totals.protein, tokens.macroProtein);
     } else if (showProtein) {
-      drawSeries((p) => p.totals.protein, tokens.blue);
+      drawSeries((p) => p.totals.protein, tokens.macroProtein);
     }
 
     // 5. X-axis date ticks aligned strictly to column centers.

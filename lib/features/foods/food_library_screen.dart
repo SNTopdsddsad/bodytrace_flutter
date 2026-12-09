@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/meal_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -52,9 +51,10 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _loadError = error is ApiException
-              ? error.message
-              : '暂时无法加载食物库，请稍后重试。';
+          _loadError = formatUserError(
+            error,
+            fallback: '暂时无法加载食物库，请稍后重试。',
+          );
         });
       }
     } finally {
@@ -82,9 +82,7 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
     );
     if (message == null || !mounted || route?.isCurrent != true) return;
     HapticFeedback.lightImpact();
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    showBodyTraceToast(context, message, aboveDock: false);
   }
 
   Future<void> _favorite(FoodItem food) async {
@@ -96,9 +94,12 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
           .updateFood(food.id, FoodPatchPayload(isFavorite: !food.isFavorite));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        showBodyTraceToast(
           context,
-        ).showSnackBar(SnackBar(content: Text(foodErrorMessage(error))));
+          foodErrorMessage(error),
+          isError: true,
+          aboveDock: false,
+        );
       }
     } finally {
       if (mounted) setState(() => _savingId = null);
@@ -138,17 +139,27 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
                     children: [
                       Row(
                         children: [
-                          Material(
-                            color: tokens.card.withValues(alpha: 0.86),
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: IconButton(
-                              tooltip: '返回',
-                              onPressed: () => Navigator.of(context).pop(),
-                              icon: Icon(
-                                Icons.arrow_back_ios_new_rounded,
-                                size: 17,
-                                color: tokens.inkPrimary,
+                          Semantics(
+                            button: true,
+                            label: '返回',
+                            child: Tooltip(
+                              message: '返回',
+                              child: Material(
+                                color: tokens.card.withValues(alpha: 0.84),
+                                shape: const CircleBorder(),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => Navigator.of(context).maybePop(),
+                                  child: SizedBox(
+                                    width: 36,
+                                    height: 36,
+                                    child: Icon(
+                                      Icons.chevron_left_rounded,
+                                      size: 22,
+                                      color: tokens.inkPrimary,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -159,7 +170,9 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
                               children: [
                                 Text(
                                   '我的食物库',
-                                  style: Theme.of(context).textTheme.titleLarge,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.headlineMedium,
                                 ),
                                 if (state.foodsLoaded)
                                   Text(
@@ -173,14 +186,42 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
                               ],
                             ),
                           ),
-                          FilledButton(
-                            onPressed: busy
-                                ? null
-                                : () => showFoodEditor(
-                                    context,
-                                    initialName: _search.text.trim(),
+                          Semantics(
+                            button: true,
+                            enabled: !busy,
+                            label: '新建食物',
+                            child: Material(
+                              color: busy ? tokens.pillMuted : tokens.charcoal,
+                              borderRadius: BorderRadius.circular(999),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: busy
+                                    ? null
+                                    : () {
+                                        HapticFeedback.selectionClick();
+                                        showFoodEditor(
+                                          context,
+                                          initialName: _search.text.trim(),
+                                        );
+                                      },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
                                   ),
-                            child: const Text('+ 新建'),
+                                  child: Text(
+                                    '+ 新建',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: busy
+                                          ? tokens.inkMuted
+                                          : tokens.inkOnDark,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),

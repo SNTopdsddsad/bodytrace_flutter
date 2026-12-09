@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/measurement_models.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
+
+typedef MeasurementSheetSubmit =
+    Future<void> Function(MeasurementWritePayload payload, String? requestId);
 
 /// Unified create / edit bottom sheet for Weight, Body Fat, and Blood Pressure.
 /// Built on `BodyTraceSheetFrame`, `BodyTraceLabeledField`, `BodyTraceSheetCloseButton`,
@@ -18,6 +23,7 @@ Future<MeasurementWritePayload?> showMeasurementEditorSheet({
   MeasurementEntry? referenceLatest,
   String? initialDate,
   BpPeriod initialBpPeriod = BpPeriod.morning,
+  MeasurementSheetSubmit? onSubmit,
 }) {
   return showModalBottomSheet<MeasurementWritePayload>(
     context: context,
@@ -30,6 +36,7 @@ Future<MeasurementWritePayload?> showMeasurementEditorSheet({
       referenceLatest: referenceLatest,
       initialDate: initialDate,
       initialBpPeriod: initialBpPeriod,
+      onSubmit: onSubmit,
     ),
   );
 }
@@ -42,6 +49,7 @@ class _MeasurementEditorSheet extends StatefulWidget {
     this.referenceLatest,
     this.initialDate,
     this.initialBpPeriod = BpPeriod.morning,
+    this.onSubmit,
   });
 
   final MeasurementKind kind;
@@ -50,6 +58,7 @@ class _MeasurementEditorSheet extends StatefulWidget {
   final MeasurementEntry? referenceLatest;
   final String? initialDate;
   final BpPeriod initialBpPeriod;
+  final MeasurementSheetSubmit? onSubmit;
 
   @override
   State<_MeasurementEditorSheet> createState() =>
@@ -66,6 +75,10 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
   late String _selectedDate;
   late BpPeriod _bpPeriod;
   String? _inputError;
+  bool _submitting = false;
+  String? _submitRequestId;
+  String? _submitFingerprint;
+  static const _uuid = Uuid();
 
   bool get _isEdit => widget.existing != null;
   double get _maxVal => widget.kind == MeasurementKind.weight ? 500.0 : 100.0;
@@ -134,37 +147,18 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
   }
 
   Future<void> _pickAnyPastDate() async {
-    final todayUtc = BizDate.parse(widget.today);
-    final selectedUtc = BizDate.parse(_selectedDate);
-    final lastLocal = DateTime(todayUtc.year, todayUtc.month, todayUtc.day);
-    final initialLocal = DateTime(
-      selectedUtc.year,
-      selectedUtc.month,
-      selectedUtc.day,
-    );
-    final threeYearsAgo = DateTime(todayUtc.year - 3, 1, 1);
-    final firstLocal = initialLocal.isBefore(threeYearsAgo)
-        ? initialLocal
-        : threeYearsAgo;
-    final clampedInitial = initialLocal.isAfter(lastLocal)
-        ? lastLocal
-        : initialLocal;
-
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: clampedInitial,
-      firstDate: firstLocal,
-      lastDate: lastLocal,
+    if (_submitting) return;
+    final picked = await pickPastBizDate(
+      context,
+      initialDate: _selectedDate,
+      today: widget.today,
       helpText: '选择补记日期（不可选未来）',
     );
     if (picked == null || !mounted) return;
-    final ymd = BizDate.formatYmd(picked.year, picked.month, picked.day);
-    if (!BizDate.isFuture(ymd, referenceToday: widget.today)) {
-      setState(() {
-        _selectedDate = ymd;
-        _inputError = null;
-      });
-    }
+    setState(() {
+      _selectedDate = picked;
+      _inputError = null;
+    });
   }
 
   void _fillNowTime() {
@@ -177,7 +171,8 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
     });
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_submitting) return;
     if (BizDate.isFuture(_selectedDate, referenceToday: widget.today)) {
       setState(() => _inputError = '不能记录未来日期的数据。');
       return;
@@ -191,6 +186,7 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
       return;
     }
 
+    final MeasurementWritePayload payload;
     if (widget.kind == MeasurementKind.bloodPressure) {
       final sys = int.tryParse(_sysCtrl.text.trim());
       final dia = int.tryParse(_diaCtrl.text.trim());
@@ -198,32 +194,27 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
         setState(() => _inputError = '请输入 1–400 之间的整数，且高压应大于低压。');
         return;
       }
-      Navigator.of(context).pop(
-        MeasurementWritePayload.bloodPressure(
-          date: _selectedDate,
-          systolic: sys,
-          diastolic: dia,
-          period: _bpPeriod,
-          time: _timeCtrl.text,
-          note: _noteCtrl.text,
-        ),
+      payload = MeasurementWritePayload.bloodPressure(
+        date: _selectedDate,
+        systolic: sys,
+        diastolic: dia,
+        period: _bpPeriod,
+        time: _timeCtrl.text,
+        note: _noteCtrl.text,
       );
-      return;
-    }
-
-    final val = double.tryParse(_valCtrl.text.trim());
-    if (val == null ||
-        !val.isFinite ||
-        val <= 0 ||
-        val > _maxVal ||
-        val != double.parse(val.toStringAsFixed(2))) {
-      setState(
-        () => _inputError = '请输入大于 0 且不超过 ${_maxVal.round()} 的数值，最多两位小数。',
-      );
-      return;
-    }
-    Navigator.of(context).pop(
-      widget.kind == MeasurementKind.weight
+    } else {
+      final val = double.tryParse(_valCtrl.text.trim());
+      if (val == null ||
+          !val.isFinite ||
+          val <= 0 ||
+          val > _maxVal ||
+          val != double.parse(val.toStringAsFixed(2))) {
+        setState(
+          () => _inputError = '请输入大于 0 且不超过 ${_maxVal.round()} 的数值，最多两位小数。',
+        );
+        return;
+      }
+      payload = widget.kind == MeasurementKind.weight
           ? MeasurementWritePayload.weight(
               date: _selectedDate,
               kg: val,
@@ -235,8 +226,47 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
               percent: val,
               time: _timeCtrl.text,
               note: _noteCtrl.text,
-            ),
-    );
+            );
+    }
+
+    final submitter = widget.onSubmit;
+    if (submitter == null) {
+      Navigator.of(context).pop(payload);
+      return;
+    }
+
+    String? requestId;
+    if (!_isEdit) {
+      final fp = payload.idempotencyFingerprint;
+      if (_submitRequestId == null || _submitFingerprint != fp) {
+        _submitRequestId = _uuid.v4();
+        _submitFingerprint = fp;
+      }
+      requestId = _submitRequestId;
+    }
+
+    setState(() {
+      _submitting = true;
+      _inputError = null;
+    });
+    try {
+      await submitter(payload, requestId);
+      if (!mounted) return;
+      Navigator.of(context).pop(payload);
+    } catch (error) {
+      if (error is ApiException) {
+        final status = error.statusCode;
+        if (status != null && status != 408 && status < 500) {
+          _submitRequestId = null;
+          _submitFingerprint = null;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _inputError = formatUserError(error, fallback: '保存失败，请稍后重试。');
+      });
+    }
   }
 
   @override
@@ -269,243 +299,265 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
       MeasurementKind.bloodPressure => '',
     };
 
-    return BodyTraceSheetFrame(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _isEdit ? '编辑${kind.label}记录' : '记录${kind.label}',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${BizDate.displayHeader(_selectedDate)} · 仅支持今日及往日补记',
-                      style: TextStyle(fontSize: 12, color: tokens.inkMuted),
-                    ),
-                  ],
-                ),
-              ),
-              BodyTraceSheetCloseButton(
-                onTap: () => Navigator.of(context).pop(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 7),
-            child: Text(
-              '记录日期',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: tokens.inkMuted,
-              ),
-            ),
-          ),
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              for (final (ymd, label) in recentDates)
-                BodyTraceSoftChip(
-                  label: label,
-                  selected: _selectedDate == ymd,
-                  onTap: () => setState(() {
-                    _selectedDate = ymd;
-                    _inputError = null;
-                  }),
-                ),
-              BodyTraceSoftChip(
-                label: isCustomDate
-                    ? BizDate.displayMonthDay(_selectedDate)
-                    : '选日期',
-                icon: Icons.calendar_today_rounded,
-                selected: isCustomDate,
-                onTap: _pickAnyPastDate,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          if (kind == MeasurementKind.bloodPressure) ...[
-            Center(
-              child: SegmentedPill<BpPeriod>(
-                style: SegmentedPillStyle.onCard,
-                selected: _bpPeriod,
-                onChanged: (p) => setState(() {
-                  _bpPeriod = p;
-                  _inputError = null;
-                }),
-                items: const [
-                  (BpPeriod.morning, '晨间'),
-                  (BpPeriod.evening, '夜间'),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
+    return PopScope(
+      canPop: !_submitting,
+      child: BodyTraceSheetFrame(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Row(
               children: [
                 Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _isEdit ? '编辑${kind.label}记录' : '记录${kind.label}',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${BizDate.displayHeader(_selectedDate)} · 仅支持今日及往日补记',
+                        style: TextStyle(fontSize: 12, color: tokens.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                BodyTraceSheetCloseButton(
+                  onTap: _submitting ? null : () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 7),
+              child: Text(
+                '记录日期',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ),
+            Wrap(
+              spacing: 7,
+              runSpacing: 7,
+              children: [
+                for (final (ymd, label) in recentDates)
+                  BodyTraceSoftChip(
+                    label: label,
+                    selected: _selectedDate == ymd,
+                    onTap: _submitting
+                        ? null
+                        : () => setState(() {
+                            _selectedDate = ymd;
+                            _inputError = null;
+                          }),
+                  ),
+                BodyTraceSoftChip(
+                  label: isCustomDate
+                      ? BizDate.displayMonthDay(_selectedDate)
+                      : '选日期',
+                  icon: Icons.calendar_today_rounded,
+                  selected: isCustomDate,
+                  onTap: _submitting ? null : _pickAnyPastDate,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            if (kind == MeasurementKind.bloodPressure) ...[
+              Center(
+                child: SegmentedPill<BpPeriod>(
+                  style: SegmentedPillStyle.onCard,
+                  selected: _bpPeriod,
+                  onChanged: (p) {
+                    if (_submitting) return;
+                    setState(() {
+                      _bpPeriod = p;
+                      _inputError = null;
+                    });
+                  },
+                  items: const [
+                    (BpPeriod.morning, '晨间'),
+                    (BpPeriod.evening, '夜间'),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: BodyTraceLabeledField(
+                      label: '收缩压（高压）',
+                      controller: _sysCtrl,
+                      enabled: !_submitting,
+                      hintText: '例如 120',
+                      suffixText: 'mmHg',
+                      tabularNumbers: true,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                      onChanged: (_) => _clearError(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: BodyTraceLabeledField(
+                      label: '舒张压（低压）',
+                      controller: _diaCtrl,
+                      enabled: !_submitting,
+                      hintText: '例如 80',
+                      suffixText: 'mmHg',
+                      tabularNumbers: true,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                      onChanged: (_) => _clearError(),
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (referenceLatest?.numericValue != null || _isEdit) ...[
+                    _StepperSquareButton(
+                      icon: Icons.remove_rounded,
+                      tooltip: '减少 $_stepSize',
+                      onTap: _submitting
+                          ? null
+                          : () => _stepNumeric(-_stepSize),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: BodyTraceLabeledField(
+                      label: '${kind.label}（${kind.unit}）',
+                      controller: _valCtrl,
+                      enabled: !_submitting,
+                      hintText: valueHint,
+                      suffixText: kind.unit,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      tabularNumbers: true,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      textInputAction: TextInputAction.next,
+                      onChanged: (_) => _clearError(),
+                    ),
+                  ),
+                  if (referenceLatest?.numericValue != null || _isEdit) ...[
+                    const SizedBox(width: 8),
+                    _StepperSquareButton(
+                      icon: Icons.add_rounded,
+                      tooltip: '增加 $_stepSize',
+                      onTap: _submitting ? null : () => _stepNumeric(_stepSize),
+                    ),
+                  ],
+                ],
+              ),
+              if (!_isEdit && referenceLatest?.numericValue != null) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: BodyTraceSoftChip(
+                    label:
+                        '填入上次 ${referenceLatest!.displayPrimaryValue} ${kind.unit}',
+                    fontSize: 11.5,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    onTap: _submitting
+                        ? null
+                        : () {
+                            _setTextAtEnd(
+                              _valCtrl,
+                              referenceLatest.displayPrimaryValue,
+                            );
+                            _clearError();
+                          },
+                  ),
+                ),
+              ],
+            ],
+
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                SizedBox(
+                  width: 116,
                   child: BodyTraceLabeledField(
-                    label: '收缩压（高压）',
-                    controller: _sysCtrl,
-                    hintText: '例如 120',
-                    suffixText: 'mmHg',
+                    label: '时间（选填）',
+                    controller: _timeCtrl,
+                    enabled: !_submitting,
+                    hintText: '08:00',
+                    compact: true,
                     tabularNumbers: true,
-                    keyboardType: TextInputType.number,
+                    keyboardType: TextInputType.datetime,
                     textInputAction: TextInputAction.next,
                     onChanged: (_) => _clearError(),
+                    suffixIcon: IconButton(
+                      onPressed: _submitting ? null : _fillNowTime,
+                      tooltip: '填入当前时间',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      icon: Icon(
+                        Icons.schedule_rounded,
+                        size: 16,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: BodyTraceLabeledField(
-                    label: '舒张压（低压）',
-                    controller: _diaCtrl,
-                    hintText: '例如 80',
-                    suffixText: 'mmHg',
-                    tabularNumbers: true,
-                    keyboardType: TextInputType.number,
-                    textInputAction: TextInputAction.next,
+                    label: '备注（选填）',
+                    controller: _noteCtrl,
+                    enabled: !_submitting,
+                    hintText: noteHint,
+                    compact: true,
+                    maxLength: 500,
+                    textInputAction: TextInputAction.done,
                     onChanged: (_) => _clearError(),
+                    onSubmitted: (_) => _submit(),
                   ),
                 ),
               ],
             ),
-          ] else ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (referenceLatest?.numericValue != null || _isEdit) ...[
-                  _StepperSquareButton(
-                    icon: Icons.remove_rounded,
-                    tooltip: '减少 $_stepSize',
-                    onTap: () => _stepNumeric(-_stepSize),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: BodyTraceLabeledField(
-                    label: '${kind.label}（${kind.unit}）',
-                    controller: _valCtrl,
-                    hintText: valueHint,
-                    suffixText: kind.unit,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    tabularNumbers: true,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    textInputAction: TextInputAction.next,
-                    onChanged: (_) => _clearError(),
-                  ),
-                ),
-                if (referenceLatest?.numericValue != null || _isEdit) ...[
-                  const SizedBox(width: 8),
-                  _StepperSquareButton(
-                    icon: Icons.add_rounded,
-                    tooltip: '增加 $_stepSize',
-                    onTap: () => _stepNumeric(_stepSize),
-                  ),
-                ],
-              ],
-            ),
-            if (!_isEdit && referenceLatest?.numericValue != null) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: BodyTraceSoftChip(
-                  label:
-                      '填入上次 ${referenceLatest!.displayPrimaryValue} ${kind.unit}',
-                  fontSize: 11.5,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
-                  ),
-                  onTap: () {
-                    _setTextAtEnd(_valCtrl, referenceLatest.displayPrimaryValue);
-                    _clearError();
-                  },
+
+            if (_inputError != null) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(
+                  _inputError!,
+                  style: TextStyle(fontSize: 12, color: tokens.coral),
                 ),
               ),
             ],
-          ],
-
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              SizedBox(
-                width: 116,
-                child: BodyTraceLabeledField(
-                  label: '时间（选填）',
-                  controller: _timeCtrl,
-                  hintText: '08:00',
-                  compact: true,
-                  tabularNumbers: true,
-                  keyboardType: TextInputType.datetime,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) => _clearError(),
-                  suffixIcon: IconButton(
-                    onPressed: _fillNowTime,
-                    tooltip: '填入当前时间',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 32,
-                    ),
-                    icon: Icon(
-                      Icons.schedule_rounded,
-                      size: 16,
-                      color: tokens.inkMuted,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: BodyTraceLabeledField(
-                  label: '备注（选填）',
-                  controller: _noteCtrl,
-                  hintText: noteHint,
-                  compact: true,
-                  maxLength: 500,
-                  textInputAction: TextInputAction.done,
-                  onChanged: (_) => _clearError(),
-                  onSubmitted: (_) => _submit(),
-                ),
-              ),
-            ],
-          ),
-
-          if (_inputError != null) ...[
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: _submitting ? null : _submit,
               child: Text(
-                _inputError!,
-                style: TextStyle(fontSize: 12, color: tokens.coral),
+                _submitting ? '保存中…' : (_isEdit ? '保存修改' : '保存记录'),
               ),
             ),
           ],
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: _submit,
-            child: Text(_isEdit ? '保存修改' : '保存记录'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -701,7 +753,7 @@ class _StepperSquareButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -709,7 +761,7 @@ class _StepperSquareButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: tokens.pill,
+        color: onTap == null ? tokens.pillMuted : tokens.pill,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -717,7 +769,11 @@ class _StepperSquareButton extends StatelessWidget {
           child: SizedBox(
             width: 46,
             height: 52,
-            child: Icon(icon, size: 20, color: tokens.inkPrimary),
+            child: Icon(
+              icon,
+              size: 20,
+              color: onTap == null ? tokens.inkMuted : tokens.inkPrimary,
+            ),
           ),
         ),
       ),

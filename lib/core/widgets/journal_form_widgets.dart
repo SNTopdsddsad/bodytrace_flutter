@@ -1,9 +1,190 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ai/deepseek_config.dart';
 import '../config/app_config.dart';
+import '../network/api_client.dart';
 import '../theme/app_theme.dart';
 import '../theme/bodytrace_tokens.dart';
+
+/// Sanitizes any thrown [error] into a clean, user-friendly Chinese message
+/// without leaking internal exception class names or raw stack traces.
+String formatUserError(
+  Object error, {
+  String fallback = '操作失败，请稍后重试。',
+}) {
+  final String? candidate = switch (error) {
+    ApiException e => e.message,
+    FormatException e => e.message,
+    AiError e => e.message,
+    _ => null,
+  };
+  final trimmed = candidate?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+  return fallback;
+}
+
+/// Unified floating capsule toast adhering to `docs/design.md` Rule 5.
+/// Automatically clears the floating bottom dock when [aboveDock] is `true`.
+void showBodyTraceToast(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+  bool aboveDock = true,
+  Duration duration = const Duration(seconds: 3),
+}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  final tokens = context.tokens;
+  final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final marginBottom = aboveDock
+      ? (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0
+      : (bottomInset > 0 ? bottomInset + 12.0 : 18.0);
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(20, 0, 20, marginBottom),
+        backgroundColor: isError ? tokens.coral : tokens.charcoal,
+        shape: const StadiumBorder(),
+        duration: duration,
+        content: Text(
+          message,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: tokens.inkOnDark,
+          ),
+        ),
+      ),
+    );
+}
+
+/// Borderless v2 confirmation bottom sheet replacing native Material dialogs.
+Future<bool> showBodyTraceConfirmSheet(
+  BuildContext context, {
+  required String title,
+  required String description,
+  required String confirmLabel,
+  String cancelLabel = '取消',
+  bool destructive = true,
+}) async {
+  final confirmed = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (sheetCtx) {
+      final tokens = sheetCtx.tokens;
+      final confirmBg = destructive ? tokens.coralSoft : tokens.charcoal;
+      final confirmFg = destructive ? tokens.coral : tokens.inkOnDark;
+      return BodyTraceSheetFrame(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                BodyTraceSheetCloseButton(
+                  onTap: () => Navigator.of(sheetCtx).pop(false),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              description,
+              style: TextStyle(
+                fontSize: 13.5,
+                height: 1.5,
+                color: tokens.inkSecondary,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    label: cancelLabel,
+                    child: Material(
+                      color: tokens.pill,
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => Navigator.of(sheetCtx).pop(false),
+                        child: SizedBox(
+                          height: 44,
+                          child: Center(
+                            child: Text(
+                              cancelLabel,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    label: confirmLabel,
+                    child: Material(
+                      color: confirmBg,
+                      shape: const StadiumBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          HapticFeedback.mediumImpact();
+                          Navigator.of(sheetCtx).pop(true);
+                        },
+                        child: SizedBox(
+                          height: 44,
+                          child: Center(
+                            child: Text(
+                              confirmLabel,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: confirmFg,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
+  return confirmed == true;
+}
 
 /// Borderless soft-pill text field with an external top micro-label so floating
 /// Material labels never clip or collide with surrounding content.

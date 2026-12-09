@@ -87,6 +87,13 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Rich warm gold accent for stars and membership highlights.
   Color get proGoldAccent => Color.lerp(honey, const Color(0xFF9E6B18), 0.38)!;
 
+  /// Unified semantic colors for macronutrients and calorie goal feedback.
+  Color get macroCarbs => honey;
+  Color get macroProtein => sage;
+  Color get macroFat => peach;
+  Color get calorieOver => coral;
+  Color get calorieInRange => sage;
+
   /// Ambient pastel wash corresponding to a meal slot.
   AmbientWash mealAmbientWash(String mealType) => switch (mealType) {
     'breakfast' => AmbientWash.yellow,

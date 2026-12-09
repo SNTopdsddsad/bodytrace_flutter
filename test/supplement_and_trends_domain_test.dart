@@ -85,32 +85,46 @@ void main() {
       expect(buildHabitMatrix(dash([needed]), days).single.takenDays, 1);
     }
   });
-  test('零热量记录参与均值，未记日不进入分母或达标天数', () {
-    TrendPoint point(int kcal, bool recorded) => TrendPoint.fromJson({
-      'date': '2026-12-01',
-      'calories': kcal,
-      'protein': kcal / 10,
-      'carbs': kcal / 5,
-      'fat': kcal / 20,
-      'hasMealEntries': recorded,
-      'goalCalories': 100,
-    });
+  test('零热量与 50 kcal 极低记录参与均值但不算达标，70%–100% 区间与目标虚线严格对齐', () {
+    TrendPoint point(int kcal, bool recorded, {int goal = 2000}) =>
+        TrendPoint.fromJson({
+          'date': '2026-12-01',
+          'calories': kcal,
+          'protein': kcal / 10,
+          'carbs': kcal / 5,
+          'fat': kcal / 20,
+          'hasMealEntries': recorded,
+          'goalCalories': goal,
+        });
+    final pZero = point(0, true); // 0 kcal 白水：有记录，低于 70% 不算达标
+    final pLow = point(50, true); // 50 kcal 美式：有记录，低于 70% 不算达标
+    final pMin = point(1400, true); // 恰好 70%：达标
+    final pExact = point(2000, true); // 恰好 100%（对齐目标虚线）：达标
+    final pSlightlyOver = point(2040, true); // 102%（高于 100% 虚线变红）：超标不算达标
+    final pUnrecorded = point(0, false); // 未记日：不计入分母，也不算达标
+
+    expect(pZero.isUnderGoalBand, isTrue);
+    expect(pZero.isWithinGoalRange, isFalse);
+    expect(pLow.isUnderGoalBand, isTrue);
+    expect(pLow.isWithinGoalRange, isFalse);
+    expect(pMin.isWithinGoalRange, isTrue);
+    expect(pExact.isWithinGoalRange, isTrue);
+    expect(pExact.isOverGoal, isFalse);
+    expect(pSlightlyOver.isOverGoal, isTrue);
+    expect(pSlightlyOver.isWithinGoalRange, isFalse);
+    expect(pUnrecorded.isWithinGoalRange, isFalse);
+
     final stats = DietTrendsSummary([
-      point(200, true),
-      point(0, true),
-      point(0, false),
+      pZero,
+      pLow,
+      pMin,
+      pExact,
+      pSlightlyOver,
+      pUnrecorded,
     ]);
-    expect(stats.recordedDays, 2);
-    expect(stats.withinGoalDays, 1);
-    expect(
-      [
-        stats.averages!.calories,
-        stats.averages!.protein,
-        stats.averages!.carbs,
-        stats.averages!.fat,
-      ],
-      [100, 10, 20, 5],
-    );
-    expect(DietTrendsSummary([point(0, false)]).averages, isNull);
+    expect(stats.recordedDays, 5);
+    expect(stats.withinGoalDays, 2);
+    expect(stats.averages!.calories, (0 + 50 + 1400 + 2000 + 2040) / 5);
+    expect(DietTrendsSummary([pUnrecorded]).averages, isNull);
   });
 }

@@ -4,12 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/auth_models.dart';
+import '../../core/models/measurement_models.dart';
 import '../../core/models/profile_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../ai/deepseek_config_sheet.dart';
 import '../foods/food_library_screen.dart';
@@ -79,8 +80,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '对齐失败，请稍后重试。';
-      showProfileFloatingFeedback(context, message, isError: true);
+      showProfileFloatingFeedback(
+        context,
+        formatUserError(error, fallback: '对齐失败，请稍后重试。'),
+        isError: true,
+      );
     } finally {
       if (mounted) setState(() => _aligningMacros = false);
     }
@@ -107,6 +111,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final goals = state.goals;
     final profile = state.profile;
     final latestWeight = state.measurements?.latestWeight;
+    final previousWeight = state.measurements?.previousWeight;
+    final weightById = <String, MeasurementEntry>{
+      for (final e
+          in state.measurements?.entriesFor(MeasurementKind.weight) ??
+              const <MeasurementEntry>[])
+        e.id: e,
+    };
+    if (latestWeight != null) {
+      weightById[latestWeight.id] = latestWeight;
+    }
+    if (previousWeight != null) {
+      weightById[previousWeight.id] = previousWeight;
+    }
+    double? earliestWeightKg;
+    String? earliestWeightDate;
+    for (final entry in weightById.values) {
+      final val = entry.numericValue;
+      if (val == null) continue;
+      if (earliestWeightDate == null ||
+          entry.date.compareTo(earliestWeightDate) <= 0) {
+        earliestWeightDate = entry.date;
+        earliestWeightKg = val;
+      }
+    }
+    final knownWeightCount = weightById.values
+        .where((e) => e.numericValue != null)
+        .length;
     final currentWeightKg = latestWeight?.numericValue ?? profile.weightKg;
     final displayWeightText = latestWeight?.value != null
         ? '${latestWeight!.value} kg'
@@ -191,6 +222,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 displayWeightText: displayWeightText,
                 currentWeightKg: currentWeightKg,
                 targetWeightKg: profile.targetWeightKg,
+                earliestWeightKg: earliestWeightKg,
+                weightEntryCount: knownWeightCount,
                 onTap: () {
                   HapticFeedback.selectionClick();
                   if (widget.onOpenBody != null) {
@@ -750,7 +783,7 @@ class _DailyGoalsCard extends StatelessWidget {
                   label: '碳水',
                   percent: pct.carbsPct,
                   grams: goals.carbs,
-                  color: tokens.sage,
+                  color: tokens.macroCarbs,
                   fillFactor: (pct.carbsPct / 70).clamp(0.12, 1.0),
                 ),
               ),
@@ -760,7 +793,7 @@ class _DailyGoalsCard extends StatelessWidget {
                   label: '蛋白质',
                   percent: pct.proteinPct,
                   grams: goals.protein,
-                  color: tokens.blue,
+                  color: tokens.macroProtein,
                   fillFactor: (pct.proteinPct / 65).clamp(0.12, 1.0),
                 ),
               ),
@@ -770,7 +803,7 @@ class _DailyGoalsCard extends StatelessWidget {
                   label: '脂肪',
                   percent: pct.fatPct,
                   grams: goals.fat,
-                  color: tokens.peach,
+                  color: tokens.macroFat,
                   fillFactor: (pct.fatPct / 65).clamp(0.12, 1.0),
                 ),
               ),
@@ -1048,12 +1081,16 @@ class _WeightJourneyCard extends StatelessWidget {
     required this.displayWeightText,
     required this.currentWeightKg,
     required this.targetWeightKg,
+    required this.earliestWeightKg,
+    required this.weightEntryCount,
     required this.onTap,
   });
 
   final String? displayWeightText;
   final double? currentWeightKg;
   final double? targetWeightKg;
+  final double? earliestWeightKg;
+  final int weightEntryCount;
   final VoidCallback onTap;
 
   @override
@@ -1062,17 +1099,29 @@ class _WeightJourneyCard extends StatelessWidget {
     final hasBoth = currentWeightKg != null && targetWeightKg != null;
     final diff = hasBoth ? currentWeightKg! - targetWeightKg! : null;
     final absDiff = diff?.abs() ?? 0.0;
-    final progress = !hasBoth
-        ? 0.0
-        : absDiff < 0.1
-        ? 1.0
-        : (1.0 - (absDiff.clamp(0.0, 24.0) / 24.0) * 0.78).clamp(0.14, 0.94);
+
+    double? realProgress;
+    if (hasBoth) {
+      if (absDiff < 0.1) {
+        realProgress = 1.0;
+      } else if (weightEntryCount >= 2 && earliestWeightKg != null) {
+        final totalSpan = targetWeightKg! - earliestWeightKg!;
+        final moved = currentWeightKg! - earliestWeightKg!;
+        if (totalSpan.abs() >= 0.1) {
+          final ratio = moved / totalSpan;
+          if (ratio > 0.0) {
+            realProgress = ratio.clamp(0.0, 1.0);
+          }
+        }
+      }
+    }
 
     final statusLabel = !hasBoth
         ? (currentWeightKg == null ? '去记体重' : '设目标体重')
         : absDiff < 0.1
         ? '已达成目标 ✦'
         : '距目标 ${absDiff.toStringAsFixed(1)} kg';
+    final sageInk = Color.lerp(tokens.sage, tokens.inkPrimary, 0.24)!;
 
     return AiryCard(
       radius: BodyTraceTokens.miniCardRadius,
@@ -1090,63 +1139,124 @@ class _WeightJourneyCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        displayWeightText != null
-                            ? '当前 $displayWeightText'
-                            : '暂未记录体重',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.inkPrimary,
-                          fontFeatures: AppTheme.tabularNums,
+                if (realProgress != null) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '当前 ${displayWeightText!}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        statusLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: hasBoth ? tokens.sage : tokens.inkMuted,
-                          fontFeatures: AppTheme.tabularNums,
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.sage,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    height: 4,
-                    width: double.infinity,
-                    color: tokens.hairline,
-                    alignment: Alignment.centerLeft,
-                    child: AnimatedFractionallySizedBox(
-                      duration: const Duration(milliseconds: 280),
-                      curve: Curves.easeOutCubic,
-                      widthFactor: progress,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: tokens.sage,
-                          borderRadius: BorderRadius.circular(999),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      height: 4,
+                      width: double.infinity,
+                      color: tokens.hairline,
+                      alignment: Alignment.centerLeft,
+                      child: AnimatedFractionallySizedBox(
+                        duration: const Duration(milliseconds: 280),
+                        curve: Curves.easeOutCubic,
+                        widthFactor: realProgress,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: tokens.sage,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ] else if (hasBoth) ...[
+                  Text(
+                    '体重目标追踪',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.sageSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '当前 ${currentWeightKg!.toStringAsFixed(1)} → 目标 ${targetWeightKg!.toStringAsFixed(1)} · 距目标 ${absDiff.toStringAsFixed(1)} kg',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: sageInk,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          displayWeightText != null
+                              ? '当前 $displayWeightText'
+                              : '暂未记录体重',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                            fontFeatures: AppTheme.tabularNums,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

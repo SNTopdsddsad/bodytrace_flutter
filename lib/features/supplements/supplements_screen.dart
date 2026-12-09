@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/config/app_config.dart';
 import '../../core/domain/supplement_helper.dart';
 import '../../core/models/supplement_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/notifications/supplement_reminder_models.dart';
 import '../../core/notifications/supplement_reminder_provider.dart';
 import '../../core/state/app_state.dart';
@@ -425,10 +424,11 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
       await save();
     } catch (error) {
       if (!mounted) return;
-      final message = error is ApiException ? error.message : '提交失败，请重试。';
-      ScaffoldMessenger.of(
+      showBodyTraceToast(
         context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+        formatUserError(error, fallback: '提交失败，请重试。'),
+        isError: true,
+      );
     }
   }
 

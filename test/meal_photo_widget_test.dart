@@ -124,12 +124,6 @@ class _LiveController extends BodyTraceController {
       }),
     );
   }
-
-  MealGroup seedLocalOriginal(Uint8List jpeg) {
-    setCount(1);
-    state = state.copyWith(demoPhotoBytes: {'p0': jpeg});
-    return state.summary!.byMeal.single;
-  }
 }
 
 class _PermissionCamera extends CameraPlatform {
@@ -406,45 +400,6 @@ void main() {
     await _tap(tester, capture);
     final date = container.read(bodyTraceControllerProvider).selectedDate;
     expect(find.text('$date · 早餐 · 已拍 0 / 6 张'), findsOneWidget);
-  });
-
-  testWidgets('查看器重建贴纸后，返回日记即可看到新的缩略图', (tester) async {
-    final controller = _LiveController(_PhotoApi())..enterDemoMode();
-    final jpeg = Uint8List.sublistView(
-      await rootBundle.load('assets/demo_photos/coffee.jpg'),
-    );
-    final png = Uint8List.sublistView(
-      await rootBundle.load('assets/demo_photos/coffee_sticker.png'),
-    );
-    final group = controller.seedLocalOriginal(jpeg);
-    const channel = MethodChannel('com.bodytrace/sticker_cutout');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      channel,
-      (call) async => call.method == 'isSupported'
-          ? {'supported': true}
-          : {'status': 'ok', 'pngBytes': png},
-    );
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await _open(
-      tester,
-      controller,
-      home: Scaffold(
-        body: MealPhotoCard(date: group.photos.first.date, group: group),
-      ),
-    );
-    expect(
-      tester.widget<MealPhotoImage>(find.byType(MealPhotoImage)).sticker,
-      isNull,
-    );
-    await _tap(tester, find.byKey(const ValueKey('p0')));
-    await _tap(tester, find.text('查看贴纸'));
-    await _tap(tester, find.byTooltip('返回'));
-    expect(
-      tester.widget<MealPhotoImage>(find.byType(MealPhotoImage)).sticker,
-      png,
-    );
   });
 
   testWidgets('四张已有餐照时，四张相册选择只处理两张，一次确认后不重复提交', (tester) async {

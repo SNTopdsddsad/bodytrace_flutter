@@ -220,6 +220,14 @@ class MeasurementWritePayload {
   final BpPeriod? period;
   final String? note;
 
+  /// Canonical payload fingerprint used to replay a stable `requestId` across
+  /// retries of the exact same create attempt while minting a fresh `requestId`
+  /// whenever any field changes.
+  String get idempotencyFingerprint =>
+      '${kind.apiValue}|$date|${time ?? ''}|${value ?? ''}|'
+      '${systolic ?? ''}|${diastolic ?? ''}|${period?.apiValue ?? ''}|'
+      '${note ?? ''}';
+
   Map<String, dynamic> toMeasurementJson() {
     final map = <String, dynamic>{
       'kind': kind.apiValue,

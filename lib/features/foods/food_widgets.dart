@@ -9,11 +9,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 
-String foodErrorMessage(Object error) {
-  if (error is ApiException) return error.message;
-  if (error is FormatException) return error.message;
-  return '操作失败，请稍后重试。';
-}
+String foodErrorMessage(Object error) => formatUserError(error);
 
 String foodNumber(double? value) =>
     value == null ? '-' : NutritionMath.formatNumber(value);

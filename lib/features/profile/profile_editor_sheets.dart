@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/profile_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -97,28 +96,12 @@ void showProfileFloatingFeedback(
   bool isError = false,
   bool aboveDock = true,
 }) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  final tokens = context.tokens;
-  final bottomInset = MediaQuery.paddingOf(context).bottom;
-  final marginBottom = aboveDock
-      ? (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0
-      : (bottomInset > 0 ? bottomInset + 12.0 : 18.0);
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.fromLTRB(20, 0, 20, marginBottom),
-        backgroundColor: isError ? tokens.coral : tokens.charcoal,
-        shape: const StadiumBorder(),
-        duration: const Duration(seconds: 3),
-        content: Text(
-          message,
-          style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
-        ),
-      ),
-    );
+  showBodyTraceToast(
+    context,
+    message,
+    isError: isError,
+    aboveDock: aboveDock,
+  );
 }
 
 /// Unified daily calories & macro formula sheet (`BodyTraceSheetFrame`).
@@ -303,7 +286,7 @@ class _DailyGoalsEditorSheetState
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _errorText = error is ApiException ? error.message : '保存目标失败，请稍后重试。';
+        _errorText = formatUserError(error, fallback: '保存目标失败，请稍后重试。');
       });
     }
   }
@@ -484,7 +467,7 @@ class _DailyGoalsEditorSheetState
                 Expanded(
                   child: _MacroInputColumn(
                     fieldKey: const ValueKey('goals_carbs_input'),
-                    dotColor: tokens.sage,
+                    dotColor: tokens.macroCarbs,
                     label: '碳水',
                     controller: _carbsCtrl,
                     enabled: !_saving,
@@ -498,7 +481,7 @@ class _DailyGoalsEditorSheetState
                 Expanded(
                   child: _MacroInputColumn(
                     fieldKey: const ValueKey('goals_protein_input'),
-                    dotColor: tokens.blue,
+                    dotColor: tokens.macroProtein,
                     label: '蛋白质',
                     controller: _proteinCtrl,
                     enabled: !_saving,
@@ -512,7 +495,7 @@ class _DailyGoalsEditorSheetState
                 Expanded(
                   child: _MacroInputColumn(
                     fieldKey: const ValueKey('goals_fat_input'),
-                    dotColor: tokens.peach,
+                    dotColor: tokens.macroFat,
                     label: '脂肪',
                     controller: _fatCtrl,
                     enabled: !_saving,
@@ -822,7 +805,7 @@ class _BodyProfileEditorSheetState
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _saveError = error is ApiException ? error.message : '资料保存失败，请重试。';
+        _saveError = formatUserError(error, fallback: '资料保存失败，请重试。');
       });
     }
   }

@@ -237,6 +237,7 @@ extension MeasurementActions on BodyTraceController {
     _pendingMeasurementDeleteTimer?.cancel();
     _pendingMeasurementDeleteTimer = null;
     _pendingMeasurementDelete = null;
+    _pendingMeasurementCreate = null;
   }
 
   void _emitMeasurementNotice(String message, {bool isError = false}) {
@@ -309,8 +310,9 @@ extension MeasurementActions on BodyTraceController {
   }
 
   Future<MeasurementEntry> recordMeasurement(
-    MeasurementWritePayload payload,
-  ) async {
+    MeasurementWritePayload payload, {
+    String? requestId,
+  }) async {
     if (!_data.isAuthenticated) {
       throw const ApiException(message: '请先登录。');
     }
@@ -322,6 +324,15 @@ extension MeasurementActions on BodyTraceController {
     }
 
     final session = _sessionEpoch;
+    final fingerprint = payload.idempotencyFingerprint;
+    final explicitId = requestId?.trim();
+    final effectiveRequestId = (explicitId != null && explicitId.isNotEmpty)
+        ? explicitId
+        : (_pendingMeasurementCreate != null &&
+              _pendingMeasurementCreate!.fingerprint == fingerprint)
+        ? _pendingMeasurementCreate!.requestId
+        : _uuid.v4();
+
     _data = _data.copyWith(measurementWriteBusy: true);
     try {
       await flushPendingMeasurementDeletion();
@@ -330,6 +341,7 @@ extension MeasurementActions on BodyTraceController {
       }
 
       if (_data.isDemo) {
+        _pendingMeasurementCreate = null;
         final current = _data.measurements;
         final newEntry = MeasurementEntry(
           id: _uuid.v4(),
@@ -364,7 +376,29 @@ extension MeasurementActions on BodyTraceController {
         return newEntry;
       }
 
-      final saved = await _repo.createMeasurement(payload: payload);
+      _pendingMeasurementCreate = (
+        fingerprint: fingerprint,
+        requestId: effectiveRequestId,
+      );
+      final MeasurementEntry saved;
+      try {
+        saved = await _repo.createMeasurement(
+          payload: payload,
+          requestId: effectiveRequestId,
+        );
+      } on ApiException catch (error) {
+        final status = error.statusCode;
+        if (status != null && status != 408 && status < 500) {
+          if (_pendingMeasurementCreate?.requestId == effectiveRequestId) {
+            _pendingMeasurementCreate = null;
+          }
+        }
+        rethrow;
+      }
+
+      if (_pendingMeasurementCreate?.requestId == effectiveRequestId) {
+        _pendingMeasurementCreate = null;
+      }
       if (!_currentSession(session)) return saved;
 
       // Apply committed entry immediately so post-write refresh failure never

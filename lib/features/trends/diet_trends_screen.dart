@@ -96,6 +96,15 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
     return parts.length > 1 ? '$formattedInt.${parts[1]}' : formattedInt;
   }
 
+  Future<void> _refreshTrends() async {
+    final query = ref.read(trendQueryProvider(days));
+    try {
+      final _ = await ref.refresh(dietTrendsProvider(query).future);
+    } catch (_) {
+      // Provider error state renders the inline retry card gracefully.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -106,73 +115,88 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
 
     return AmbientScaffold(
       wash: AmbientWash.green,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          BodyTraceTokens.pagePaddingH,
-          12,
-          BodyTraceTokens.pagePaddingH,
-          28,
-        ),
-        children: [
-          _buildHeader(context, tokens, goalCalories),
-          const SizedBox(height: 14),
-          Center(
-            child: SegmentedPill<int>(
-              selected: days,
-              items: const [(7, '7天'), (30, '30天'), (90, '90天')],
-              onChanged: (n) => setState(() {
-                days = n;
-                picked = null;
-              }),
-            ),
-          ),
-          const SizedBox(height: 20),
-          result.when(
-            skipLoadingOnReload: false,
-            skipLoadingOnRefresh: false,
-            loading: () => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 64),
-              child: Center(
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: tokens.charcoal,
-                ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: RefreshIndicator(
+            color: tokens.charcoal,
+            onRefresh: _refreshTrends,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                BodyTraceTokens.pagePaddingH,
+                12,
+                BodyTraceTokens.pagePaddingH,
+                28,
               ),
-            ),
-            error: (_, _) => AiryCard(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-              child: Column(
-                children: [
-                  Text(
-                    '趋势数据暂时无法加载',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
-                    ),
+              children: [
+                _buildHeader(context, tokens, goalCalories),
+                const SizedBox(height: 14),
+                Center(
+                  child: SegmentedPill<int>(
+                    selected: days,
+                    items: const [(7, '7天'), (30, '30天'), (90, '90天')],
+                    onChanged: (n) => setState(() {
+                      days = n;
+                      picked = null;
+                    }),
                   ),
-                  const SizedBox(height: 10),
-                  TextButton(
-                    onPressed: () => ref.invalidate(
-                      dietTrendsProvider(ref.read(trendQueryProvider(days))),
-                    ),
-                    style: TextButton.styleFrom(
-                      backgroundColor: tokens.pill,
-                      foregroundColor: tokens.inkPrimary,
-                      shape: const StadiumBorder(),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
+                ),
+                const SizedBox(height: 20),
+                result.when(
+                  skipLoadingOnReload: false,
+                  skipLoadingOnRefresh: false,
+                  loading: () => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 64),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: tokens.charcoal,
                       ),
                     ),
-                    child: const Text('趋势加载失败，点击重试'),
                   ),
-                ],
-              ),
+                  error: (_, _) => AiryCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 28,
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          '趋势数据暂时无法加载',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed: () => ref.invalidate(
+                            dietTrendsProvider(
+                              ref.read(trendQueryProvider(days)),
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: tokens.pill,
+                            foregroundColor: tokens.inkPrimary,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 18,
+                              vertical: 10,
+                            ),
+                          ),
+                          child: const Text('趋势加载失败，点击重试'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  data: _buildContent,
+                ),
+              ],
             ),
-            data: _buildContent,
           ),
-        ],
+        ),
       ),
     );
   }
@@ -230,12 +254,13 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
     final summary = DietTrendsSummary(points);
     final avg = summary.averages;
     final tokens = context.tokens;
-    final sageInk = Color.lerp(tokens.sage, tokens.inkPrimary, 0.24)!;
+    final sageInk = Color.lerp(tokens.calorieInRange, tokens.inkPrimary, 0.24)!;
 
     final chosen =
         points.where((p) => p.date == picked).firstOrNull ??
         points.where((p) => p.hasMealEntries).lastOrNull ??
         points.lastOrNull;
+    final chosenIndex = chosen == null ? -1 : points.indexOf(chosen);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -294,23 +319,27 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
                     height: 6,
                     decoration: BoxDecoration(
                       color: summary.recordedDays > 0
-                          ? tokens.sage
+                          ? tokens.calorieInRange
                           : tokens.inkMuted,
                       shape: BoxShape.circle,
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    summary.recordedDays > 0
-                        ? '已记录 ${summary.recordedDays} / ${data.days} 天 · 达标 ${summary.withinGoalDays} 天'
-                        : '近 ${data.days} 天暂无饮食记录',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: summary.recordedDays > 0
-                          ? sageInk
-                          : tokens.inkSecondary,
-                      fontFeatures: AppTheme.tabularNums,
+                  Flexible(
+                    child: Text(
+                      summary.recordedDays > 0
+                          ? '已记录 ${summary.recordedDays}/${data.days} 天 · 达标 ${summary.withinGoalDays} 天'
+                          : '近 ${data.days} 天暂无饮食记录',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: summary.recordedDays > 0
+                            ? sageInk
+                            : tokens.inkSecondary,
+                        fontFeatures: AppTheme.tabularNums,
+                      ),
                     ),
                   ),
                 ],
@@ -323,23 +352,29 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
                 children: [
                   Expanded(
                     child: _MacroAvgCell(
-                      dotColor: tokens.blue,
-                      label: '日均蛋白',
-                      value: avg == null ? '--' : '${_formatNumber(avg.protein)} g',
-                    ),
-                  ),
-                  Expanded(
-                    child: _MacroAvgCell(
-                      dotColor: tokens.sage,
+                      dotColor: tokens.macroCarbs,
                       label: '日均碳水',
-                      value: avg == null ? '--' : '${_formatNumber(avg.carbs)} g',
+                      value: avg == null
+                          ? '--'
+                          : '${_formatNumber(avg.carbs)} g',
                     ),
                   ),
                   Expanded(
                     child: _MacroAvgCell(
-                      dotColor: tokens.peach,
+                      dotColor: tokens.macroProtein,
+                      label: '日均蛋白',
+                      value: avg == null
+                          ? '--'
+                          : '${_formatNumber(avg.protein)} g',
+                    ),
+                  ),
+                  Expanded(
+                    child: _MacroAvgCell(
+                      dotColor: tokens.macroFat,
                       label: '日均脂肪',
-                      value: avg == null ? '--' : '${_formatNumber(avg.fat)} g',
+                      value: avg == null
+                          ? '--'
+                          : '${_formatNumber(avg.fat)} g',
                     ),
                   ),
                 ],
@@ -356,7 +391,13 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildSelectedDaySection(chosen, tokens, sageInk),
+                _buildSelectedDaySection(
+                  points: points,
+                  chosenIndex: chosenIndex,
+                  chosen: chosen,
+                  tokens: tokens,
+                  sageInk: sageInk,
+                ),
                 const SizedBox(height: 16),
                 Divider(color: tokens.hairline, height: 1, thickness: 1),
                 const SizedBox(height: 14),
@@ -367,7 +408,7 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
                 const SizedBox(height: 14),
                 DietTrendsChart(
                   points: points,
-                  selected: points.indexOf(chosen),
+                  selected: chosenIndex,
                   mode: mode,
                   onSelect: (i) => setState(() => picked = points[i].date),
                 ),
@@ -377,20 +418,28 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
 
         const SizedBox(height: BodyTraceTokens.sectionGap),
         const TipsCard(
-          body: '均值仅统计有饮食记录的日期；未记录日期在折线中自然断开，不补零误导趋势。左右拖动图表可逐日回看。',
+          body: '达标按当日目标 70%–100% 统计；均值仅算有记录日，缺日自然断开不补零。可拖动图表或点箭头逐日回看。',
         ),
       ],
     );
   }
 
-  Widget _buildSelectedDaySection(
-    TrendPoint chosen,
-    BodyTraceTokens tokens,
-    Color sageInk,
-  ) {
+  Widget _buildSelectedDaySection({
+    required List<TrendPoint> points,
+    required int chosenIndex,
+    required TrendPoint chosen,
+    required BodyTraceTokens tokens,
+    required Color sageInk,
+  }) {
     final hasData = chosen.hasMealEntries;
+    final hasGoal = chosen.goalCalories > 0;
     final diff = chosen.totals.calories - chosen.goalCalories;
-    final isOver = hasData && diff > 0;
+    final isOver = hasData && hasGoal && diff > 0;
+    final latestGoal = points.lastOrNull?.goalCalories ?? 0;
+    final goalDiffersFromLatest =
+        hasGoal && (chosen.goalCalories - latestGoal).abs() > 0.01;
+    final canPrev = chosenIndex > 0;
+    final canNext = chosenIndex >= 0 && chosenIndex < points.length - 1;
 
     final String statusText;
     final Color statusBg;
@@ -402,11 +451,19 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
     } else if (isOver) {
       statusText = '超出目标 ${_formatNumber(diff, commas: true)}';
       statusBg = tokens.coralSoft;
-      statusFg = tokens.coral;
-    } else {
-      statusText = '余量 ${_formatNumber(diff.abs(), commas: true)}';
+      statusFg = tokens.calorieOver;
+    } else if (chosen.isWithinGoalRange) {
+      statusText = '达标 · 余量 ${_formatNumber(diff.abs(), commas: true)}';
       statusBg = tokens.sageSoft;
       statusFg = sageInk;
+    } else if (hasGoal) {
+      statusText = '余量 ${_formatNumber(diff.abs(), commas: true)}';
+      statusBg = tokens.pill;
+      statusFg = tokens.inkSecondary;
+    } else {
+      statusText = '未设热量目标';
+      statusBg = tokens.pill;
+      statusFg = tokens.inkSecondary;
     }
 
     return Column(
@@ -414,6 +471,16 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
       children: [
         Row(
           children: [
+            _DayStepButton(
+              key: const ValueKey('trend-prev-day'),
+              icon: Icons.chevron_left_rounded,
+              tooltip: '前一天',
+              enabled: canPrev,
+              onTap: () => setState(
+                () => picked = points[chosenIndex - 1].date,
+              ),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
                 BizDate.displayHeader(chosen.date),
@@ -424,6 +491,16 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
                   fontWeight: FontWeight.w600,
                   color: tokens.inkPrimary,
                 ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _DayStepButton(
+              key: const ValueKey('trend-next-day'),
+              icon: Icons.chevron_right_rounded,
+              tooltip: '后一天',
+              enabled: canNext,
+              onTap: () => setState(
+                () => picked = points[chosenIndex + 1].date,
               ),
             ),
             const SizedBox(width: 8),
@@ -481,12 +558,19 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
                   ),
                   if (hasData) ...[
                     const SizedBox(width: 4),
-                    Text(
-                      'kcal',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w400,
-                        color: tokens.inkMuted,
+                    Flexible(
+                      child: Text(
+                        goalDiffersFromLatest
+                            ? '/ ${_formatNumber(chosen.goalCalories, commas: true)} kcal'
+                            : 'kcal',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w400,
+                          color: tokens.inkMuted,
+                          fontFeatures: AppTheme.tabularNums,
+                        ),
                       ),
                     ),
                   ],
@@ -516,17 +600,17 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
           children: [
             Expanded(
               child: OpenAirStat(
-                label: '蛋白质',
+                label: '碳水',
                 value: hasData
-                    ? '${_formatNumber(chosen.totals.protein)} g'
+                    ? '${_formatNumber(chosen.totals.carbs)} g'
                     : '--',
               ),
             ),
             Expanded(
               child: OpenAirStat(
-                label: '碳水',
+                label: '蛋白质',
                 value: hasData
-                    ? '${_formatNumber(chosen.totals.carbs)} g'
+                    ? '${_formatNumber(chosen.totals.protein)} g'
                     : '--',
               ),
             ),
@@ -546,6 +630,65 @@ class _TrendsState extends ConsumerState<DietTrendsScreen> {
           active: hasData,
         ),
       ],
+    );
+  }
+}
+
+class _DayStepButton extends StatelessWidget {
+  const _DayStepButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled
+              ? () {
+                  HapticFeedback.selectionClick();
+                  onTap();
+                }
+              : null,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: enabled
+                      ? tokens.pill
+                      : tokens.pill.withValues(alpha: 0.5),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  icon,
+                  size: 17,
+                  color: enabled ? tokens.inkPrimary : tokens.inkMuted,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -636,9 +779,9 @@ class _MacroRatioBar extends StatelessWidget {
     final cFlex = (cKcal / sum * 1000).round();
     final fFlex = (fKcal / sum * 1000).round();
     final parts = <(int, Color)>[
-      if (pFlex > 0) (pFlex, tokens.blue),
-      if (cFlex > 0) (cFlex, tokens.sage),
-      if (fFlex > 0) (fFlex, tokens.peach),
+      if (cFlex > 0) (cFlex, tokens.macroCarbs),
+      if (pFlex > 0) (pFlex, tokens.macroProtein),
+      if (fFlex > 0) (fFlex, tokens.macroFat),
     ];
 
     return ClipRRect(

@@ -1770,7 +1770,7 @@ class _ManualMealSheetState extends ConsumerState<_ManualMealSheet> {
       if (!mounted || route?.isCurrent != true) return;
       setState(() {
         _saving = false;
-        _error = '保存失败：$error';
+        _error = formatUserError(error, fallback: '保存失败，请稍后重试。');
       });
       return;
     }

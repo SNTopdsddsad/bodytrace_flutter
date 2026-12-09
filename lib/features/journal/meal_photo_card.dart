@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/models/meal_models.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
@@ -247,12 +246,10 @@ class MealPhotoCapturePill extends ConsumerWidget {
     super.key,
     required this.date,
     required this.group,
-    this.compactLabel = true,
   });
 
   final String date;
   final MealGroup group;
-  final bool compactLabel;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -267,8 +264,6 @@ class MealPhotoCapturePill extends ConsumerWidget {
     final disabled = busy || future || remaining <= 0 || pending.isNotEmpty;
     final label = isFull
         ? '已满 6/6 张'
-        : !compactLabel
-        ? '拍一张'
         : group.photos.isNotEmpty
         ? '再拍'
         : '拍餐照';
@@ -366,22 +361,20 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                             !controller.isPhotoSlotCurrent(slot)) {
                           return;
                         }
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              result.message ?? '已核对 ${result.saved} 张餐照',
-                            ),
-                          ),
+                        showBodyTraceToast(
+                          context,
+                          result.message ?? '已核对 ${result.saved} 张餐照',
                         );
                       } catch (error) {
                         if (context.mounted &&
                             controller.isPhotoSlotCurrent(slot)) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                _photoErrorMessage(error, '核对失败，请稍后重试。'),
-                              ),
+                          showBodyTraceToast(
+                            context,
+                            formatUserError(
+                              error,
+                              fallback: '核对失败，请稍后重试。',
                             ),
+                            isError: true,
                           );
                         }
                       }
@@ -401,13 +394,13 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                   ? null
                   : () async {
                       final slot = controller.capturePhotoSlot(type);
-                      final confirmed = await _showPhotoConfirmSheet(
+                      final confirmed = await showBodyTraceConfirmSheet(
                         context,
                         title: '放弃待核对照片？',
                         description: '将移除本机待核对项，已经上传的餐照仍可在日记刷新查看。',
                         confirmLabel: '确认放弃',
                       );
-                      if (confirmed == true &&
+                      if (confirmed &&
                           context.mounted &&
                           controller.isPhotoSlotCurrent(slot)) {
                         try {
@@ -415,12 +408,13 @@ class MealPendingPhotosNotice extends ConsumerWidget {
                         } catch (error) {
                           if (context.mounted &&
                               controller.isPhotoSlotCurrent(slot)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  _photoErrorMessage(error, '放弃失败，请稍后重试。'),
-                                ),
+                            showBodyTraceToast(
+                              context,
+                              formatUserError(
+                                error,
+                                fallback: '放弃失败，请稍后重试。',
                               ),
+                              isError: true,
                             );
                           }
                         }
@@ -442,190 +436,6 @@ class MealPendingPhotosNotice extends ConsumerWidget {
       ],
     );
   }
-}
-
-class MealPhotoCard extends ConsumerWidget {
-  const MealPhotoCard({super.key, required this.date, required this.group});
-  final String date;
-  final MealGroup group;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(bodyTraceControllerProvider);
-    final pending = state.pendingPhotosFor(date, group.mealType);
-    return AiryCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${group.label}餐照',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              MealPhotoCapturePill(
-                date: date,
-                group: group,
-                compactLabel: false,
-              ),
-            ],
-          ),
-          if (group.photos.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final photo in group.photos)
-                  Semantics(
-                    container: true,
-                    button: true,
-                    label:
-                        '查看${group.label}第 ${group.photos.indexOf(photo) + 1} 张照片',
-                    child: InkWell(
-                      onTap: () => openMealPhotoViewer(context, photo),
-                      borderRadius: BorderRadius.circular(16),
-                      child: SizedBox.square(
-                        dimension: 76,
-                        child: _StoredPhoto(
-                          key: ValueKey(photo.id),
-                          photo: photo,
-                          sticker: true,
-                          thumbnail: true,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-          if (pending.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            MealPendingPhotosNotice(date: date, group: group),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-String _photoErrorMessage(Object error, String fallback) {
-  if (error is ApiException) return error.message;
-  if (error is FormatException) return error.message;
-  return fallback;
-}
-
-Future<bool?> _showPhotoConfirmSheet(
-  BuildContext context, {
-  required String title,
-  required String description,
-  required String confirmLabel,
-}) {
-  return showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: Colors.transparent,
-    builder: (sheetCtx) {
-      final tokens = sheetCtx.tokens;
-      return BodyTraceSheetFrame(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-                BodyTraceSheetCloseButton(
-                  onTap: () => Navigator.of(sheetCtx).pop(false),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              description,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.45,
-                color: tokens.inkSecondary,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: Material(
-                    color: tokens.pill,
-                    shape: const StadiumBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => Navigator.of(sheetCtx).pop(false),
-                      child: SizedBox(
-                        height: 44,
-                        child: Center(
-                          child: Text(
-                            '取消',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.inkPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Material(
-                    color: tokens.coralSoft,
-                    shape: const StadiumBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.mediumImpact();
-                        Navigator.of(sheetCtx).pop(true);
-                      },
-                      child: SizedBox(
-                        height: 44,
-                        child: Center(
-                          child: Text(
-                            confirmLabel,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.coral,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    },
-  );
 }
 
 class _StoredPhoto extends ConsumerWidget {
@@ -759,13 +569,13 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
     MealPhotoSlot? slot;
     try {
       slot = controller.capturePhotoSlot(photo.mealType);
-      final yes = await _showPhotoConfirmSheet(
+      final yes = await showBodyTraceConfirmSheet(
         context,
         title: '删除这张餐照？',
         description: '删除照片不影响已记录的食物营养。',
         confirmLabel: '删除',
       );
-      if (yes != true || !mounted || !controller.isPhotoSlotCurrent(slot)) {
+      if (!yes || !mounted || !controller.isPhotoSlotCurrent(slot)) {
         return;
       }
       await controller.deleteMealPhoto(photo);
@@ -776,10 +586,28 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
         return;
       }
       final remaining = _photos(ref.read(bodyTraceControllerProvider));
-      final messenger = ScaffoldMessenger.of(context);
       if (remaining.isEmpty) {
+        final tokens = context.tokens;
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        final marginBottom =
+            (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0;
+        final messenger = ScaffoldMessenger.maybeOf(context);
         Navigator.pop(context);
-        messenger.showSnackBar(const SnackBar(content: Text('餐照已删除')));
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              margin: EdgeInsets.fromLTRB(20, 0, 20, marginBottom),
+              backgroundColor: tokens.charcoal,
+              shape: const StadiumBorder(),
+              duration: const Duration(seconds: 3),
+              content: Text(
+                '餐照已删除',
+                style: TextStyle(fontSize: 13, color: tokens.inkOnDark),
+              ),
+            ),
+          );
         return;
       }
       final nextPage = _page.clamp(0, remaining.length - 1);
@@ -787,13 +615,14 @@ class _MealPhotoViewerState extends ConsumerState<_MealPhotoViewer> {
       if (_pages.hasClients && _pages.page?.round() != nextPage) {
         _pages.jumpToPage(nextPage);
       }
-      messenger.showSnackBar(const SnackBar(content: Text('餐照已删除')));
+      showBodyTraceToast(context, '餐照已删除', aboveDock: false);
     } catch (error) {
       if (mounted && (slot == null || controller.isPhotoSlotCurrent(slot))) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_photoErrorMessage(error, '餐照删除失败，请稍后重试。')),
-          ),
+        showBodyTraceToast(
+          context,
+          formatUserError(error, fallback: '餐照删除失败，请稍后重试。'),
+          isError: true,
+          aboveDock: false,
         );
       }
     } finally {

@@ -12,10 +12,10 @@ import '../../core/media/meal_gallery.dart';
 import '../../core/media/meal_photo_preparer.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/native/sticker_cutout_service.dart';
-import '../../core/network/api_client.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/bodytrace_tokens.dart';
+import '../../core/widgets/journal_form_widgets.dart';
 import '../journal/meal_photo_image.dart';
 
 class MealPhotoCamera extends ConsumerStatefulWidget {
@@ -544,9 +544,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
       }
     } catch (error) {
       if (_isCurrent(selection, slot)) {
-        final detail = error is ApiException
-            ? error.message
-            : (error is FormatException ? error.message : '请稍后重试。');
+        final detail = formatUserError(error, fallback: '请稍后重试。');
         setState(() {
           _error = '上传失败：$detail';
           _submitting = false;

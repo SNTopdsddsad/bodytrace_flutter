@@ -272,90 +272,13 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
   Future<void> _delete() async {
     if (_saving) return;
     final food = widget.food!;
-    final tokens = context.tokens;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: tokens.card,
-        elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(BodyTraceTokens.cardRadius),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '删除「${food.name}」？',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '已记录的历史饮食会保留当时的名称和营养快照。',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.5,
-                  color: tokens.inkSecondary,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    style: TextButton.styleFrom(
-                      backgroundColor: tokens.pill,
-                      foregroundColor: tokens.inkPrimary,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text(
-                      '取消',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    style: TextButton.styleFrom(
-                      backgroundColor: tokens.coralSoft,
-                      foregroundColor: tokens.coral,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text(
-                      '确认删除',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+    final confirmed = await showBodyTraceConfirmSheet(
+      context,
+      title: '删除「${food.name}」？',
+      description: '已记录的历史饮食会保留当时的名称和营养快照。',
+      confirmLabel: '确认删除',
     );
-    if (confirmed != true || !mounted || _saving) return;
+    if (!confirmed || !mounted || _saving) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -452,14 +375,36 @@ class _FoodEditorState extends ConsumerState<_FoodEditor> {
                       : '存入食物库',
                 ),
               ),
-              if (widget.food != null)
-                TextButton(
-                  onPressed: busy ? null : _delete,
-                  child: Text(
-                    '删除食物',
-                    style: TextStyle(color: tokens.coral),
+              if (widget.food != null) ...[
+                const SizedBox(height: 8),
+                Semantics(
+                  button: true,
+                  enabled: !busy,
+                  label: '删除食物',
+                  child: Material(
+                    color: busy ? tokens.pillMuted : tokens.coralSoft,
+                    borderRadius: BorderRadius.circular(999),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: busy ? null : _delete,
+                      borderRadius: BorderRadius.circular(999),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        child: Center(
+                          child: Text(
+                            '删除食物',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: busy ? tokens.inkMuted : tokens.coral,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
+              ],
             ],
           ),
         ),

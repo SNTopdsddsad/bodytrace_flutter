@@ -392,6 +392,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void>? _pendingMeasurementDeleteFlush;
   int _pendingMeasurementDeleteToken = 0;
   int _measurementNoticeId = 0;
+  ({String fingerprint, String requestId})? _pendingMeasurementCreate;
   final _demoMeasurements = <MeasurementEntry>[];
   final _stickerWrites = StreamController<String>.broadcast();
   final _photoRuns = <(String, MealType), CancelToken>{};
@@ -2240,8 +2241,15 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   }
 
   String _err(Object error) {
-    if (error is ApiException) return error.message;
-    return error.toString();
+    final String? msg = switch (error) {
+      ApiException e => e.message,
+      FormatException e => e.message,
+      AiError e => e.message,
+      _ => null,
+    };
+    final trimmed = msg?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return '请求失败，请稍后重试。';
   }
 }
 
