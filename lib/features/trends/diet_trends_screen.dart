@@ -830,7 +830,7 @@ class _ModeSegmentTrack extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: tokens.hairline,
+        color: tokens.isDark ? tokens.canvas : tokens.hairline,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
@@ -851,17 +851,11 @@ class _ModeSegmentTrack extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 7),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: value == selected ? tokens.card : Colors.transparent,
+                    color: value == selected
+                        ? (tokens.isDark ? tokens.pill : tokens.card)
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
-                    boxShadow: value == selected
-                        ? [
-                            BoxShadow(
-                              color: tokens.inkPrimary.withValues(alpha: 0.08),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : null,
+                    boxShadow: value == selected ? tokens.pillShadow : null,
                   ),
                   child: Text(
                     label,

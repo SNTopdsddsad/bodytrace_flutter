@@ -183,7 +183,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
         widget.referencePhotoBytes != null) {
       _mode = CaptureMode.input;
     } else {
-      _mode = _ctrl.lastCaptureMode;
+      _mode = _ctrl.resolveDefaultCaptureMode();
     }
     _view = widget.openHistory
         ? _InputView.history
@@ -390,7 +390,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     final tokens = context.tokens;
     await showDialog<void>(
       context: context,
-      barrierColor: tokens.charcoal.withValues(alpha: 0.85),
+      barrierColor: tokens.scrim.withValues(alpha: 0.85),
       builder: (ctx) => Dialog(
         backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.all(20),
@@ -1591,9 +1591,9 @@ class _MealDotButton extends StatelessWidget {
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: active ? tokens.card : Colors.transparent,
+              color: active ? tokens.elevatedPill : Colors.transparent,
               shape: BoxShape.circle,
-              boxShadow: active ? BodyTraceTokens.activePillShadow : null,
+              boxShadow: active ? tokens.pillShadow : null,
             ),
             alignment: Alignment.center,
             child: Text(

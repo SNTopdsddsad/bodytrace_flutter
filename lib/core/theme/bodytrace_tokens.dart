@@ -14,6 +14,7 @@ enum AmbientWash {
 @immutable
 class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   const BodyTraceTokens({
+    this.brightness = Brightness.light,
     required this.canvas,
     required this.card,
     required this.pill,
@@ -33,6 +34,7 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     required this.hairline,
   });
 
+  final Brightness brightness;
   final Color canvas;
   final Color card;
   final Color pill;
@@ -51,20 +53,22 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   final Color coral;
   final Color hairline;
 
+  bool get isDark => brightness == Brightness.dark;
+
   /// Soft pastel coral tint for swipe-to-delete capsules and destructive pills.
-  Color get coralSoft => Color.lerp(card, coral, 0.13)!;
+  Color get coralSoft => Color.lerp(card, coral, isDark ? 0.18 : 0.13)!;
 
   /// Soft pastel blue tint for AI / reference badges.
-  Color get blueSoft => Color.lerp(card, blue, 0.14)!;
+  Color get blueSoft => Color.lerp(card, blue, isDark ? 0.18 : 0.14)!;
 
   /// Soft pastel honey tint for warm tags and breakfast highlights.
-  Color get honeySoft => Color.lerp(card, honey, 0.22)!;
+  Color get honeySoft => Color.lerp(card, honey, isDark ? 0.18 : 0.22)!;
 
   /// Soft pastel peach tint for dinner tags and warm slot headers.
-  Color get peachSoft => Color.lerp(card, peach, 0.14)!;
+  Color get peachSoft => Color.lerp(card, peach, isDark ? 0.18 : 0.14)!;
 
   /// Soft pastel lavender tint for bedtime highlights.
-  Color get lavenderSoft => Color.lerp(card, lavender, 0.14)!;
+  Color get lavenderSoft => Color.lerp(card, lavender, isDark ? 0.18 : 0.14)!;
 
   /// Warm amber accent blending honey and peach for breakfast supplements.
   Color get amber => Color.lerp(honey, peach, 0.42)!;
@@ -75,8 +79,34 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Clear warm muted grey for missed habit dots (distinct from pill surface).
   Color get habitMissed => Color.lerp(pillMuted, inkMuted, 0.18)!;
 
-  /// Legible warm coral highlight inside dark charcoal overlays.
-  Color get coralOnDark => Color.lerp(coral, inkOnDark, 0.42)!;
+  /// Legible warm coral highlight inside primary [charcoal] capsules/overlays.
+  Color get coralOnDark => isDark
+      ? const Color(0xFFB34438)
+      : Color.lerp(coral, inkOnDark, 0.42)!;
+
+  /// Legible warm honey accent inside primary [charcoal] capsules/timers.
+  Color get honeyOnCharcoal => isDark ? const Color(0xFF8C5B0B) : honey;
+
+  /// Legible sage accent inside primary [charcoal] capsules/timers.
+  Color get sageOnCharcoal => isDark ? const Color(0xFF3E722E) : sage;
+
+  /// Elevated inner pill surface inside light-active segmented tracks.
+  Color get elevatedPill => isDark ? pillMuted : card;
+
+  /// Always-dark warm modal scrim (never inverted in dark mode).
+  Color get scrim => const Color(0xFF141312);
+
+  /// Crisp light overlay ink over live photographic camera pixels.
+  Color get cameraOverlayInk => const Color(0xFFFFFFFF);
+
+  /// Frosted floating dock surface with gentle separation on dark canvas.
+  Color get dockSurface => isDark
+      ? Color.lerp(card, pill, 0.45)!.withValues(alpha: 0.92)
+      : card.withValues(alpha: 0.90);
+
+  /// Default subtle four-point sparkle tint around stickers.
+  Color get stickerSparkle =>
+      isDark ? honey.withValues(alpha: 0.46) : const Color(0x66B8AA93);
 
   /// Deep warm bronze ink legible on warm parchment/gold membership strips.
   Color get proGoldInk => Color.lerp(inkPrimary, honey, 0.24)!;
@@ -85,7 +115,9 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   Color get proGoldMutedInk => Color.lerp(inkSecondary, honey, 0.22)!;
 
   /// Rich warm gold accent for stars and membership highlights.
-  Color get proGoldAccent => Color.lerp(honey, const Color(0xFF9E6B18), 0.38)!;
+  Color get proGoldAccent => isDark
+      ? Color.lerp(honey, inkPrimary, 0.10)!
+      : Color.lerp(honey, const Color(0xFF9E6B18), 0.38)!;
 
   /// Unified semantic colors for macronutrients and calorie goal feedback.
   Color get macroCarbs => honey;
@@ -119,6 +151,7 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   };
 
   static const BodyTraceTokens light = BodyTraceTokens(
+    brightness: Brightness.light,
     canvas: Color(0xFFF9F8F6),
     card: Color(0xFFFFFFFF),
     pill: Color(0xFFF3F1ED),
@@ -138,6 +171,28 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     hairline: Color(0xFFF1EFEA),
   );
 
+  /// Warm charcoal paper night-journal theme adhering to `docs/design.md`.
+  static const BodyTraceTokens dark = BodyTraceTokens(
+    brightness: Brightness.dark,
+    canvas: Color(0xFF141312),
+    card: Color(0xFF1E1C1A),
+    pill: Color(0xFF2A2724),
+    pillMuted: Color(0xFF35312D),
+    inkPrimary: Color(0xFFF2EFEA),
+    inkSecondary: Color(0xFFAEA8A0),
+    inkMuted: Color(0xFF8A847C),
+    inkOnDark: Color(0xFF1A1917),
+    charcoal: Color(0xFFF2EFEA),
+    sage: Color(0xFF82B96D),
+    sageSoft: Color(0xFF222E1F),
+    honey: Color(0xFFEBC878),
+    peach: Color(0xFFE79272),
+    blue: Color(0xFF78ACD4),
+    lavender: Color(0xFFA998DC),
+    coral: Color(0xFFE0766A),
+    hairline: Color(0xFF2D2A27),
+  );
+
   static const double pagePaddingH = 20;
   static const double sectionGap = 14;
   static const double cardRadius = 24;
@@ -153,12 +208,30 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     ),
   ];
 
+  static const List<BoxShadow> darkAiryCardShadow = [
+    BoxShadow(
+      color: Color(0x47000000),
+      blurRadius: 24,
+      spreadRadius: -10,
+      offset: Offset(0, 10),
+    ),
+  ];
+
   static const List<BoxShadow> floatingDockShadow = [
     BoxShadow(
       color: Color(0x1F211F1C),
       blurRadius: 26,
       spreadRadius: -8,
       offset: Offset(0, 10),
+    ),
+  ];
+
+  static const List<BoxShadow> darkFloatingDockShadow = [
+    BoxShadow(
+      color: Color(0x5C000000),
+      blurRadius: 28,
+      spreadRadius: -6,
+      offset: Offset(0, 12),
     ),
   ];
 
@@ -170,18 +243,93 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     ),
   ];
 
+  static const List<BoxShadow> darkActivePillShadow = [
+    BoxShadow(
+      color: Color(0x42000000),
+      blurRadius: 10,
+      offset: Offset(0, 2),
+    ),
+  ];
+
+  List<BoxShadow> get cardShadow =>
+      isDark ? darkAiryCardShadow : airyCardShadow;
+
+  List<BoxShadow> get dockShadow =>
+      isDark ? darkFloatingDockShadow : floatingDockShadow;
+
+  List<BoxShadow> get pillShadow =>
+      isDark ? darkActivePillShadow : activePillShadow;
+
+  List<BoxShadow> get fabShadow => isDark
+      ? const [
+          BoxShadow(
+            color: Color(0x52000000),
+            blurRadius: 14,
+            offset: Offset(0, 4),
+          ),
+        ]
+      : const [
+          BoxShadow(
+            color: Color(0x331E1D1B),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ];
+
   LinearGradient ambientGradient(AmbientWash wash) {
-    final (Color top, Color mid) = switch (wash) {
-      AmbientWash.green => (const Color(0xFFEAF6DE), const Color(0xFFF4F9EE)),
-      AmbientWash.yellow => (const Color(0xFFFFF2CF), const Color(0xFFFDF8EA)),
-      AmbientWash.peach => (const Color(0xFFFDE8DC), const Color(0xFFFDF4EE)),
-      AmbientWash.blue => (const Color(0xFFE8F3FB), const Color(0xFFF4F8FB)),
-      AmbientWash.sage => (const Color(0xFFE8F4E7), const Color(0xFFF3F8F2)),
-      AmbientWash.lavender => (
-        const Color(0xFFEFEAFA),
-        const Color(0xFFF6F4FB),
-      ),
-    };
+    final (Color top, Color mid) = isDark
+        ? switch (wash) {
+            AmbientWash.green => (
+              const Color(0xFF1B261B),
+              const Color(0xFF171D17),
+            ),
+            AmbientWash.yellow => (
+              const Color(0xFF282216),
+              const Color(0xFF1D1A14),
+            ),
+            AmbientWash.peach => (
+              const Color(0xFF291D19),
+              const Color(0xFF1E1815),
+            ),
+            AmbientWash.blue => (
+              const Color(0xFF18222B),
+              const Color(0xFF161A1E),
+            ),
+            AmbientWash.sage => (
+              const Color(0xFF1A241A),
+              const Color(0xFF171C17),
+            ),
+            AmbientWash.lavender => (
+              const Color(0xFF221D2B),
+              const Color(0xFF1B181F),
+            ),
+          }
+        : switch (wash) {
+            AmbientWash.green => (
+              const Color(0xFFEAF6DE),
+              const Color(0xFFF4F9EE),
+            ),
+            AmbientWash.yellow => (
+              const Color(0xFFFFF2CF),
+              const Color(0xFFFDF8EA),
+            ),
+            AmbientWash.peach => (
+              const Color(0xFFFDE8DC),
+              const Color(0xFFFDF4EE),
+            ),
+            AmbientWash.blue => (
+              const Color(0xFFE8F3FB),
+              const Color(0xFFF4F8FB),
+            ),
+            AmbientWash.sage => (
+              const Color(0xFFE8F4E7),
+              const Color(0xFFF3F8F2),
+            ),
+            AmbientWash.lavender => (
+              const Color(0xFFEFEAFA),
+              const Color(0xFFF6F4FB),
+            ),
+          };
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
@@ -190,12 +338,19 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     );
   }
 
-  Color _mealTint(String mealType) => switch (mealType) {
-    'breakfast' => const Color(0xFFFFF7E2),
-    'lunch' => const Color(0xFFEFF8E7),
-    'dinner' => const Color(0xFFFDEFE7),
-    _ => const Color(0xFFF3F0FA),
-  };
+  Color _mealTint(String mealType) => isDark
+      ? switch (mealType) {
+          'breakfast' => const Color(0xFF2C261B),
+          'lunch' => const Color(0xFF212A1F),
+          'dinner' => const Color(0xFF2D221D),
+          _ => const Color(0xFF26222E),
+        }
+      : switch (mealType) {
+          'breakfast' => const Color(0xFFFFF7E2),
+          'lunch' => const Color(0xFFEFF8E7),
+          'dinner' => const Color(0xFFFDEFE7),
+          _ => const Color(0xFFF3F0FA),
+        };
 
   LinearGradient mealStripGradient(String mealType) {
     final left = _mealTint(mealType);
@@ -207,8 +362,8 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     );
   }
 
-  /// Diagonal top-left pastel tint fading into pure white for unified meal
-  /// pouch cards on Screen 01.
+  /// Diagonal top-left pastel tint fading into the card surface for unified
+  /// meal pouch cards on Screen 01.
   LinearGradient mealPouchGradient(String mealType) {
     final topLeft = _mealTint(mealType);
     return LinearGradient(
@@ -224,7 +379,11 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     stops: const [0.0, 0.56, 1.0],
-    colors: [Color.lerp(card, lavender, 0.08)!, card, card],
+    colors: [
+      Color.lerp(card, lavender, isDark ? 0.12 : 0.08)!,
+      card,
+      card,
+    ],
   );
 
   /// Warm parchment-gold bookmark gradient for the BodyTrace Pro strip.
@@ -232,15 +391,22 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     stops: const [0.0, 0.52, 1.0],
-    colors: [
-      Color.lerp(card, honey, 0.22)!,
-      Color.lerp(card, honey, 0.36)!,
-      Color.lerp(Color.lerp(card, honey, 0.40)!, peach, 0.12)!,
-    ],
+    colors: isDark
+        ? [
+            Color.lerp(card, honey, 0.15)!,
+            Color.lerp(card, honey, 0.24)!,
+            Color.lerp(Color.lerp(card, honey, 0.26)!, peach, 0.12)!,
+          ]
+        : [
+            Color.lerp(card, honey, 0.22)!,
+            Color.lerp(card, honey, 0.36)!,
+            Color.lerp(Color.lerp(card, honey, 0.40)!, peach, 0.12)!,
+          ],
   );
 
   @override
   BodyTraceTokens copyWith({
+    Brightness? brightness,
     Color? canvas,
     Color? card,
     Color? pill,
@@ -260,6 +426,7 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
     Color? hairline,
   }) {
     return BodyTraceTokens(
+      brightness: brightness ?? this.brightness,
       canvas: canvas ?? this.canvas,
       card: card ?? this.card,
       pill: pill ?? this.pill,
@@ -284,6 +451,7 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   BodyTraceTokens lerp(ThemeExtension<BodyTraceTokens>? other, double t) {
     if (other is! BodyTraceTokens) return this;
     return BodyTraceTokens(
+      brightness: t < 0.5 ? brightness : other.brightness,
       canvas: Color.lerp(canvas, other.canvas, t)!,
       card: Color.lerp(card, other.card, t)!,
       pill: Color.lerp(pill, other.pill, t)!,
@@ -306,6 +474,11 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
 }
 
 extension BodyTraceTokensX on BuildContext {
-  BodyTraceTokens get tokens =>
-      Theme.of(this).extension<BodyTraceTokens>() ?? BodyTraceTokens.light;
+  BodyTraceTokens get tokens {
+    final ext = Theme.of(this).extension<BodyTraceTokens>();
+    if (ext != null) return ext;
+    return Theme.of(this).brightness == Brightness.dark
+        ? BodyTraceTokens.dark
+        : BodyTraceTokens.light;
+  }
 }

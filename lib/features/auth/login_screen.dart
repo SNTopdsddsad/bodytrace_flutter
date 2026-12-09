@@ -208,10 +208,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: Column(
               children: [
                 const SizedBox(height: 12),
-                const StickerHero(
+                StickerHero(
                   assetPath: StickerAssets.bun,
                   size: 112,
-                  sparkleColor: Color(0x809CB884),
+                  sparkleColor: tokens.sage.withValues(alpha: 0.56),
                 ),
                 const SizedBox(height: 10),
                 Text(

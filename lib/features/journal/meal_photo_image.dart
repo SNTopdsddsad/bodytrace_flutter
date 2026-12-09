@@ -51,7 +51,7 @@ class MealPhotoImage extends StatelessWidget {
         decoration: BoxDecoration(
           color: t.card,
           borderRadius: BorderRadius.circular(16),
-          boxShadow: BodyTraceTokens.airyCardShadow,
+          boxShadow: t.cardShadow,
         ),
         child: Padding(
           padding: EdgeInsets.all(thumbnail ? 4 : 8),
@@ -65,6 +65,23 @@ class MealPhotoImage extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
+        if (t.isDark)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    colors: [
+                      t.inkPrimary.withValues(alpha: thumbnail ? 0.06 : 0.08),
+                      t.inkPrimary.withValues(alpha: 0.02),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.52, 1.0],
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned.fill(
           child: Image.memory(
             png,

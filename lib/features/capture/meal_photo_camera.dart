@@ -763,7 +763,9 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                           child: IgnorePointer(
                             child: Padding(
                               padding: const EdgeInsets.all(18),
-                              child: CustomPaint(painter: _Reticle(t.card)),
+                              child: CustomPaint(
+                                painter: _Reticle(t.cameraOverlayInk),
+                              ),
                             ),
                           ),
                         ),
@@ -1035,7 +1037,7 @@ class _MealPhotoCameraState extends ConsumerState<MealPhotoCamera>
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: t.card,
-                        boxShadow: BodyTraceTokens.airyCardShadow,
+                        boxShadow: t.cardShadow,
                       ),
                       child: IconButton.filled(
                         tooltip: '拍照',
@@ -1115,10 +1117,10 @@ class _FocusRingIndicator extends StatelessWidget {
         height: 56,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: t.card.withValues(alpha: 0.16),
-          boxShadow: BodyTraceTokens.activePillShadow,
+          color: t.cameraOverlayInk.withValues(alpha: 0.16),
+          boxShadow: t.pillShadow,
           border: Border.all(
-            color: t.card.withValues(alpha: 0.92),
+            color: t.cameraOverlayInk.withValues(alpha: 0.92),
             width: 1.8,
           ),
         ),
@@ -1128,7 +1130,7 @@ class _FocusRingIndicator extends StatelessWidget {
           height: 6,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: t.card.withValues(alpha: 0.95),
+            color: t.cameraOverlayInk.withValues(alpha: 0.95),
           ),
         ),
       ),

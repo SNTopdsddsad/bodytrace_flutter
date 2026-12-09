@@ -343,7 +343,7 @@ class _FoodLibraryScreenState extends ConsumerState<FoodLibraryScreen> {
                       borderRadius: BorderRadius.circular(
                         BodyTraceTokens.cardRadius,
                       ),
-                      boxShadow: BodyTraceTokens.airyCardShadow,
+                      boxShadow: tokens.cardShadow,
                     ),
                     sliver: SliverPadding(
                       padding: const EdgeInsets.symmetric(

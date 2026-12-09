@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'bodytrace_tokens.dart';
@@ -7,23 +8,48 @@ class AppTheme {
 
   static const List<FontFeature> tabularNums = [FontFeature.tabularFigures()];
 
-  static ThemeData light() {
-    const tokens = BodyTraceTokens.light;
+  static ThemeData light() => _build(BodyTraceTokens.light);
+
+  static ThemeData dark() => _build(BodyTraceTokens.dark);
+
+  static ThemeData _build(BodyTraceTokens tokens) {
+    final isDark = tokens.isDark;
+    final colorScheme = isDark
+        ? ColorScheme.dark(
+            primary: tokens.charcoal,
+            onPrimary: tokens.inkOnDark,
+            secondary: tokens.sage,
+            onSecondary: tokens.inkOnDark,
+            surface: tokens.card,
+            onSurface: tokens.inkPrimary,
+            surfaceContainerHighest: tokens.pill,
+            error: tokens.coral,
+            onError: tokens.inkOnDark,
+          )
+        : ColorScheme.light(
+            primary: tokens.charcoal,
+            onPrimary: tokens.inkOnDark,
+            secondary: tokens.sage,
+            onSecondary: tokens.inkOnDark,
+            surface: tokens.card,
+            onSurface: tokens.inkPrimary,
+            surfaceContainerHighest: tokens.pill,
+            error: tokens.coral,
+            onError: tokens.inkOnDark,
+          );
+
     final base = ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
+      brightness: tokens.brightness,
       scaffoldBackgroundColor: tokens.canvas,
-      colorScheme: ColorScheme.light(
-        primary: tokens.charcoal,
-        onPrimary: tokens.inkOnDark,
-        secondary: tokens.sage,
-        onSecondary: tokens.inkOnDark,
-        surface: tokens.card,
-        onSurface: tokens.inkPrimary,
-        error: tokens.coral,
-        onError: tokens.inkOnDark,
+      colorScheme: colorScheme,
+      cupertinoOverrideTheme: CupertinoThemeData(
+        brightness: tokens.brightness,
+        primaryColor: tokens.charcoal,
+        scaffoldBackgroundColor: tokens.canvas,
+        barBackgroundColor: tokens.card,
       ),
-      extensions: const [tokens],
+      extensions: [tokens],
     );
 
     final iosTransition = base.pageTransitionsTheme.builders[TargetPlatform.iOS]!;
@@ -40,6 +66,22 @@ class AppTheme {
         color: tokens.hairline,
         thickness: 1,
         space: 1,
+      ),
+      iconTheme: IconThemeData(color: tokens.inkPrimary),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: tokens.charcoal,
+        selectionColor: tokens.sage.withValues(alpha: isDark ? 0.34 : 0.24),
+        selectionHandleColor: tokens.charcoal,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return tokens.inkOnDark;
+          return isDark ? tokens.inkSecondary : tokens.card;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return tokens.charcoal;
+          return tokens.pillMuted;
+        }),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -60,15 +102,21 @@ class AppTheme {
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: tokens.card,
         surfaceTintColor: Colors.transparent,
+        modalBarrierColor: tokens.scrim.withValues(alpha: isDark ? 0.64 : 0.42),
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: tokens.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: tokens.charcoal,
-        contentTextStyle: const TextStyle(
-          color: Colors.white,
+        contentTextStyle: TextStyle(
+          color: tokens.inkOnDark,
           fontSize: 13,
           fontWeight: FontWeight.w500,
         ),

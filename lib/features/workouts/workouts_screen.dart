@@ -801,7 +801,9 @@ class _Screen extends ConsumerState<WorkoutsScreen> {
                       child: trained
                           ? DecoratedBox(
                               decoration: BoxDecoration(
-                                color: selected ? tokens.honey : tokens.sage,
+                                color: selected
+                                    ? tokens.honeyOnCharcoal
+                                    : tokens.sage,
                                 shape: BoxShape.circle,
                               ),
                             )

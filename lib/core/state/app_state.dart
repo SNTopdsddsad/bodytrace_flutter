@@ -18,6 +18,7 @@ import '../domain/workout_helper.dart';
 import '../models/workout_models.dart';
 import 'package:flutter/foundation.dart'
     show kDebugMode, kIsWeb, listEquals, visibleForTesting;
+import 'package:flutter/material.dart' show ThemeMode;
 import '../models/trend_models.dart';
 import '../media/meal_sticker_regeneration.dart';
 import '../media/sticker_cache_store.dart';
@@ -67,6 +68,13 @@ enum AppSessionMode {
   demo,
   live,
 }
+
+ThemeMode? parseThemeMode(String? raw) => switch (raw) {
+  'system' => ThemeMode.system,
+  'light' => ThemeMode.light,
+  'dark' => ThemeMode.dark,
+  _ => null,
+};
 
 /// Lightweight one-shot feedback for offline cache fallbacks and reconnect attempts.
 class OfflineNotice {
@@ -126,6 +134,8 @@ class BodyTraceState {
     this.isOfflineCached = false,
     this.hasSavedSession = false,
     this.offlineNotice,
+    this.themeMode = ThemeMode.system,
+    this.captureDefaultMode = CaptureDefaultMode.lastUsed,
     this.errorMessage,
   });
 
@@ -170,6 +180,8 @@ class BodyTraceState {
   final bool isOfflineCached;
   final bool hasSavedSession;
   final OfflineNotice? offlineNotice;
+  final ThemeMode themeMode;
+  final CaptureDefaultMode captureDefaultMode;
 
   List<PendingMealPhoto> pendingPhotosFor(String date, MealType type) =>
       pendingPhotos.where((p) => p.slot.date == date && p.slot.mealType == type).toList();
@@ -227,6 +239,8 @@ class BodyTraceState {
     bool? isOfflineCached,
     bool? hasSavedSession,
     Object? offlineNotice = _unset,
+    ThemeMode? themeMode,
+    CaptureDefaultMode? captureDefaultMode,
     Object? errorMessage = _unset,
   }) {
     return BodyTraceState(
@@ -290,6 +304,8 @@ class BodyTraceState {
       offlineNotice: identical(offlineNotice, _unset)
           ? this.offlineNotice
           : offlineNotice as OfflineNotice?,
+      themeMode: themeMode ?? this.themeMode,
+      captureDefaultMode: captureDefaultMode ?? this.captureDefaultMode,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,
@@ -307,12 +323,18 @@ final localSnapshotCacheProvider = Provider<LocalSnapshotCache>(
   (ref) => LocalSnapshotCache(),
 );
 
+/// Optional preloaded [AppPreferences] injected in `main()` so persisted UI
+/// preferences like [ThemeMode] take effect from the very first frame.
+final appPreferencesProvider = Provider<AppPreferences?>((ref) => null);
+
 final bodyTraceControllerProvider =
     StateNotifierProvider<BodyTraceController, BodyTraceState>((ref) {
   final store = ref.watch(secureStoreProvider);
   final snapshotCache = ref.watch(localSnapshotCacheProvider);
+  final prefs = ref.watch(appPreferencesProvider);
   return BodyTraceController(
     secureStore: store,
+    prefs: prefs,
     snapshotCache: snapshotCache,
   );
 });
@@ -346,6 +368,14 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
             baseUrl: AppConfig.defaultBaseUrl(),
             selectedDate: BizDate.today(),
             today: BizDate.today(),
+            themeMode:
+                parseThemeMode(_prefs?.getString(StorageKeys.themeMode)) ??
+                ThemeMode.system,
+            captureDefaultMode:
+                CaptureDefaultMode.tryParse(
+                  _prefs?.getString(StorageKeys.captureDefaultMode),
+                ) ??
+                CaptureDefaultMode.lastUsed,
           ),
         ) {
     _aiClient = aiClient ?? DeepSeekClient();
@@ -406,7 +436,17 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   AppPreferences? _prefs;
   CaptureMode _lastCaptureMode = CaptureMode.camera;
   bool _captureModeTouched = false;
+  bool _themeModeTouched = false;
+  bool _captureDefaultTouched = false;
   CaptureMode get lastCaptureMode => _lastCaptureMode;
+
+  /// Resolves the initial mode when opening `QuickCaptureScreen` from the
+  /// center `+` button without an explicit target mode.
+  CaptureMode resolveDefaultCaptureMode() => switch (state.captureDefaultMode) {
+    CaptureDefaultMode.lastUsed => _lastCaptureMode,
+    CaptureDefaultMode.input => CaptureMode.input,
+    CaptureDefaultMode.camera => CaptureMode.camera,
+  };
 
   Future<void> setLastCaptureMode(CaptureMode mode) async {
     _captureModeTouched = true;
@@ -416,6 +456,33 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       await _prefs!.setString(
         StorageKeys.lastCaptureMode,
         _lastCaptureMode.name,
+      );
+    } catch (_) {
+      // Non-critical UI preference; keep in-memory choice even if persistence fails.
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeModeTouched = true;
+    state = state.copyWith(themeMode: mode);
+    try {
+      _prefs ??= await AppPreferences.create();
+      if (!mounted) return;
+      await _prefs!.setString(StorageKeys.themeMode, state.themeMode.name);
+    } catch (_) {
+      // Non-critical UI preference; keep in-memory choice even if persistence fails.
+    }
+  }
+
+  Future<void> setCaptureDefaultMode(CaptureDefaultMode mode) async {
+    _captureDefaultTouched = true;
+    state = state.copyWith(captureDefaultMode: mode);
+    try {
+      _prefs ??= await AppPreferences.create();
+      if (!mounted) return;
+      await _prefs!.setString(
+        StorageKeys.captureDefaultMode,
+        state.captureDefaultMode.name,
       );
     } catch (_) {
       // Non-critical UI preference; keep in-memory choice even if persistence fails.
@@ -654,6 +721,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       selectedDate: today,
       hasSavedSession: hasSavedSession,
       isOfflineCached: false,
+      themeMode: state.themeMode,
+      captureDefaultMode: state.captureDefaultMode,
       errorMessage: message,
     );
   }
@@ -669,6 +738,31 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       if (savedCaptureMode != null) {
         _lastCaptureMode = savedCaptureMode;
       }
+    }
+    var restoredThemeMode = state.themeMode;
+    if (!_themeModeTouched) {
+      final savedTheme = parseThemeMode(
+        _prefs?.getString(StorageKeys.themeMode),
+      );
+      if (savedTheme != null) {
+        restoredThemeMode = savedTheme;
+      }
+    }
+    var restoredCaptureDefault = state.captureDefaultMode;
+    if (!_captureDefaultTouched) {
+      final savedDefault = CaptureDefaultMode.tryParse(
+        _prefs?.getString(StorageKeys.captureDefaultMode),
+      );
+      if (savedDefault != null) {
+        restoredCaptureDefault = savedDefault;
+      }
+    }
+    if (restoredThemeMode != state.themeMode ||
+        restoredCaptureDefault != state.captureDefaultMode) {
+      state = state.copyWith(
+        themeMode: restoredThemeMode,
+        captureDefaultMode: restoredCaptureDefault,
+      );
     }
     final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
     final invalidSavedUrl =
@@ -985,6 +1079,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       deepSeekKeyConfigured: _aiConfig != null,
       user: session.user,
       pendingPhotos: pending,
+      themeMode: state.themeMode,
+      captureDefaultMode: state.captureDefaultMode,
     );
     await refreshAll();
   }
@@ -1083,6 +1179,8 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
       goals: fixtures.goals,
       profile: fixtures.profile,
       busy: false,
+      themeMode: state.themeMode,
+      captureDefaultMode: state.captureDefaultMode,
       errorMessage: null,
     );
   }

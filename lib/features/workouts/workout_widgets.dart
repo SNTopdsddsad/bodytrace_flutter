@@ -158,7 +158,7 @@ class WorkoutTopActionPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
-        boxShadow: filled || !enabled ? null : BodyTraceTokens.airyCardShadow,
+        boxShadow: filled || !enabled ? null : tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,

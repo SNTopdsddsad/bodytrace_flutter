@@ -54,14 +54,14 @@ class FloatingDock extends StatelessWidget {
             height: 58,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(999),
-              boxShadow: BodyTraceTokens.floatingDockShadow,
+              boxShadow: tokens.dockShadow,
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(999),
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
                 child: Container(
-                  color: tokens.card.withValues(alpha: 0.90),
+                  color: tokens.dockSurface,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Row(
                     children: [
@@ -96,13 +96,7 @@ class FloatingDock extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: tokens.charcoal,
                                 shape: BoxShape.circle,
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x331E1D1B),
-                                    blurRadius: 12,
-                                    offset: Offset(0, 4),
-                                  ),
-                                ],
+                                boxShadow: tokens.fabShadow,
                               ),
                               child: Icon(
                                 Icons.add_rounded,

@@ -644,7 +644,7 @@ class _TopActionPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
-        boxShadow: filled || !enabled ? null : BodyTraceTokens.airyCardShadow,
+        boxShadow: filled || !enabled ? null : tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -1802,7 +1802,7 @@ class _DateSelectorPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.card.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(999),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -1885,7 +1885,7 @@ class _ReminderEntryPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.card.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(999),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,

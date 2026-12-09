@@ -952,7 +952,7 @@ class _MetricPocketCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(BodyTraceTokens.miniCardRadius),
-          boxShadow: active ? BodyTraceTokens.airyCardShadow : null,
+          boxShadow: active ? tokens.cardShadow : null,
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -1210,7 +1210,7 @@ class _MeasurementUndoBar extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.charcoal,
           borderRadius: BorderRadius.circular(999),
-          boxShadow: BodyTraceTokens.floatingDockShadow,
+          boxShadow: tokens.dockShadow,
         ),
         child: Row(
           children: [
@@ -1229,7 +1229,7 @@ class _MeasurementUndoBar extends StatelessWidget {
             TextButton(
               onPressed: onUndo,
               style: TextButton.styleFrom(
-                foregroundColor: tokens.honey,
+                foregroundColor: tokens.honeyOnCharcoal,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 4,

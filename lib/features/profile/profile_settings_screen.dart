@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/models/meal_models.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/network/api_client.dart';
 import '../../core/network/debug_log_store.dart';
@@ -204,7 +205,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Group 2: Preferences & On-device Capabilities (Read-only with clear right values)
+                  // Group 2: Preferences & On-device Capabilities
                   const _SettingsSectionHeader('偏好与本机能力'),
                   AiryCard(
                     padding: const EdgeInsets.symmetric(
@@ -213,6 +214,79 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                     ),
                     child: Column(
                       children: [
+                        _SettingsSegmentedRow<ThemeMode>(
+                          key: const ValueKey('settings-theme-mode-row'),
+                          icon: switch (state.themeMode) {
+                            ThemeMode.dark => Icons.dark_mode_outlined,
+                            ThemeMode.light => Icons.light_mode_outlined,
+                            ThemeMode.system => Icons.contrast_rounded,
+                          },
+                          iconBg: tokens.lavenderSoft,
+                          iconColor: tokens.lavender,
+                          title: '外观主题',
+                          subtitle: switch (state.themeMode) {
+                            ThemeMode.system => '跟随系统外观，自动在浅色与暗夜手账间切换',
+                            ThemeMode.light => '固定浅色手账 · 暖奶白纸面与柔粉晕染',
+                            ThemeMode.dark => '固定暗夜手账 · 暖深炭纸面与低眩光层次',
+                          },
+                          selected: state.themeMode,
+                          items: const [
+                            (ThemeMode.system, '跟随系统'),
+                            (ThemeMode.light, '浅色'),
+                            (ThemeMode.dark, '深色'),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (mode) => ref
+                                    .read(bodyTraceControllerProvider.notifier)
+                                    .setThemeMode(mode),
+                        ),
+                        const Divider(),
+                        _SettingsSegmentedRow<CaptureDefaultMode>(
+                          key: const ValueKey('settings-capture-default-row'),
+                          icon: Icons.add_circle_outline_rounded,
+                          iconBg: tokens.sageSoft,
+                          iconColor: tokens.sage,
+                          title: '底部 + 默认打开',
+                          subtitle: switch (state.captureDefaultMode) {
+                            CaptureDefaultMode.lastUsed =>
+                              '记住上次在相机与输入台之间的选择',
+                            CaptureDefaultMode.input =>
+                              '每次点底部 + 直接进入文字、搜库与 AI 输入台',
+                            CaptureDefaultMode.camera =>
+                              '每次点底部 + 直接打开一拍即贴餐照相机',
+                          },
+                          selected: state.captureDefaultMode,
+                          items: const [
+                            (CaptureDefaultMode.lastUsed, '上次使用'),
+                            (CaptureDefaultMode.input, '输入台'),
+                            (CaptureDefaultMode.camera, '相机'),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (mode) => ref
+                                    .read(bodyTraceControllerProvider.notifier)
+                                    .setCaptureDefaultMode(mode),
+                        ),
+                        const Divider(),
+                        _SettingsTile(
+                          key: const ValueKey(
+                            'settings-supplement-reminder-tile',
+                          ),
+                          icon: Icons.notifications_none_rounded,
+                          iconBg: tokens.honeySoft,
+                          iconColor: tokens.proGoldAccent,
+                          title: '补剂昼夜提醒',
+                          subtitle: reminderSubtitle,
+                          trailing: _StatusChip(
+                            label: reminderChipLabel,
+                            active: reminderActive,
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => showSupplementReminderSheet(context),
+                        ),
+                        const Divider(),
                         _SettingsTile(
                           icon: Icons.schedule_rounded,
                           iconBg: tokens.lavenderSoft,
@@ -229,22 +303,6 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           title: '一拍即贴端侧抠图引擎',
                           subtitle: '当前设备离线运行，不上传原图',
                           trailingValue: _platformCutoutLabel(),
-                        ),
-                        const Divider(),
-                        _SettingsTile(
-                          key: const ValueKey('settings-supplement-reminder-tile'),
-                          icon: Icons.notifications_none_rounded,
-                          iconBg: tokens.honeySoft,
-                          iconColor: tokens.proGoldAccent,
-                          title: '补剂昼夜提醒',
-                          subtitle: reminderSubtitle,
-                          trailing: _StatusChip(
-                            label: reminderChipLabel,
-                            active: reminderActive,
-                          ),
-                          onTap: _busy
-                              ? null
-                              : () => showSupplementReminderSheet(context),
                         ),
                       ],
                     ),
@@ -628,6 +686,149 @@ class _SettingsTile extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: content,
+    );
+  }
+}
+
+class _SettingsSegmentedRow<T> extends StatelessWidget {
+  const _SettingsSegmentedRow({
+    super.key,
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    required this.items,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final List<(T value, String label)> items;
+  final T selected;
+  final ValueChanged<T>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final disabled = onChanged == null;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 17, color: iconColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: tokens.pill,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              children: [
+                for (final (value, label) in items)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: value == selected,
+                      enabled: !disabled,
+                      label: '$title $label',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: disabled || value == selected
+                            ? null
+                            : () {
+                                HapticFeedback.selectionClick();
+                                onChanged!(value);
+                              },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: value == selected
+                                ? (disabled
+                                      ? tokens.pillMuted
+                                      : tokens.charcoal)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: value == selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: value == selected
+                                  ? (disabled
+                                        ? tokens.inkMuted
+                                        : tokens.inkOnDark)
+                                  : (disabled
+                                        ? tokens.inkMuted
+                                        : tokens.inkSecondary),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

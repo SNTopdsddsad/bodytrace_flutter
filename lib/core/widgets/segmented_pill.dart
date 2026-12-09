@@ -36,8 +36,12 @@ class SegmentedPill<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final trackColor = switch (style) {
-      SegmentedPillStyle.darkActive => tokens.card.withValues(alpha: 0.78),
-      SegmentedPillStyle.lightActive => tokens.card.withValues(alpha: 0.66),
+      SegmentedPillStyle.darkActive => tokens.card.withValues(
+        alpha: tokens.isDark ? 0.86 : 0.78,
+      ),
+      SegmentedPillStyle.lightActive => tokens.card.withValues(
+        alpha: tokens.isDark ? 0.78 : 0.66,
+      ),
       SegmentedPillStyle.onCard => tokens.pill,
     };
 
@@ -88,7 +92,7 @@ class _SegmentItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final darkPill = style != SegmentedPillStyle.lightActive;
-    final activeBg = darkPill ? tokens.charcoal : tokens.card;
+    final activeBg = darkPill ? tokens.charcoal : tokens.elevatedPill;
     final activeFg = darkPill ? tokens.inkOnDark : tokens.inkPrimary;
 
     return GestureDetector(
@@ -105,7 +109,7 @@ class _SegmentItem extends StatelessWidget {
           color: active ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(999),
           boxShadow: active && style == SegmentedPillStyle.lightActive
-              ? BodyTraceTokens.activePillShadow
+              ? tokens.pillShadow
               : null,
         ),
         child: Text(

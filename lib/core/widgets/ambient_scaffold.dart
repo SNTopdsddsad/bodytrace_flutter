@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/bodytrace_tokens.dart';
 
 /// Base screen canvas with the signature v2 top pastel ambient wash fading
-/// smoothly into the `#F9F8F6` milk-paper background.
+/// smoothly into the paper canvas background (warm milk-white in light mode,
+/// deep charcoal paper in dark mode).
 class AmbientScaffold extends StatelessWidget {
   const AmbientScaffold({
     super.key,
@@ -21,38 +23,52 @@ class AmbientScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Scaffold(
-      backgroundColor: tokens.canvas,
-      extendBody: bottomOverlay != null,
-      bottomNavigationBar: bottomOverlay == null
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [bottomOverlay!],
-            ),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 320),
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                gradient: tokens.ambientGradient(wash),
+    final overlayStyle = tokens.isDark
+        ? SystemUiOverlayStyle.light.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: tokens.canvas,
+            systemNavigationBarIconBrightness: Brightness.light,
+          )
+        : SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+            systemNavigationBarColor: tokens.canvas,
+            systemNavigationBarIconBrightness: Brightness.dark,
+          );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        backgroundColor: tokens.canvas,
+        extendBody: bottomOverlay != null,
+        bottomNavigationBar: bottomOverlay == null
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [bottomOverlay!],
+              ),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 320),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
+                  gradient: tokens.ambientGradient(wash),
+                ),
               ),
             ),
-          ),
-          SafeArea(
-            bottom: safeBottom,
-            child: body,
-          ),
-        ],
+            SafeArea(
+              bottom: safeBottom,
+              child: body,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Borderless pure-white floating card (`24pt` radius + diffused warm shadow).
+/// Borderless floating card (`24pt` radius + diffused warm shadow).
 class AiryCard extends StatelessWidget {
   const AiryCard({
     super.key,
@@ -78,7 +94,7 @@ class AiryCard extends StatelessWidget {
         color: gradient == null ? tokens.card : null,
         gradient: gradient,
         borderRadius: BorderRadius.circular(radius),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,

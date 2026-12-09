@@ -272,7 +272,7 @@ class _SettingsCapsuleButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.card.withValues(alpha: 0.84),
         borderRadius: BorderRadius.circular(999),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -838,7 +838,7 @@ class _DailyGoalsCard extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: tokens.card,
                         borderRadius: BorderRadius.circular(999),
-                        boxShadow: BodyTraceTokens.activePillShadow,
+                        boxShadow: tokens.pillShadow,
                       ),
                       child: Material(
                         type: MaterialType.transparency,

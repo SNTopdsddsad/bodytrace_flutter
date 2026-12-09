@@ -125,7 +125,7 @@ class _LogEntryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final badgeBg = entry.isError ? const Color(0xFFFCEBE8) : tokens.sageSoft;
+    final badgeBg = entry.isError ? tokens.coralSoft : tokens.sageSoft;
     final badgeFg = entry.isError ? tokens.coral : tokens.sage;
     final statusLabel = entry.statusCode?.toString() ?? entry.dioErrorType ?? 'ERR';
 
@@ -134,7 +134,7 @@ class _LogEntryCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.card,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -236,7 +236,7 @@ class _CodeBlock extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: isError ? const Color(0xFFFDF1EF) : tokens.pill,
+        color: isError ? tokens.coralSoft : tokens.pill,
         borderRadius: BorderRadius.circular(10),
       ),
       child: SelectableText(

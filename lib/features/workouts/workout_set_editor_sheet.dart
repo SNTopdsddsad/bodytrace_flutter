@@ -795,7 +795,7 @@ class _QuickStepPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         boxShadow: onTap == null || selected
             ? null
-            : BodyTraceTokens.activePillShadow,
+            : tokens.pillShadow,
       ),
       child: Material(
         type: MaterialType.transparency,

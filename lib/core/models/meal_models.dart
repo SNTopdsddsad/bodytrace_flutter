@@ -34,6 +34,26 @@ enum CaptureMode {
   }
 }
 
+/// User-configured default tab when opening `QuickCaptureScreen` from the
+/// center `+` button on `FloatingDock`.
+enum CaptureDefaultMode {
+  lastUsed('上次使用'),
+  input('输入台'),
+  camera('相机');
+
+  const CaptureDefaultMode(this.label);
+
+  final String label;
+
+  static CaptureDefaultMode? tryParse(String? raw) {
+    if (raw == null) return null;
+    for (final mode in CaptureDefaultMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return null;
+  }
+}
+
 class MacroTotals {
   const MacroTotals({
     required this.calories,

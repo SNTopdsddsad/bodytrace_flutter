@@ -918,6 +918,8 @@ class _DraftCardState extends State<_DraftCard> {
                       Switch.adaptive(
                         value: d.saveToLibrary,
                         activeTrackColor: tokens.charcoal,
+                        activeThumbColor: tokens.inkOnDark,
+                        inactiveTrackColor: tokens.pillMuted,
                         onChanged: widget.busy
                             ? null
                             : (v) {

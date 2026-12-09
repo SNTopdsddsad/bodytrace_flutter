@@ -123,7 +123,7 @@ class FoodSearchField extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: field,
     );
@@ -181,7 +181,7 @@ class _FoodDataViewState extends ConsumerState<FoodDataView> {
           decoration: BoxDecoration(
             color: tokens.card,
             borderRadius: BorderRadius.circular(BodyTraceTokens.miniCardRadius),
-            boxShadow: BodyTraceTokens.airyCardShadow,
+            boxShadow: tokens.cardShadow,
           ),
           child: Column(
             children: [

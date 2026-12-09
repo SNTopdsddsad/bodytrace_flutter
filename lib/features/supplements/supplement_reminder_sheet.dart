@@ -833,9 +833,11 @@ class _SoftSwitch extends StatelessWidget {
                 width: 18,
                 height: 18,
                 decoration: BoxDecoration(
-                  color: tokens.card,
+                  color: value
+                      ? tokens.inkOnDark
+                      : (tokens.isDark ? tokens.inkSecondary : tokens.card),
                   shape: BoxShape.circle,
-                  boxShadow: BodyTraceTokens.activePillShadow,
+                  boxShadow: tokens.pillShadow,
                 ),
               ),
             ),
@@ -894,6 +896,7 @@ Future<ReminderTimeOfDay?> _showReminderTimePickerSheet(
               height: 188,
               child: CupertinoTheme(
                 data: CupertinoThemeData(
+                  brightness: tokens.brightness,
                   textTheme: CupertinoTextThemeData(
                     dateTimePickerTextStyle: TextStyle(
                       fontSize: 20,

@@ -356,7 +356,7 @@ class _OfflineCacheBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.card.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(999),
-        boxShadow: BodyTraceTokens.airyCardShadow,
+        boxShadow: tokens.cardShadow,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),

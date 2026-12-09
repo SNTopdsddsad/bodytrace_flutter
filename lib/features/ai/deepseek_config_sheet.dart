@@ -466,6 +466,8 @@ class _ConfigState extends ConsumerState<_ConfigSheet> {
                         key: const ValueKey('ai_supports_vision_switch'),
                         value: supportsVision,
                         activeTrackColor: tokens.charcoal,
+                        activeThumbColor: tokens.inkOnDark,
+                        inactiveTrackColor: tokens.pillMuted,
                         onChanged: busy
                             ? null
                             : (v) => setState(() => supportsVision = v),

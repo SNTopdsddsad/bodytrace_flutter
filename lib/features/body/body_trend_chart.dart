@@ -386,7 +386,7 @@ class _MiniPillOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final activeBg = darkActive ? tokens.charcoal : tokens.card;
+    final activeBg = darkActive ? tokens.charcoal : tokens.elevatedPill;
     final activeFg = darkActive ? tokens.inkOnDark : tokens.inkPrimary;
     return Semantics(
       button: true,
@@ -403,9 +403,7 @@ class _MiniPillOption extends StatelessWidget {
           decoration: BoxDecoration(
             color: active ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
-            boxShadow: active && !darkActive
-                ? BodyTraceTokens.activePillShadow
-                : null,
+            boxShadow: active && !darkActive ? tokens.pillShadow : null,
           ),
           child: Text(
             label,

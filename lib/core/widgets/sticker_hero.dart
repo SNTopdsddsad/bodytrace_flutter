@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/bodytrace_tokens.dart';
+
 /// Bundled photo-realistic die-cut sticker asset paths (`512x512` transparent PNG).
 class StickerAssets {
   const StickerAssets._();
@@ -31,7 +33,9 @@ class StickerAssets {
 }
 
 /// Renders a die-cut transparent PNG sticker with optional Hero transition and
-/// signature pastel four-point `✦` sparkles.
+/// signature pastel four-point `✦` sparkles. In dark mode, adds a gentle
+/// diffused warm backdrop halo and subtle grounding shadow so white-bordered
+/// stickers sit naturally on dark charcoal paper without harsh glow.
 class StickerHero extends StatelessWidget {
   const StickerHero({
     super.key,
@@ -39,7 +43,7 @@ class StickerHero extends StatelessWidget {
     this.size = 148,
     this.heroTag,
     this.showSparkles = true,
-    this.sparkleColor = const Color(0x66B8AA93),
+    this.sparkleColor,
     this.tiltRadians = 0,
   });
 
@@ -47,11 +51,14 @@ class StickerHero extends StatelessWidget {
   final double size;
   final Object? heroTag;
   final bool showSparkles;
-  final Color sparkleColor;
+  final Color? sparkleColor;
   final double tiltRadians;
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final effectiveSparkle = sparkleColor ?? tokens.stickerSparkle;
+
     Widget image = Transform.rotate(
       angle: tiltRadians,
       child: Image.asset(
@@ -65,6 +72,41 @@ class StickerHero extends StatelessWidget {
 
     if (heroTag != null) {
       image = Hero(tag: heroTag!, child: image);
+    }
+
+    if (tokens.isDark) {
+      image = Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          IgnorePointer(
+            child: Container(
+              width: size * 0.92,
+              height: size * 0.92,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    tokens.inkPrimary.withValues(alpha: 0.08),
+                    tokens.inkPrimary.withValues(alpha: 0.025),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.52, 1.0],
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: tokens.scrim.withValues(alpha: 0.34),
+                    blurRadius: size * 0.16,
+                    spreadRadius: -size * 0.12,
+                    offset: Offset(0, size * 0.06),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          image,
+        ],
+      );
     }
 
     if (!showSparkles) {
@@ -87,7 +129,7 @@ class StickerHero extends StatelessWidget {
             right: isCompact ? 2 : 8,
             child: _FourPointSparkle(
               size: isCompact ? 10 : 13,
-              color: sparkleColor,
+              color: effectiveSparkle,
             ),
           ),
           Positioned(
@@ -95,7 +137,7 @@ class StickerHero extends StatelessWidget {
             left: isCompact ? 3 : 10,
             child: _FourPointSparkle(
               size: isCompact ? 8 : 10,
-              color: sparkleColor.withValues(alpha: 0.55),
+              color: effectiveSparkle.withValues(alpha: 0.55),
             ),
           ),
           Positioned(
@@ -103,7 +145,7 @@ class StickerHero extends StatelessWidget {
             left: isCompact ? 0 : 2,
             child: _FourPointSparkle(
               size: isCompact ? 5.5 : 7,
-              color: sparkleColor.withValues(alpha: 0.42),
+              color: effectiveSparkle.withValues(alpha: 0.42),
             ),
           ),
           image,

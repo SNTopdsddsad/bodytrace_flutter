@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/network/secure_store.dart';
 import 'core/notifications/supplement_reminder_provider.dart';
 import 'core/state/app_state.dart';
 import 'core/theme/app_theme.dart';
@@ -11,10 +12,16 @@ import 'core/widgets/sticker_hero.dart';
 import 'features/auth/login_screen.dart';
 import 'features/shell/app_shell.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
-  runApp(const ProviderScope(child: BodyTraceApp()));
+  final prefs = await AppPreferences.create();
+  runApp(
+    ProviderScope(
+      overrides: [appPreferencesProvider.overrideWithValue(prefs)],
+      child: const BodyTraceApp(),
+    ),
+  );
 }
 
 class BodyTraceApp extends ConsumerWidget {
@@ -25,6 +32,9 @@ class BodyTraceApp extends ConsumerWidget {
     final mode = ref.watch(
       bodyTraceControllerProvider.select((state) => state.mode),
     );
+    final themeMode = ref.watch(
+      bodyTraceControllerProvider.select((state) => state.themeMode),
+    );
     // Keep supplement reminder lifecycle observer alive across session changes.
     ref.watch(supplementReminderControllerProvider.select((s) => s.scopeId));
 
@@ -34,6 +44,8 @@ class BodyTraceApp extends ConsumerWidget {
       title: 'BodyTrace',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: themeMode,
       scrollBehavior: const BodyTraceScrollBehavior(),
       builder: (context, child) => GestureDetector(
         behavior: HitTestBehavior.translucent,

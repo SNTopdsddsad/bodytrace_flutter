@@ -149,7 +149,7 @@ Future<T?> showMealContextPillMenu<T>({
     context: context,
     barrierDismissible: true,
     barrierLabel: '关闭快捷菜单',
-    barrierColor: tokens.charcoal.withValues(alpha: 0.14),
+    barrierColor: tokens.scrim.withValues(alpha: tokens.isDark ? 0.42 : 0.14),
     transitionDuration: const Duration(milliseconds: 160),
     pageBuilder: (dialogContext, _, _) {
       final media = MediaQuery.of(dialogContext);
@@ -182,7 +182,7 @@ Future<T?> showMealContextPillMenu<T>({
                     decoration: BoxDecoration(
                       color: tokens.charcoal,
                       borderRadius: BorderRadius.circular(999),
-                      boxShadow: BodyTraceTokens.floatingDockShadow,
+                      boxShadow: tokens.dockShadow,
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
@@ -687,7 +687,7 @@ class MealDeleteUndoBar extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(999),
-            boxShadow: BodyTraceTokens.floatingDockShadow,
+            boxShadow: tokens.dockShadow,
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(999),
@@ -703,7 +703,7 @@ class MealDeleteUndoBar extends StatelessWidget {
                           width: 6,
                           height: 6,
                           decoration: BoxDecoration(
-                            color: tokens.honey,
+                            color: tokens.honeyOnCharcoal,
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -730,7 +730,7 @@ class MealDeleteUndoBar extends StatelessWidget {
                             backgroundColor: tokens.inkOnDark.withValues(
                               alpha: 0.14,
                             ),
-                            foregroundColor: tokens.honey,
+                            foregroundColor: tokens.honeyOnCharcoal,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
                               vertical: 6,
@@ -764,7 +764,9 @@ class MealDeleteUndoBar extends StatelessWidget {
                         child: FractionallySizedBox(
                           widthFactor: value.clamp(0.0, 1.0),
                           child: Container(
-                            color: tokens.honey.withValues(alpha: 0.8),
+                            color: tokens.honeyOnCharcoal.withValues(
+                              alpha: 0.85,
+                            ),
                           ),
                         ),
                       ),

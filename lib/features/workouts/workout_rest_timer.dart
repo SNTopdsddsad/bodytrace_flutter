@@ -314,7 +314,7 @@ class WorkoutRestTimerTopChip extends ConsumerWidget {
     if (timer.running || timer.remainingSeconds > 0) {
       return _TimerChipShell(
         background: timer.running ? tokens.charcoal : tokens.card.withValues(alpha: 0.94),
-        shadow: timer.running ? null : BodyTraceTokens.airyCardShadow,
+        shadow: timer.running ? null : tokens.cardShadow,
         onTap: () {
           HapticFeedback.selectionClick();
           notifier.togglePanel();
@@ -325,7 +325,9 @@ class WorkoutRestTimerTopChip extends ConsumerWidget {
             Icon(
               Icons.timer_outlined,
               size: 14,
-              color: timer.running ? tokens.honey : tokens.inkSecondary,
+              color: timer.running
+                  ? tokens.honeyOnCharcoal
+                  : tokens.inkSecondary,
             ),
             const SizedBox(width: 4),
             Text(
@@ -418,7 +420,9 @@ class WorkoutRestTimerFloatingBar extends ConsumerWidget {
 
     if (!timer.panelVisible) return const SizedBox.shrink();
 
-    final accentColor = timer.finished ? tokens.honey : tokens.sage;
+    final accentColor = timer.finished
+        ? tokens.honeyOnCharcoal
+        : tokens.sageOnCharcoal;
     final displayText = timer.finished
         ? '休息结束'
         : timer.remainingSeconds > 0
@@ -429,7 +433,7 @@ class WorkoutRestTimerFloatingBar extends ConsumerWidget {
       decoration: BoxDecoration(
         color: tokens.charcoal,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: BodyTraceTokens.floatingDockShadow,
+        boxShadow: tokens.dockShadow,
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
@@ -469,7 +473,7 @@ class WorkoutRestTimerFloatingBar extends ConsumerWidget {
                         style: TextStyle(
                           fontSize: 10.5,
                           color: timer.finished
-                              ? tokens.honey
+                              ? tokens.honeyOnCharcoal
                               : tokens.inkOnDark.withValues(alpha: 0.66),
                         ),
                       ),
@@ -483,7 +487,7 @@ class WorkoutRestTimerFloatingBar extends ConsumerWidget {
                             fontSize: 17,
                             fontWeight: FontWeight.w700,
                             color: timer.finished
-                                ? tokens.honey
+                                ? tokens.honeyOnCharcoal
                                 : tokens.inkOnDark,
                             fontFeatures: AppTheme.tabularNums,
                           ),
@@ -613,7 +617,9 @@ class WorkoutRestTimerInlineBar extends ConsumerWidget {
                   ? Icons.notifications_active_outlined
                   : Icons.timer_outlined,
               size: 15,
-              color: timer.finished ? tokens.honey : tokens.sage,
+              color: timer.finished
+                  ? tokens.honeyOnCharcoal
+                  : tokens.sageOnCharcoal,
             ),
             const SizedBox(width: 5),
             Expanded(
@@ -628,7 +634,9 @@ class WorkoutRestTimerInlineBar extends ConsumerWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: timer.finished ? tokens.honey : tokens.inkOnDark,
+                    color: timer.finished
+                        ? tokens.honeyOnCharcoal
+                        : tokens.inkOnDark,
                     fontFeatures: AppTheme.tabularNums,
                   ),
                 ),
