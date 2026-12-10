@@ -6,6 +6,7 @@ enum BodyTraceWidgetWash {
   case green
   case sage
   case yellow
+  case peach
   case lavender
 }
 
@@ -89,6 +90,9 @@ struct BodyTraceWidgetPalette {
       case .yellow:
         top = Color(hex: 0x282216)
         mid = Color(hex: 0x1D1A14)
+      case .peach:
+        top = Color(hex: 0x291D19)
+        mid = Color(hex: 0x1E1815)
       case .lavender:
         top = Color(hex: 0x221D2B)
         mid = Color(hex: 0x1B181F)
@@ -104,6 +108,9 @@ struct BodyTraceWidgetPalette {
       case .yellow:
         top = Color(hex: 0xFFF2CF)
         mid = Color(hex: 0xFDF8EA)
+      case .peach:
+        top = Color(hex: 0xFDE8DC)
+        mid = Color(hex: 0xFDF4EE)
       case .lavender:
         top = Color(hex: 0xEFEAFA)
         mid = Color(hex: 0xF6F4FB)
@@ -124,6 +131,16 @@ struct BodyTraceWidgetPalette {
   /// 暖金柔底胶囊色（用于热量盈余等非焦虑提醒）。
   var honeySoft: Color {
     isDark ? Color(hex: 0x2D2618) : Color(hex: 0xFBF3DE)
+  }
+
+  /// 蜜桃柔底胶囊色（用于饭搭子提醒纸条与晚餐高亮）。
+  var peachSoft: Color {
+    isDark ? Color(hex: 0x2D221D) : Color(hex: 0xFDEFE7)
+  }
+
+  /// 卡片内 1pt 极细发丝分隔线。
+  var hairline: Color {
+    isDark ? Color(hex: 0x2D2A27) : Color(hex: 0xF1EFEA)
   }
 }
 

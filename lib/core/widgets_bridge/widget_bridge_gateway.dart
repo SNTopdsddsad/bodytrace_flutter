@@ -31,7 +31,10 @@ enum WidgetDeepLinkTarget {
   body,
 
   /// 跳转至底部 Tab 1「每日补剂」（`bodytrace://supplements`）。
-  supplements;
+  supplements,
+
+  /// 打开「饭搭子空间」二级页（`bodytrace://buddy` 或 `bodytrace://buddy/join?code=XXXXXX`）。
+  buddy;
 
   /// 对应的标准 `bodytrace://` 深链地址字符串。
   String get uriString => 'bodytrace://$name';
@@ -53,8 +56,23 @@ enum WidgetDeepLinkTarget {
       'capture' => WidgetDeepLinkTarget.capture,
       'body' => WidgetDeepLinkTarget.body,
       'supplements' => WidgetDeepLinkTarget.supplements,
+      'buddy' => WidgetDeepLinkTarget.buddy,
       _ => null,
     };
+  }
+
+  /// 从 `bodytrace://buddy/join?code=482916` 提取 6 位数字绑定邀请码；不匹配时返回 `null`。
+  static String? tryExtractBuddyInviteCode(String? rawUrl) {
+    final trimmed = rawUrl?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme.toLowerCase() != 'bodytrace') return null;
+    if (uri.host.toLowerCase() != 'buddy') return null;
+    final code = uri.queryParameters['code']?.trim();
+    if (code != null && RegExp(r'^\d{6}$').hasMatch(code)) {
+      return code;
+    }
+    return null;
   }
 }
 
@@ -91,6 +109,14 @@ class MethodChannelWidgetBridgeGateway implements WidgetBridgeGateway {
       StreamController<WidgetDeepLinkTarget>.broadcast();
   bool _handlerAttached = false;
   bool _disposed = false;
+  String? _pendingBuddyInviteCode;
+
+  /// 消费伴随 `bodytrace://buddy/join?code=XXXXXX` 深链携带的 6 位邀请码（如有）。
+  String? consumePendingBuddyInviteCode() {
+    final code = _pendingBuddyInviteCode;
+    _pendingBuddyInviteCode = null;
+    return code;
+  }
 
   @override
   Stream<WidgetDeepLinkTarget> get onDeepLink {
@@ -114,6 +140,10 @@ class MethodChannelWidgetBridgeGateway implements WidgetBridgeGateway {
     if (_disposed) return null;
     if (call.method == 'onDeepLink') {
       final rawUrl = _extractRawUrl(call.arguments);
+      final inviteCode = WidgetDeepLinkTarget.tryExtractBuddyInviteCode(rawUrl);
+      if (inviteCode != null) {
+        _pendingBuddyInviteCode = inviteCode;
+      }
       final target = WidgetDeepLinkTarget.tryParse(rawUrl);
       if (target != null && !_deepLinkController.isClosed) {
         _deepLinkController.add(target);
@@ -182,7 +212,12 @@ class MethodChannelWidgetBridgeGateway implements WidgetBridgeGateway {
       final raw = await _channel.invokeMethod<Object?>(
         'consumeInitialDeepLink',
       );
-      return WidgetDeepLinkTarget.tryParse(_extractRawUrl(raw));
+      final rawUrl = _extractRawUrl(raw);
+      final inviteCode = WidgetDeepLinkTarget.tryExtractBuddyInviteCode(rawUrl);
+      if (inviteCode != null) {
+        _pendingBuddyInviteCode = inviteCode;
+      }
+      return WidgetDeepLinkTarget.tryParse(rawUrl);
     } on MissingPluginException {
       return null;
     } on PlatformException {

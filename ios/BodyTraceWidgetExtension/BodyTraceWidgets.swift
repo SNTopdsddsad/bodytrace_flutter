@@ -1,7 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-/// BodyTrace 小组件套件入口（共 4 类主题、6 张桌面与锁屏卡片）。
+/// BodyTrace 小组件套件入口（共 5 类主题、8 张桌面与锁屏卡片）。
 @main
 struct BodyTraceWidgetBundle: WidgetBundle {
   var body: some Widget {
@@ -9,7 +9,7 @@ struct BodyTraceWidgetBundle: WidgetBundle {
     BodyTraceCalorieBalanceWidget()
     BodyTraceSupplementWidget()
     BodyTraceLockScreenWidget()
-    // TODO(Phase 2): BodyTraceBuddyCheckInWidget() —— 预留双人搭子打卡桌面小组件插槽
+    BodyTraceBuddyWidget()
   }
 }
 

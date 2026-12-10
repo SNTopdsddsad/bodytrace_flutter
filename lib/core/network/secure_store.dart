@@ -20,6 +20,7 @@ class StorageKeys {
   static const String deepSeekApiKey = 'bodytrace.deepseek.api_key';
   static const String deepSeekBaseUrl = 'bodytrace.deepseek.base_url';
   static const String deepSeekModel = 'bodytrace.deepseek.model';
+  static const String pushDeviceId = 'bodytrace.device.push_id';
 }
 
 class FlutterSecureKeyValueStore implements SecureKeyValueStore {

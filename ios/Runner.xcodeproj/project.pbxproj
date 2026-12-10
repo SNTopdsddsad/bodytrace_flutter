@@ -14,10 +14,19 @@
 		CA721E150000000000000001 /* StickerCutoutPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA721E150000000000000002 /* StickerCutoutPlugin.swift */; };
 		D10A10010000000000000001 /* HealthKitPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10010000000000000002 /* HealthKitPlugin.swift */; };
 		D10A10020000000000000001 /* WidgetBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10020000000000000002 /* WidgetBridgePlugin.swift */; };
+		D10A10040000000000000001 /* BuddyPushBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */; };
+		D10C30010000000000000001 /* BodyTraceBuddySharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */; };
+		D10C30010000000000000003 /* BodyTraceBuddySharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */; };
 		D10B20010000000000000001 /* BodyTraceWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D10B20010000000000000002 /* BodyTraceWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D10B20020000000000000001 /* BodyTraceWidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10B20020000000000000002 /* BodyTraceWidgetModels.swift */; };
 		D10B20030000000000000001 /* BodyTraceWidgetTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10B20030000000000000002 /* BodyTraceWidgetTheme.swift */; };
 		D10B20040000000000000001 /* BodyTraceWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10B20040000000000000002 /* BodyTraceWidgets.swift */; };
+		D10B20080000000000000001 /* BodyTraceBuddyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10B20080000000000000002 /* BodyTraceBuddyModels.swift */; };
+		D10B20090000000000000001 /* BodyTraceBuddyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10B20090000000000000002 /* BodyTraceBuddyWidget.swift */; };
+		D10B200A0000000000000001 /* sticker_bun.png in Resources */ = {isa = PBXBuildFile; fileRef = D10B200A0000000000000002 /* sticker_bun.png */; };
+		D10B200B0000000000000001 /* sticker_salad.png in Resources */ = {isa = PBXBuildFile; fileRef = D10B200B0000000000000002 /* sticker_salad.png */; };
+		D10B200C0000000000000001 /* sticker_salmon.png in Resources */ = {isa = PBXBuildFile; fileRef = D10B200C0000000000000002 /* sticker_salmon.png */; };
+		D10B200D0000000000000001 /* sticker_snack.png in Resources */ = {isa = PBXBuildFile; fileRef = D10B200D0000000000000002 /* sticker_snack.png */; };
 		D10B20070000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D10B20070000000000000002 /* PrivacyInfo.xcprivacy */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -79,11 +88,19 @@
 		CA721E150000000000000002 /* StickerCutoutPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = StickerCutoutPlugin.swift; sourceTree = "<group>"; };
 		D10A10010000000000000002 /* HealthKitPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HealthKitPlugin.swift; sourceTree = "<group>"; };
 		D10A10020000000000000002 /* WidgetBridgePlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WidgetBridgePlugin.swift; sourceTree = "<group>"; };
+		D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BuddyPushBridgePlugin.swift; sourceTree = "<group>"; };
+		D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceBuddySharedStore.swift; sourceTree = "<group>"; };
 		D10A10030000000000000002 /* Runner.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		D10B20010000000000000002 /* BodyTraceWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BodyTraceWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D10B20020000000000000002 /* BodyTraceWidgetModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceWidgetModels.swift; sourceTree = "<group>"; };
 		D10B20030000000000000002 /* BodyTraceWidgetTheme.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceWidgetTheme.swift; sourceTree = "<group>"; };
 		D10B20040000000000000002 /* BodyTraceWidgets.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceWidgets.swift; sourceTree = "<group>"; };
+		D10B20080000000000000002 /* BodyTraceBuddyModels.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceBuddyModels.swift; sourceTree = "<group>"; };
+		D10B20090000000000000002 /* BodyTraceBuddyWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceBuddyWidget.swift; sourceTree = "<group>"; };
+		D10B200A0000000000000002 /* sticker_bun.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sticker_bun.png; sourceTree = "<group>"; };
+		D10B200B0000000000000002 /* sticker_salad.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sticker_salad.png; sourceTree = "<group>"; };
+		D10B200C0000000000000002 /* sticker_salmon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sticker_salmon.png; sourceTree = "<group>"; };
+		D10B200D0000000000000002 /* sticker_snack.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = sticker_snack.png; sourceTree = "<group>"; };
 		D10B20050000000000000002 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D10B20060000000000000002 /* BodyTraceWidgetExtension.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = BodyTraceWidgetExtension.entitlements; sourceTree = "<group>"; };
 		D10B20070000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -144,6 +161,7 @@
 			children = (
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
+				D10C30100000000000000001 /* Shared */,
 				D10B20100000000000000001 /* BodyTraceWidgetExtension */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
@@ -175,10 +193,19 @@
 				CA721E150000000000000002 /* StickerCutoutPlugin.swift */,
 				D10A10010000000000000002 /* HealthKitPlugin.swift */,
 				D10A10020000000000000002 /* WidgetBridgePlugin.swift */,
+				D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		D10C30100000000000000001 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */,
+			);
+			path = Shared;
 			sourceTree = "<group>";
 		};
 		D10B20100000000000000001 /* BodyTraceWidgetExtension */ = {
@@ -190,6 +217,12 @@
 				D10B20020000000000000002 /* BodyTraceWidgetModels.swift */,
 				D10B20030000000000000002 /* BodyTraceWidgetTheme.swift */,
 				D10B20040000000000000002 /* BodyTraceWidgets.swift */,
+				D10B20080000000000000002 /* BodyTraceBuddyModels.swift */,
+				D10B20090000000000000002 /* BodyTraceBuddyWidget.swift */,
+				D10B200A0000000000000002 /* sticker_bun.png */,
+				D10B200B0000000000000002 /* sticker_salad.png */,
+				D10B200C0000000000000002 /* sticker_salmon.png */,
+				D10B200D0000000000000002 /* sticker_snack.png */,
 			);
 			path = BodyTraceWidgetExtension;
 			sourceTree = "<group>";
@@ -327,6 +360,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				D10B20070000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
+				D10B200A0000000000000001 /* sticker_bun.png in Resources */,
+				D10B200B0000000000000001 /* sticker_salad.png in Resources */,
+				D10B200C0000000000000001 /* sticker_salmon.png in Resources */,
+				D10B200D0000000000000001 /* sticker_snack.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -383,6 +420,8 @@
 				CA721E150000000000000001 /* StickerCutoutPlugin.swift in Sources */,
 				D10A10010000000000000001 /* HealthKitPlugin.swift in Sources */,
 				D10A10020000000000000001 /* WidgetBridgePlugin.swift in Sources */,
+				D10A10040000000000000001 /* BuddyPushBridgePlugin.swift in Sources */,
+				D10C30010000000000000001 /* BodyTraceBuddySharedStore.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
@@ -395,6 +434,9 @@
 				D10B20020000000000000001 /* BodyTraceWidgetModels.swift in Sources */,
 				D10B20030000000000000001 /* BodyTraceWidgetTheme.swift in Sources */,
 				D10B20040000000000000001 /* BodyTraceWidgets.swift in Sources */,
+				D10B20080000000000000001 /* BodyTraceBuddyModels.swift in Sources */,
+				D10B20090000000000000001 /* BodyTraceBuddyWidget.swift in Sources */,
+				D10C30010000000000000003 /* BodyTraceBuddySharedStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

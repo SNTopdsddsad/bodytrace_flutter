@@ -5,6 +5,7 @@ import '../../../core/config/app_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/bodytrace_tokens.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
+import '../../buddy/widgets/journal_buddy_pill.dart';
 
 /// 「饮食」首页极简月份单行顶栏与无框 7 日切换条组件（方案 A）。
 ///
@@ -141,7 +142,11 @@ class JournalDateHeader extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            if (isToday) ...[
+              const JournalBuddyPill(),
+              const SizedBox(width: 6),
+            ],
             AiryCard(
               radius: 999,
               padding: const EdgeInsets.symmetric(

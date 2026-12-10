@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/buddy/buddy_provider.dart';
 import 'core/network/secure_store.dart';
 import 'core/notifications/supplement_reminder_provider.dart';
 import 'core/state/app_state.dart';
@@ -37,9 +38,10 @@ class BodyTraceApp extends ConsumerWidget {
     final themeMode = ref.watch(
       bodyTraceControllerProvider.select((state) => state.themeMode),
     );
-    // 跨会话保活本地补剂提醒与 WidgetKit 桌面小组件同步观察者（仅订阅稳定作用域键，零多余重绘）。
+    // 跨会话保活本地补剂提醒、WidgetKit 桌面小组件与饭搭子推送同步观察者（仅订阅稳定作用域键，零多余重绘）。
     ref.watch(supplementReminderControllerProvider.select((s) => s.scopeId));
     ref.watch(widgetSyncControllerProvider.select((s) => s.scopeKey));
+    ref.watch(buddyControllerProvider.select((s) => s.scopeKey));
 
     return MaterialApp(
       // Drop pushed details and open forms when their account leaves the app.

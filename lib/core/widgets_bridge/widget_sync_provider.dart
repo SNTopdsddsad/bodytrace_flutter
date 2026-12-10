@@ -239,6 +239,15 @@ class WidgetSyncController extends StateNotifier<WidgetSyncState> {
     return pending;
   }
 
+  /// 消费伴随 `bodytrace://buddy/join?code=XXXXXX` 传入的 6 位绑定邀请码。
+  String? consumePendingBuddyInviteCode() {
+    final gw = _gateway;
+    if (gw is MethodChannelWidgetBridgeGateway) {
+      return gw.consumePendingBuddyInviteCode();
+    }
+    return null;
+  }
+
   /// 将通道 I/O 操作串行入队，确保 `clearSnapshot` 与 `updateSnapshot` 严格按因果顺序执行。
   void _enqueueIo(Future<void> Function() task) {
     _ioQueue = _ioQueue.catchError((Object _) {}).then((_) async {

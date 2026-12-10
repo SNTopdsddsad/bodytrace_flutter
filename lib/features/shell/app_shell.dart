@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/buddy/buddy_provider.dart';
 import '../../core/health/health_sync_provider.dart';
 import '../../core/media/meal_gallery.dart';
 import '../../core/models/measurement_models.dart';
@@ -16,6 +17,7 @@ import '../../core/widgets/floating_dock.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets_bridge/widget_sync_provider.dart';
 import '../body/body_screen.dart';
+import '../buddy/buddy_space_screen.dart';
 import '../capture/quick_capture_screen.dart';
 import '../journal/journal_screen.dart';
 import '../profile/profile_screen.dart';
@@ -36,6 +38,8 @@ class _AppShellState extends ConsumerState<AppShell>
   RecoveredMealGallery? _recovered;
   bool _openingGallery = false;
   bool _openingDeepLinkCapture = false;
+  bool _openingDeepLinkBuddy = false;
+  int _buddyRouteToken = 0;
 
   @override
   void initState() {
@@ -69,6 +73,33 @@ class _AppShellState extends ConsumerState<AppShell>
       return;
     }
 
+    if (target == WidgetDeepLinkTarget.buddy) {
+      final inviteCode = ref
+          .read(widgetSyncControllerProvider.notifier)
+          .consumePendingBuddyInviteCode();
+      if (_openingDeepLinkBuddy && inviteCode == null) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+      _openingDeepLinkBuddy = true;
+      final routeToken = ++_buddyRouteToken;
+      unawaited(
+        navigator
+            .push(
+              MaterialPageRoute<void>(
+                builder: (_) => BuddySpaceScreen(initialInviteCode: inviteCode),
+              ),
+            )
+            .whenComplete(() {
+              if (_buddyRouteToken == routeToken) {
+                _openingDeepLinkBuddy = false;
+              }
+            }),
+      );
+      return;
+    }
+
     final navigator = Navigator.of(context);
     if (navigator.canPop()) {
       navigator.popUntil((route) => route.isFirst);
@@ -77,7 +108,7 @@ class _AppShellState extends ConsumerState<AppShell>
       WidgetDeepLinkTarget.journal => AppTab.journal,
       WidgetDeepLinkTarget.supplements => AppTab.supplements,
       WidgetDeepLinkTarget.body => AppTab.body,
-      WidgetDeepLinkTarget.capture => _currentTab,
+      WidgetDeepLinkTarget.capture || WidgetDeepLinkTarget.buddy => _currentTab,
     };
     if (_currentTab != nextTab) {
       setState(() => _currentTab = nextTab);
@@ -130,6 +161,8 @@ class _AppShellState extends ConsumerState<AppShell>
       );
       // 切回前台时静默增量同步 Apple 健康最新步数与运动消耗（内置防抖且未关联时为空操作）。
       unawaited(ref.read(healthSyncControllerProvider.notifier).refreshOnResume());
+      // 切回前台时节流静默刷新饭搭子看板与首页顶栏徽章（兜底未配置 .p8 或桌面直接操作后的回读）。
+      unawaited(ref.read(buddyControllerProvider.notifier).refreshOnResume());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {

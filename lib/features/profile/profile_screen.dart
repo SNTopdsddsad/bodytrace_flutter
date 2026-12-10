@@ -8,6 +8,7 @@ import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../ai/deepseek_config_sheet.dart';
+import '../buddy/widgets/journal_buddy_pill.dart';
 import '../foods/food_library_screen.dart';
 import '../workouts/workouts_screen.dart';
 import 'profile_editor_sheets.dart';
@@ -248,6 +249,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   }
                 },
               ),
+              const SizedBox(height: 14),
+
+              // 5. 饭搭子与桌面共享小组件常驻入口（独占窄切片订阅，零引发档案页重建）。
+              const ProfileBuddyEntryCard(),
             ],
           ),
         ),

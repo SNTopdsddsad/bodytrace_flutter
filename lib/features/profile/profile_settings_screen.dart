@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/buddy/buddy_provider.dart';
 import '../../core/config/app_config.dart';
 import '../../core/legal/legal_documents.dart';
 import '../../core/models/meal_models.dart';
@@ -528,10 +529,12 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final state = ref.read(bodyTraceControllerProvider);
     final target = AppConfig.serverUri(AppConfig.normalizeBaseUrl(url));
     final currentOrigin = AppConfig.serverUri(state.baseUrl)?.origin;
-    if (state.isAuthenticated &&
+    final switchingOrigin =
+        state.isAuthenticated &&
         target != null &&
         currentOrigin != null &&
-        target.origin != currentOrigin) {
+        target.origin != currentOrigin;
+    if (switchingOrigin) {
       final confirmed = await showProfileConfirmSheet(
         context,
         title: '切换服务端？',
@@ -544,6 +547,11 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     }
     setState(() => _mutatingAccount = true);
     try {
+      if (switchingOrigin) {
+        await ref
+            .read(buddyControllerProvider.notifier)
+            .unregisterCurrentDeviceBeforeSignOut();
+      }
       await ref.read(bodyTraceControllerProvider.notifier).updateBaseUrl(url);
       if (!mounted) return;
       final after = ref.read(bodyTraceControllerProvider);
@@ -634,6 +642,9 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     setState(() => _mutatingAccount = true);
     HapticFeedback.selectionClick();
     try {
+      await ref
+          .read(buddyControllerProvider.notifier)
+          .unregisterCurrentDeviceBeforeSignOut();
       await ref.read(bodyTraceControllerProvider.notifier).signOut();
       _safePop();
     } finally {

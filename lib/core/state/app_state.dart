@@ -163,6 +163,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   final LocalSnapshotCache _snapshotCache;
   final DateTime Function() _nowUtc;
   AccountSnapshot? _snapshot;
+
+  /// 只读暴露已绑定当前会话与 401 钩子的底层 API 客户端，供独立业务域控制器复用。
+  BodyTraceApiClient get apiClient => _api;
   Future<void>? _snapshotQueue;
   int _offlineNoticeId = 0;
   int _verifySeq = 0;
