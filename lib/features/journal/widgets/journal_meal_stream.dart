@@ -91,7 +91,7 @@ class JournalStatusNotices extends StatelessWidget {
   }
 }
 
-/// 「今日餐食贴纸」流区域：含复用历史入口、近期同餐次推荐、餐袋卡片流、空口袋引导与未记餐次快捷补记条。
+/// 「今日饮食」流区域：含独立复用历史入口、餐袋卡片流、空口袋引导与未记餐次快捷补记条。
 class JournalMealStreamSection extends StatelessWidget {
   const JournalMealStreamSection({
     super.key,
@@ -101,9 +101,6 @@ class JournalMealStreamSection extends StatelessWidget {
     required this.groups,
     required this.recordedMealTypes,
     required this.missingMeals,
-    required this.shortcuts,
-    required this.recentMealsError,
-    required this.onRetryRecentMeals,
     required this.onOpenHistory,
     required this.onOpenCapture,
     required this.onQuickLogMeal,
@@ -116,10 +113,7 @@ class JournalMealStreamSection extends StatelessWidget {
   final List<MealGroup> groups;
   final Set<MealType> recordedMealTypes;
   final List<MealType> missingMeals;
-  final Map<MealType, RecentMealSummary> shortcuts;
-  final String? recentMealsError;
-  final VoidCallback onRetryRecentMeals;
-  final void Function([MealType? target]) onOpenHistory;
+  final VoidCallback onOpenHistory;
   final VoidCallback onOpenCapture;
   final ValueChanged<MealType> onQuickLogMeal;
   final Widget Function(String date, MealGroup group) buildMealPouchCard;
@@ -133,7 +127,7 @@ class JournalMealStreamSection extends StatelessWidget {
         Row(
           children: [
             Text(
-              isToday ? '今日餐食贴纸' : '当日餐食贴纸',
+              isToday ? '今日饮食' : '当日饮食',
               style: TextStyle(
                 fontSize: 14.5,
                 fontWeight: FontWeight.w600,
@@ -142,7 +136,7 @@ class JournalMealStreamSection extends StatelessWidget {
             ),
             const Spacer(),
             InkWell(
-              onTap: () => onOpenHistory(),
+              onTap: onOpenHistory,
               borderRadius: BorderRadius.circular(999),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 36),
@@ -176,31 +170,13 @@ class JournalMealStreamSection extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 6),
-        if (recentMealsError != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: onRetryRecentMeals,
-              child: const Text('历史餐次加载失败，重试'),
-            ),
-          ),
-        if (shortcuts.isEmpty && recordedMealTypes.isEmpty)
+        if (recordedMealTypes.isEmpty)
           JournalEmptyPocketCard(
             selectedDate: selectedDate,
             isToday: isToday,
             onTap: onOpenCapture,
           )
         else ...[
-          if (shortcuts.isNotEmpty) ...[
-            QuickReuseStrip(
-              shortcuts: [
-                for (final type in MealType.values)
-                  if (shortcuts[type] case final source?) (type, source),
-              ],
-              onOpenHistory: (type) => onOpenHistory(type),
-            ),
-            const SizedBox(height: 12),
-          ],
           for (final group in groups)
             if (recordedMealTypes.contains(group.mealType)) ...[
               buildMealPouchCard(selectedDate, group),

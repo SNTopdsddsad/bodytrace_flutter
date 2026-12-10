@@ -9,7 +9,6 @@ import '../../../core/widgets/journal_form_widgets.dart';
 import '../../../core/widgets/segmented_pill.dart';
 import '../../../core/widgets/sticker_hero.dart';
 import '../../foods/food_lookup_panel.dart';
-import '../meal_reuse_panel.dart';
 import 'unified_capture_canvas.dart';
 
 /// 极速拍记页面顶栏：左侧关闭按钮 + 居中「相机 | 输入」分段胶囊切换器。
@@ -61,10 +60,10 @@ class CaptureModeTopBar extends StatelessWidget {
   }
 }
 
-/// 极速拍记输入台子视图枚举：一页融通画布、全部食物库、历史餐次复用。
-enum CaptureInputView { unified, library, history }
+/// 极速拍记输入台子视图枚举：一页融通画布、全部食物库。
+enum CaptureInputView { unified, library }
 
-/// 输入模式滚动主体：贴纸氛围头 + 子视图路由（全部食物库 / 历史复用 / 一页融通画布）。
+/// 输入模式滚动主体：贴纸氛围头 + 子视图路由（全部食物库 / 一页融通画布）。
 class CaptureInputBodyView extends StatelessWidget {
   const CaptureInputBodyView({
     super.key,
@@ -83,6 +82,7 @@ class CaptureInputBodyView extends StatelessWidget {
     required this.photoSavedBanner,
     required this.onMealChanged,
     required this.onViewChanged,
+    required this.onOpenHistoryScreen,
     required this.onOmniboxChanged,
     required this.onToggleAiDraftsExpanded,
     required this.onResetAiConversation,
@@ -112,6 +112,7 @@ class CaptureInputBodyView extends StatelessWidget {
   final String? photoSavedBanner;
   final ValueChanged<MealType> onMealChanged;
   final ValueChanged<CaptureInputView> onViewChanged;
+  final VoidCallback onOpenHistoryScreen;
   final ValueChanged<String> onOmniboxChanged;
   final VoidCallback onToggleAiDraftsExpanded;
   final VoidCallback onResetAiConversation;
@@ -147,13 +148,6 @@ class CaptureInputBodyView extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             FoodLookupPanel(mealType: mealType, onLogged: onLoggedAndClose),
-          ] else if (view == CaptureInputView.history) ...[
-            CaptureSubViewBackBar(
-              title: '历史餐次复用',
-              onBack: () => onViewChanged(CaptureInputView.unified),
-            ),
-            const SizedBox(height: 10),
-            MealReusePanel(target: mealType, onLogged: onLoggedAndClose),
           ] else
             UnifiedCaptureCanvas(
               mealType: mealType,
@@ -175,7 +169,7 @@ class CaptureInputBodyView extends StatelessWidget {
               onPreviewReferencePhoto: onPreviewReferencePhoto,
               onRemoveReferencePhoto: onRemoveReferencePhoto,
               onOpenLibraryView: () => onViewChanged(CaptureInputView.library),
-              onOpenHistoryView: () => onViewChanged(CaptureInputView.history),
+              onOpenHistoryView: onOpenHistoryScreen,
               onOpenManualSheet: onOpenManualSheet,
               onOpenPersonalFood: onOpenPersonalFood,
               onLogReferenceFood: onLogReferenceFood,

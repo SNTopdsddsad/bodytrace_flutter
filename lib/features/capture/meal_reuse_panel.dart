@@ -309,7 +309,6 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final (
-      today,
       selectedDate,
       recentMealsDate,
       recentMealsError,
@@ -319,7 +318,6 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
     ) = ref.watch(
       bodyTraceControllerProvider.select(
         (s) => (
-          s.today,
           s.selectedDate,
           s.recentMealsDate,
           s.recentMealsError,
@@ -336,7 +334,6 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
       widget.target,
       _filter,
     );
-    final isToday = selectedDate == today;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -350,12 +347,16 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
             ],
             selected: _filter,
             onChanged: (value) => setState(() => _filter = value),
-            trailing: Text(
-              isToday
-                  ? '将复用到今日${widget.target.label}'
-                  : '将复用到 ${BizDate.displayMonthDay(selectedDate)} ${widget.target.label}',
-              style: TextStyle(fontSize: 11.5, color: tokens.inkMuted),
-            ),
+            trailing: loaded
+                ? Text(
+                    '近 14 天 · ${meals.length} 餐',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: tokens.inkMuted,
+                      fontFeatures: AppTheme.tabularNums,
+                    ),
+                  )
+                : null,
           ),
         ),
         const SizedBox(height: 8),
@@ -395,6 +396,12 @@ class _MealReusePanelState extends ConsumerState<MealReusePanel> {
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
             child: Column(
               children: [
+                StickerHero(
+                  assetPath: StickerAssets.forMealType(widget.target.apiValue),
+                  size: 52,
+                  showSparkles: false,
+                ),
+                const SizedBox(height: 10),
                 Text(
                   _filter == MealReuseFilter.same
                       ? '近 14 天没有更早的${widget.target.label}记录。'

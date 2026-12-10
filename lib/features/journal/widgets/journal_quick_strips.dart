@@ -6,58 +6,6 @@ import '../../../core/theme/bodytrace_tokens.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
 import '../../../core/widgets/journal_form_widgets.dart';
 import '../../../core/widgets/sticker_hero.dart';
-import '../../capture/meal_reuse_panel.dart';
-
-/// 近期同餐次一键复用横滑快捷条（单条时满宽展示，多条时支持横向滑动）。
-class QuickReuseStrip extends StatelessWidget {
-  const QuickReuseStrip({
-    super.key,
-    required this.shortcuts,
-    required this.onOpenHistory,
-  });
-
-  /// 待复用的（目标餐次，最近一次同餐次历史快照）列表。
-  final List<(MealType, RecentMealSummary)> shortcuts;
-
-  /// 点击打开完整近 14 天历史餐次复用面板。
-  final void Function(MealType target) onOpenHistory;
-
-  @override
-  Widget build(BuildContext context) {
-    if (shortcuts.length == 1) {
-      final (type, source) = shortcuts.single;
-      return MealReuseCard(
-        source: source,
-        target: type,
-        onOpenHistory: () => onOpenHistory(type),
-      );
-    }
-
-    final cardWidth = (MediaQuery.sizeOf(context).width - 68).clamp(
-      260.0,
-      324.0,
-    );
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      clipBehavior: Clip.none,
-      child: Row(
-        children: [
-          for (var i = 0; i < shortcuts.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            SizedBox(
-              width: cardWidth,
-              child: MealReuseCard(
-                source: shortcuts[i].$2,
-                target: shortcuts[i].$1,
-                onOpenHistory: () => onOpenHistory(shortcuts[i].$1),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
 
 /// 当日尚未记录任何食物/餐照的餐次粉彩快捷补记芯片横条。
 class MissingMealsQuickStrip extends StatelessWidget {

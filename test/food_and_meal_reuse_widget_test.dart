@@ -51,17 +51,30 @@ Future<void> _openJournal(
 }
 
 void main() {
-  testWidgets('390×844 空餐快捷入口直接记入同餐次，快照保留且不复制照片', (tester) async {
+  testWidgets('390×844 饮食首页不显示横滑复用条，点「复用历史」进独立二级页整餐复用并返回日记', (tester) async {
     final api = CopyApi();
     final controller = _MealsController(api);
     await _openJournal(tester, controller);
-    expect(find.text('复用昨天午餐'), findsOneWidget);
+    expect(find.text('今日饮食'), findsOneWidget);
+    expect(find.text('复用昨天午餐'), findsNothing);
+    await tester.tap(find.text('复用历史'));
+    await tester.pumpAndSettle();
+    // 独立二级页不应包含拍记容器的「相机」「输入」或「返回输入台」
+    expect(find.text('相机'), findsNothing);
+    expect(find.text('输入'), findsNothing);
+    expect(find.text('返回输入台'), findsNothing);
+    expect(find.text('复用到今日'), findsOneWidget);
+    await tester.tap(find.byTooltip('午餐'));
+    await tester.pumpAndSettle();
     expect(find.text('历史米饭 125.5g'), findsOneWidget);
     await tester.ensureVisible(find.widgetWithText(FilledButton, '复用'));
     await tester.tap(find.widgetWithText(FilledButton, '复用'));
     await tester.pumpAndSettle();
     expect(api.posts.single['mealType'], 'lunch');
-    expect(find.text('复用昨天午餐'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('journal-date-picker-trigger')),
+      findsOneWidget,
+    );
     expect(find.text('历史米饭'), findsOneWidget);
     expect(controller.current.summary!.allEntries.single.foodId, isNull);
     expect(controller.current.summary!.byMeal.expand((g) => g.photos), isEmpty);

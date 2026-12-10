@@ -424,7 +424,8 @@ void main() {
         find.text(BizDate.displayMonth(today, referenceToday: today)),
         findsOneWidget,
       );
-      expect(find.text('今日餐食贴纸'), findsOneWidget);
+      expect(find.text('今日饮食'), findsOneWidget);
+      expect(find.text('今日餐食贴纸'), findsNothing);
       expect(
         find.byKey(const ValueKey('journal-history-date-banner')),
         findsNothing,
@@ -443,20 +444,23 @@ void main() {
         find.text('正在查看 ${BizDate.displayFullDate(tenDaysAgo)} · 切换日期'),
         findsOneWidget,
       );
-      expect(find.text('当日餐食贴纸'), findsOneWidget);
-      expect(find.text('今日餐食贴纸'), findsNothing);
+      expect(find.text('当日饮食'), findsOneWidget);
+      expect(find.text('今日饮食'), findsNothing);
       expect(find.text('当日已摄入'), findsOneWidget);
 
-      // 打开「复用历史」验证目标文案使用历史日期而非「今日」
+      // 打开独立「复用历史」二级页验证目标文案使用历史日期而非「今日」，且无输入台杂项
       await _tap(tester, find.text('复用历史'));
       expect(
-        find.textContaining('将复用到 ${BizDate.displayMonthDay(tenDaysAgo)} '),
+        find.text('复用到 ${BizDate.displayMonthDay(tenDaysAgo)}'),
         findsOneWidget,
       );
-      expect(find.textContaining('将复用到今日'), findsNothing);
+      expect(find.text('复用到今日'), findsNothing);
+      expect(find.text('相机'), findsNothing);
+      expect(find.text('返回输入台'), findsNothing);
+      await _tap(tester, find.byTooltip('返回'));
 
-      // 返回输入台打开「手动记一笔」验证确认按钮文案
-      await _tap(tester, find.text('返回输入台'));
+      // 从历史日快捷芯片进入输入台，打开「手动记一笔」验证确认按钮文案
+      await _tap(tester, find.byKey(const ValueKey('journal-quick-add-breakfast')));
       await _tap(tester, find.text('手动记一笔'));
       expect(
         find.textContaining('确认贴进 ${BizDate.displayMonthDay(tenDaysAgo)} '),
@@ -479,7 +483,7 @@ void main() {
         find.text(BizDate.displayMonth(today, referenceToday: today)),
         findsOneWidget,
       );
-      expect(find.text('今日餐食贴纸'), findsOneWidget);
+      expect(find.text('今日饮食'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -590,6 +594,15 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+
+      // 窄屏 1.3x 大字号下打开独立「复用历史」二级页亦保持零溢出
+      await _tap(tester, find.text('复用历史'));
+      expect(
+        find.text('复用到 ${BizDate.displayMonthDay(tenDaysAgo)}'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await _tap(tester, find.byTooltip('返回'));
 
       final suppCtrl = _demoController();
       await suppCtrl.selectDate(tenDaysAgo);

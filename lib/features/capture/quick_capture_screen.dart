@@ -12,6 +12,7 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../foods/food_widgets.dart';
 import 'meal_photo_camera.dart';
+import 'meal_reuse_screen.dart';
 import 'sheets/capture_action_helpers.dart';
 import 'widgets/capture_header_widgets.dart';
 
@@ -30,7 +31,6 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
     super.key,
     this.initialMealType,
     this.initialMode,
-    this.openHistory = false,
     this.openLibrary = false,
     this.openAi = false,
     this.recoveredGallery,
@@ -42,7 +42,6 @@ class QuickCaptureScreen extends ConsumerStatefulWidget {
 
   final MealType? initialMealType;
   final CaptureMode? initialMode;
-  final bool openHistory;
   final bool openLibrary;
   final bool openAi;
   final RecoveredMealGallery? recoveredGallery;
@@ -119,14 +118,11 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
       controller: _ctrl,
       initialMode: widget.initialMode,
       recoveredGallery: widget.recoveredGallery,
-      openHistory: widget.openHistory,
       openLibrary: widget.openLibrary,
       openAi: widget.openAi,
       hasReferencePhoto: widget.referencePhotoBytes != null,
     );
-    _view = widget.openHistory
-        ? CaptureInputView.history
-        : widget.openLibrary
+    _view = widget.openLibrary
         ? CaptureInputView.library
         : CaptureInputView.unified;
     _mealType = resolveDefaultCaptureMealType(widget.initialMealType);
@@ -300,6 +296,18 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
     }
   }
 
+  /// 推入独立的「复用历史」二级页；复用成功入账后连同输入台一并返回饮食首页。
+  Future<void> _openMealReuseScreen() async {
+    final logged = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => MealReuseScreen(initialMealType: _mealType),
+      ),
+    );
+    if (logged == true && mounted) {
+      Navigator.of(context).pop(true);
+    }
+  }
+
   /// 餐照上传完成回调：选择「贴入并 AI 估卡」时原地切入输入台并携带参考照片。
   void _handlePhotoCompleted(
     MealPhotoSlot slot,
@@ -434,6 +442,7 @@ class _QuickCaptureScreenState extends ConsumerState<QuickCaptureScreen> {
                           onMealChanged: (next) =>
                               setState(() => _mealType = next),
                           onViewChanged: (next) => setState(() => _view = next),
+                          onOpenHistoryScreen: _openMealReuseScreen,
                           onOmniboxChanged: _onOmniboxChanged,
                           onToggleAiDraftsExpanded: _toggleAiDraftsExpanded,
                           onResetAiConversation: _resetAiConversation,

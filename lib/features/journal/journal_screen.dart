@@ -3,11 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
-import '../../core/domain/meal_reuse_helper.dart';
 import '../../core/models/meal_models.dart';
 import '../../core/state/app_state.dart';
 import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/journal_form_widgets.dart';
+import '../capture/meal_reuse_screen.dart';
 import '../capture/quick_capture_screen.dart';
 import '../trends/diet_trends_screen.dart';
 import '../workouts/workout_entry_cards.dart';
@@ -220,9 +220,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       summary,
       goals,
       pendingPhotos,
-      recentMeals,
-      recentMealsDate,
-      recentMealsError,
       pendingDelete,
       isDemo,
       busy,
@@ -237,9 +234,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           s.summary?.date == s.selectedDate ? s.summary : null,
           s.goals,
           s.pendingPhotos,
-          s.recentMeals,
-          s.recentMealsDate,
-          s.recentMealsError,
           s.pendingMealDeletion,
           s.isDemo,
           s.busy,
@@ -270,22 +264,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           ),
     ];
     final isToday = selectedDate == today;
-    final shortcuts = <MealType, RecentMealSummary>{
-      if (summary != null && recentMealsDate == selectedDate)
-        for (final group in summary.byMeal)
-          if (group.entries.isEmpty)
-            group.mealType: ?findLatestSameMeal(
-              recentMeals,
-              selectedDate,
-              group.mealType,
-            ),
-    };
-    void openHistory([MealType? target]) {
+    void openHistory() {
       Navigator.of(context).push(
-        MaterialPageRoute<bool>(
-          builder: (_) =>
-              QuickCaptureScreen(initialMealType: target, openHistory: true),
-        ),
+        MaterialPageRoute<bool>(builder: (_) => const MealReuseScreen()),
       );
     }
 
@@ -370,9 +351,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     groups: groups,
                     recordedMealTypes: recordedMealTypes,
                     missingMeals: missingMeals,
-                    shortcuts: shortcuts,
-                    recentMealsError: recentMealsError,
-                    onRetryRecentMeals: ctrl.loadRecentMeals,
                     onOpenHistory: openHistory,
                     onOpenCapture: widget.onOpenCapture,
                     onQuickLogMeal: _openMealInput,

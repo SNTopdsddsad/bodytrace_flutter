@@ -19,14 +19,13 @@ CaptureMode resolveInitialCaptureMode({
   required BodyTraceController controller,
   CaptureMode? initialMode,
   RecoveredMealGallery? recoveredGallery,
-  required bool openHistory,
   required bool openLibrary,
   required bool openAi,
   required bool hasReferencePhoto,
 }) {
   if (initialMode != null) return initialMode;
   if (recoveredGallery != null) return CaptureMode.camera;
-  if (openHistory || openLibrary || openAi || hasReferencePhoto) {
+  if (openLibrary || openAi || hasReferencePhoto) {
     return CaptureMode.input;
   }
   return controller.resolveDefaultCaptureMode();

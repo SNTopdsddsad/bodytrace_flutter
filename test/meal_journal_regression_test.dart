@@ -416,14 +416,22 @@ void main() {
     expect(find.text('演示模式'), findsOneWidget);
     expect(find.text('趋势'), findsOneWidget);
     expect(find.text('回今天'), findsOneWidget);
+    expect(find.text('当日饮食'), findsOneWidget);
     expect(find.text('6张'), findsOneWidget);
     expect(find.text('已满 6/6 张'), findsOneWidget);
-    expect(find.text('复用前天早餐'), findsOneWidget);
-    expect(find.text('复用前天晚餐'), findsOneWidget);
+    expect(find.text('复用前天早餐'), findsNothing);
+    expect(find.text('复用前天晚餐'), findsNothing);
     expect(find.text('21%'), findsOneWidget);
     expect(find.text('27%'), findsOneWidget);
     expect(find.text('13%'), findsOneWidget);
     expect(find.text('22%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 窄屏与 1.3x 大字号下进入独立「复用历史」二级页同样保持零溢出
+    await tester.ensureVisible(find.text('复用历史'));
+    await tester.tap(find.text('复用历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('全部餐次'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
