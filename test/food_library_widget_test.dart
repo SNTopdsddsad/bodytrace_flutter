@@ -355,7 +355,10 @@ void main() {
     await _tap(tester, find.text('贴进加餐'));
 
     final state = scope.read(bodyTraceControllerProvider);
-    expect(find.text('今日食光'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('journal-date-picker-trigger')),
+      findsOneWidget,
+    );
     expect(find.text('贴进加餐'), findsNothing);
     expect(
       find.text('记餐结果待确认，请先在日记中核对 ${state.selectedDate} 的加餐记录。'),

@@ -317,7 +317,7 @@ class _DailyGoalsEditorSheetState
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '基础目标将同步至「今日食光」进度计算',
+                        '基础目标将同步至「饮食」页进度计算',
                         style: TextStyle(fontSize: 12, color: tokens.inkMuted),
                       ),
                     ],

@@ -467,7 +467,7 @@ void main() {
       // 返回主壳，在暗夜模式下遍历全部 4 个 Tab 均渲染正常
       await _tap(tester, find.byIcon(Icons.chevron_left_rounded));
       expect(find.byType(AppShell), findsOneWidget);
-      for (final tabLabel in const ['食光', '补剂', '身体', '我的']) {
+      for (final tabLabel in const ['饮食', '补剂', '身体', '我的']) {
         await _tap(tester, find.text(tabLabel));
         final shellCtx = tester.element(find.byType(AppShell));
         expect(shellCtx.tokens.isDark, isTrue);

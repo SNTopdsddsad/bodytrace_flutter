@@ -41,8 +41,6 @@ Future<void> _openJournal(
         theme: AppTheme.light(),
         home: Scaffold(
           body: JournalScreen(
-            onOpenSupplements: () {},
-            onOpenBody: () {},
             onOpenCapture: () {},
           ),
         ),
@@ -102,7 +100,10 @@ void main() {
     await tester.tap(find.text('用原编号重试'));
     await tester.pumpAndSettle();
     expect(api.posts.last, api.posts.first);
-    expect(find.text('今日食光'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('journal-date-picker-trigger')),
+      findsOneWidget,
+    );
     expect(
       controller.current.summary!.allEntries.single.mealType,
       MealType.dinner,

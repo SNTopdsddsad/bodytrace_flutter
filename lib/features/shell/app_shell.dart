@@ -333,10 +333,6 @@ class _AppShellState extends ConsumerState<AppShell>
                   index: _currentTab.index,
                   children: [
                     JournalScreen(
-                      onOpenSupplements: () =>
-                          setState(() => _currentTab = AppTab.supplements),
-                      onOpenBody: () =>
-                          setState(() => _currentTab = AppTab.body),
                       onOpenCapture: _openQuickCapture,
                     ),
                     const SupplementsScreen(),

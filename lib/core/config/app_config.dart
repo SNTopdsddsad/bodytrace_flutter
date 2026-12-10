@@ -124,6 +124,16 @@ class BizDate {
     final dt = parse(ymd);
     return '${dt.month}月${dt.day}日 · 周${shortWeekday(ymd)}';
   }
+
+  /// 极简月份展示文案：与参考今日同年显示「12月」，跨年时补全年份「2025年12月」。
+  static String displayMonth(String ymd, {String? referenceToday}) {
+    final dt = parse(ymd);
+    final refYear = parse(referenceToday ?? today()).year;
+    if (dt.year == refYear) {
+      return '${dt.month}月';
+    }
+    return '${dt.year}年${dt.month}月';
+  }
 }
 
 /// Nutrition rounding and snapshot scaling helpers matching `src/lib/nutrition.ts`.

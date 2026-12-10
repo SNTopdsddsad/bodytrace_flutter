@@ -24,8 +24,9 @@ String formatUserError(
   return fallback;
 }
 
-/// Unified floating capsule toast adhering to `docs/design.md` Rule 5.
-/// Automatically clears the floating bottom dock when [aboveDock] is `true`.
+/// 遵循 `docs/design.md` 第五条铁律的统一悬浮胶囊提示。
+/// 当宿主 `Scaffold` 已通过 `bottomNavigationBar` 挂载 `FloatingDock` 时，
+/// Flutter 会自动将浮动 `SnackBar` 置于底栏上方，仅保留轻量间距避免重复叠加高度遮挡页面按钮。
 void showBodyTraceToast(
   BuildContext context,
   String message, {
@@ -37,8 +38,12 @@ void showBodyTraceToast(
   if (messenger == null) return;
   final tokens = context.tokens;
   final bottomInset = MediaQuery.paddingOf(context).bottom;
+  final hasScaffoldBottomBar =
+      Scaffold.maybeOf(context)?.widget.bottomNavigationBar != null;
   final marginBottom = aboveDock
-      ? (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0
+      ? (hasScaffoldBottomBar
+            ? 8.0
+            : (bottomInset > 0 ? bottomInset + 6.0 : 16.0) + 58.0 + 12.0)
       : (bottomInset > 0 ? bottomInset + 12.0 : 18.0);
   messenger
     ..hideCurrentSnackBar()

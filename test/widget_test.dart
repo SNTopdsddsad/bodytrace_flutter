@@ -42,8 +42,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // 2. Journal screen renders today's pocket and food stickers.
-    expect(find.text('今日食光'), findsOneWidget);
+    expect(find.text('今日食光'), findsNothing);
+    expect(find.byKey(const ValueKey('journal-date-picker-trigger')), findsOneWidget);
+    expect(find.text('饮食'), findsOneWidget);
     expect(find.text('鲜肉生煎包'), findsOneWidget);
+    expect(find.text('最新体重'), findsNothing);
 
     // 3. Open meal sticker detail (Screen 04) and return.
     await tester.tap(find.text('鲜肉生煎包'));

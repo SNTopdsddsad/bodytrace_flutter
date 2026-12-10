@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import '../theme/bodytrace_tokens.dart';
 
 enum AppTab {
-  journal('食光'),
+  journal('饮食'),
   supplements('补剂'),
   body('身体'),
   profile('我的');

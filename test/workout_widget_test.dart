@@ -476,8 +476,6 @@ void registerWorkoutScenarios({bool device = false}) {
           theme: AppTheme.light(),
           home: Scaffold(
             body: JournalScreen(
-              onOpenSupplements: () {},
-              onOpenBody: () {},
               onOpenCapture: () {},
             ),
           ),

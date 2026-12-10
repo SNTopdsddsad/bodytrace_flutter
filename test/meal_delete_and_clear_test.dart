@@ -208,8 +208,6 @@ Widget _wrapJournal(_TestController controller) {
       theme: AppTheme.light(),
       home: Scaffold(
         body: JournalScreen(
-          onOpenSupplements: () {},
-          onOpenBody: () {},
           onOpenCapture: () {},
         ),
       ),

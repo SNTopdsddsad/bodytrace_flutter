@@ -6,11 +6,11 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/bodytrace_tokens.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
 
-/// 「今日食光」顶部栏与无框 7 日切换条组件。
+/// 「饮食」首页极简月份单行顶栏与无框 7 日切换条组件（方案 A）。
 ///
 /// 聚合展示：
-/// 1. 页面主标题、演示模式微标与业务日期下拉触发器；
-/// 2. 饮食趋势入口胶囊与历史日「回今天」深炭黑胶囊；
+/// 1. 左侧极简月份日历触发器（同年展示「12月」，跨年补全年份）与演示模式微标；
+/// 2. 右侧饮食趋势入口胶囊与历史日「回今天」深炭黑胶囊；
 /// 3. 超出近 7 日窗口时的柔和暖黄历史提示条；
 /// 4. 无外框 7 日条（含未来日置灰禁用）与更早日期的待核对餐照快捷跳转。
 class JournalDateHeader extends StatelessWidget {
@@ -58,6 +58,11 @@ class JournalDateHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final isToday = selectedDate == today;
+    // 方案 A：顶部去除「今日食光」及完整日期/周几，仅保留极简月份触发历史日历选择。
+    final monthLabel = BizDate.displayMonth(
+      selectedDate,
+      referenceToday: today,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -65,39 +70,11 @@ class JournalDateHeader extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '今日食光',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      if (isDemo)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.card.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '演示模式',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.sage,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
                   Semantics(
                     button: true,
                     label: '切换查看日期',
@@ -106,31 +83,61 @@ class JournalDateHeader extends StatelessWidget {
                       onTap: onPickDate,
                       borderRadius: BorderRadius.circular(999),
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 32),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: 1,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 2,
-                              vertical: 4,
-                            ),
-                            child: Text(
-                              '${BizDate.displayHeader(selectedDate)} ▾',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.inkSecondary,
-                                fontFeatures: AppTheme.tabularNums,
+                        constraints: const BoxConstraints(minHeight: 36),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 2,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  monthLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 19,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.3,
+                                    color: tokens.inkPrimary,
+                                    fontFeatures: AppTheme.tabularNums,
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 19,
+                                color: tokens.inkSecondary,
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
+                  if (isDemo)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.card.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '演示模式',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.sage,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -191,7 +198,7 @@ class JournalDateHeader extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
         // 选中更早历史日期时在 7 日条上方常驻展示当前查看日期提示胶囊。
         if (isBeforeWeekStrip) ...[

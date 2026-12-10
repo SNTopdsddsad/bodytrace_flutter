@@ -527,6 +527,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(SupplementsScreen.debugBuildCount, greaterThan(0));
+        expect(JournalScreen.debugBuildCount, 0);
         expect(BodyScreen.debugBuildCount, 0);
         expect(ProfileScreen.debugBuildCount, 0);
 

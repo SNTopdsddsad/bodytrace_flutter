@@ -260,7 +260,7 @@ extension JournalMealActions on BodyTraceController {
         }
         throw ApiException(
           message:
-              '移至${targetMealType.label}结果待确认，原${entry.mealType.label}记录未删除，请先返回食光页核对。',
+              '移至${targetMealType.label}结果待确认，原${entry.mealType.label}记录未删除，请先返回饮食页核对。',
         );
       }
       rethrow;
@@ -286,7 +286,7 @@ extension JournalMealActions on BodyTraceController {
         throw MealMovePartialException(
           createdEntry: created,
           message:
-              '已写入${targetMealType.label}，但移除原${entry.mealType.label}记录失败，请返回食光页手动删除原条目避免重复。',
+              '已写入${targetMealType.label}，但移除原${entry.mealType.label}记录失败，请返回饮食页手动删除原条目避免重复。',
         );
       }
     }

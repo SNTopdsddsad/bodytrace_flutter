@@ -171,8 +171,6 @@ void main() {
           theme: AppTheme.light(),
           home: Scaffold(
             body: JournalScreen(
-              onOpenSupplements: () {},
-              onOpenBody: () {},
               onOpenCapture: () {},
             ),
           ),
@@ -236,8 +234,6 @@ void main() {
           theme: AppTheme.light(),
           home: Scaffold(
             body: JournalScreen(
-              onOpenSupplements: () {},
-              onOpenBody: () {},
               onOpenCapture: () {},
             ),
           ),
@@ -409,8 +405,6 @@ void main() {
           ),
           home: Scaffold(
             body: JournalScreen(
-              onOpenSupplements: () {},
-              onOpenBody: () {},
               onOpenCapture: () {},
             ),
           ),
@@ -464,8 +458,6 @@ void main() {
           theme: AppTheme.light(),
           home: Scaffold(
             body: JournalScreen(
-              onOpenSupplements: () {},
-              onOpenBody: () {},
               onOpenCapture: () {},
             ),
           ),

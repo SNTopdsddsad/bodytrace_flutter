@@ -863,7 +863,10 @@ void main() {
 
       expect(ctrl.state.mode, AppSessionMode.live);
       expect(ctrl.state.isOfflineCached, isFalse);
-      expect(find.text('今日食光'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('journal-date-picker-trigger')),
+        findsOneWidget,
+      );
       expect(find.text('鸡胸肉沙拉'), findsOneWidget);
       expect(find.byKey(const Key('offline-cache-banner')), findsNothing);
     });

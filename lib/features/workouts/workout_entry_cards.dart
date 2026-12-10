@@ -144,8 +144,7 @@ class BodyWorkoutEntryCard extends ConsumerWidget {
   }
 }
 
-/// Lightweight strength workout summary strip below the dual mini cards on
-/// `JournalScreen`, linking nutrition and strength training with minimal weight.
+/// 饮食首页底部的轻量力量训练摘要条，以低存在感衔接营养记录与力量训练。
 class JournalWorkoutStrip extends ConsumerWidget {
   const JournalWorkoutStrip({super.key});
 

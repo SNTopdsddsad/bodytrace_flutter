@@ -413,20 +413,24 @@ void main() {
         ctrl,
         Scaffold(
           body: JournalScreen(
-            onOpenSupplements: () {},
-            onOpenBody: () {},
             onOpenCapture: () {},
           ),
         ),
       );
 
+      expect(find.text('今日食光'), findsNothing);
+      expect(find.text('${BizDate.displayHeader(today)} ▾'), findsNothing);
+      expect(
+        find.text(BizDate.displayMonth(today, referenceToday: today)),
+        findsOneWidget,
+      );
       expect(find.text('今日餐食贴纸'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('journal-history-date-banner')),
         findsNothing,
       );
 
-      // 点击顶部日期副标打开非未来日期选择器，选 10 天前
+      // 点击顶部极简月份触发器打开非未来日期选择器，选 10 天前
       await _tap(tester, find.byKey(const ValueKey('journal-date-picker-trigger')));
       await _pickDateInDialog(
         tester,
@@ -468,6 +472,12 @@ void main() {
       expect(
         find.byKey(const ValueKey('journal-history-date-banner')),
         findsNothing,
+      );
+      expect(find.text('今日食光'), findsNothing);
+      expect(find.text('${BizDate.displayHeader(today)} ▾'), findsNothing);
+      expect(
+        find.text(BizDate.displayMonth(today, referenceToday: today)),
+        findsOneWidget,
       );
       expect(find.text('今日餐食贴纸'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -550,6 +560,16 @@ void main() {
     testWidgets('360×800 窄屏与 1.3x 大字号下食光页方案 B 头部、历史条与补剂页顶栏均零溢出', (
       tester,
     ) async {
+      // 校验 BizDate.displayMonth 同年仅展示月份、跨年补全年份
+      expect(
+        BizDate.displayMonth('2026-11-30', referenceToday: '2026-12-10'),
+        '11月',
+      );
+      expect(
+        BizDate.displayMonth('2025-12-20', referenceToday: '2026-12-10'),
+        '2025年12月',
+      );
+
       final journalCtrl = _demoController();
       final tenDaysAgo = BizDate.shift(journalCtrl.state.today, -10);
       await journalCtrl.selectDate(tenDaysAgo);
@@ -559,8 +579,6 @@ void main() {
         journalCtrl,
         Scaffold(
           body: JournalScreen(
-            onOpenSupplements: () {},
-            onOpenBody: () {},
             onOpenCapture: () {},
           ),
         ),

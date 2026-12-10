@@ -17,7 +17,6 @@ import 'widgets/journal_date_header.dart';
 import 'widgets/journal_intake_card.dart';
 import 'widgets/journal_meal_actions.dart';
 import 'widgets/journal_meal_stream.dart';
-import 'widgets/journal_quick_strips.dart';
 import 'widgets/meal_pouch_card.dart';
 
 export 'widgets/journal_date_header.dart';
@@ -27,15 +26,13 @@ export 'widgets/journal_meal_stream.dart';
 export 'widgets/journal_quick_strips.dart';
 export 'widgets/meal_pouch_card.dart';
 
-/// Screen 01 · 今日口袋（`wash-green` 氛围页）。
+/// Screen 01 · 饮食首页（`wash-green` 氛围页）。
 ///
-/// 负责编排顶部日期切换条、空气感热量与三大宏量进度卡、写实美食贴纸餐次流、
-/// 底部补剂/体重迷你双卡、力量训练摘要条以及延迟删除撤销浮条。
+/// 负责编排顶部极简月份与 7 日切换条、空气感热量与三大宏量进度卡、
+/// 写实美食贴纸餐次流、力量训练摘要条以及延迟删除撤销浮条。
 class JournalScreen extends ConsumerStatefulWidget {
   const JournalScreen({
     super.key,
-    required this.onOpenSupplements,
-    required this.onOpenBody,
     required this.onOpenCapture,
   });
 
@@ -43,8 +40,6 @@ class JournalScreen extends ConsumerStatefulWidget {
   /// 用于自动化验证 4-Tab `.select(...)` 跨页面重建隔离。
   static int debugBuildCount = 0;
 
-  final VoidCallback onOpenSupplements;
-  final VoidCallback onOpenBody;
   final VoidCallback onOpenCapture;
 
   @override
@@ -216,10 +211,9 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     );
 
     final tokens = context.tokens;
-    // 精细化 `.select` 订阅：仅提取本页渲染所需的标量原始值与稳定不可变对象引用。
+    // 精细化 `.select` 订阅：仅提取本页饮食渲染所需的标量原始值与稳定不可变对象引用。
     // 切勿在 `.select` 内新建 List / Map / Set 字面量，否则每次比较均不等价会导致隔离失效。
-    // 底部双迷你卡仅提取补剂打卡数（completed/planned）与最新体重标量字符串（latestWeightValue），
-    // 确保在「身体」页切换 7/30/90 天窗口、记录血压/体脂、编辑食物库、AI 估算或记录训练时本页 0 次重建。
+    // 不订阅补剂、身体指标、AI 草稿或训练状态，确保跨业务域更新时本页 0 次重建。
     final (
       today,
       selectedDate,
@@ -229,9 +223,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       recentMeals,
       recentMealsDate,
       recentMealsError,
-      suppCompleted,
-      suppPlanned,
-      latestWeightValue,
       pendingDelete,
       isDemo,
       busy,
@@ -240,9 +231,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
       hasUncertainMealCopy,
     ) = ref.watch(
       bodyTraceControllerProvider.select((s) {
-        final suppDay = s.supplements?.recentDays
-            .where((d) => d.date == s.selectedDate)
-            .firstOrNull;
         return (
           s.today,
           s.selectedDate,
@@ -252,9 +240,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
           s.recentMeals,
           s.recentMealsDate,
           s.recentMealsError,
-          suppDay?.completed,
-          suppDay?.planned,
-          s.measurements?.latestWeight?.value,
           s.pendingMealDeletion,
           s.isDemo,
           s.busy,
@@ -394,14 +379,6 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
                     buildMealPouchCard: _buildMealPouchCard,
                   ),
                 ],
-                const SizedBox(height: 6),
-                JournalMiniSummaryRow(
-                  suppCompleted: suppCompleted,
-                  suppPlanned: suppPlanned,
-                  latestWeightValue: latestWeightValue,
-                  onOpenSupplements: widget.onOpenSupplements,
-                  onOpenBody: widget.onOpenBody,
-                ),
                 const JournalWorkoutStrip(),
               ],
             ),

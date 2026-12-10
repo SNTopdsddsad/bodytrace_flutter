@@ -315,8 +315,6 @@ void registerD1Scenarios({bool device = false}) {
     final ctrl = await open(
       t,
       JournalScreen(
-        onOpenSupplements: () {},
-        onOpenBody: () {},
         onOpenCapture: () {},
       ),
     );
@@ -351,8 +349,6 @@ void registerD1Scenarios({bool device = false}) {
       await open(
         t,
         JournalScreen(
-          onOpenSupplements: () {},
-          onOpenBody: () {},
           onOpenCapture: () {},
         ),
         controller: ctrl,
