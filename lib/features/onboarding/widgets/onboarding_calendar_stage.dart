@@ -21,8 +21,11 @@ class OnboardingCalendarStage extends StatefulWidget {
 
 class _OnboardingCalendarStageState extends State<OnboardingCalendarStage>
     with TickerProviderStateMixin {
+  static const List<double> _hapticMilestones = [0.12, 0.34, 0.56, 0.78];
+
   late final AnimationController _gridController;
   late final AnimationController _hintController;
+  int _playedHapticCount = 0;
 
   bool _singleImageMode = false;
   bool _hasInteracted = false;
@@ -92,7 +95,7 @@ class _OnboardingCalendarStageState extends State<OnboardingCalendarStage>
     _gridController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 960),
-    );
+    )..addListener(_onGridTick);
     // 有界提示气泡弹跳（仅轻弹两次后静止，避免无限动画阻塞测试）。
     _hintController = AnimationController(
       vsync: this,
@@ -103,7 +106,17 @@ class _OnboardingCalendarStageState extends State<OnboardingCalendarStage>
     }
   }
 
+  void _onGridTick() {
+    if (!mounted || !widget.isActive) return;
+    while (_playedHapticCount < _hapticMilestones.length &&
+        _gridController.value >= _hapticMilestones[_playedHapticCount]) {
+      _playedHapticCount++;
+      HapticFeedback.selectionClick();
+    }
+  }
+
   void _playEnter() {
+    _playedHapticCount = 0;
     _gridController.forward(from: 0);
     if (!_hasInteracted) {
       _hintController.forward(from: 0);
@@ -120,13 +133,14 @@ class _OnboardingCalendarStageState extends State<OnboardingCalendarStage>
 
   @override
   void dispose() {
+    _gridController.removeListener(_onGridTick);
     _gridController.dispose();
     _hintController.dispose();
     super.dispose();
   }
 
   void _toggleMode(bool next) {
-    HapticFeedback.selectionClick();
+    HapticFeedback.lightImpact();
     setState(() {
       _singleImageMode = next;
       _hasInteracted = true;

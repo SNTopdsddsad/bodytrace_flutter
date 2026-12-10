@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
@@ -9,10 +10,14 @@ import 'package:bodytrace_flutter/core/theme/app_theme.dart';
 import 'package:bodytrace_flutter/features/auth/login_screen.dart';
 import 'package:bodytrace_flutter/features/onboarding/boot_splash_screen.dart';
 import 'package:bodytrace_flutter/features/onboarding/onboarding_screen.dart';
+import 'package:bodytrace_flutter/features/onboarding/widgets/onboarding_card_fan_stage.dart';
+import 'package:bodytrace_flutter/features/onboarding/widgets/onboarding_gravity_box_stage.dart';
+import 'package:bodytrace_flutter/features/onboarding/widgets/onboarding_sticker_burst_stage.dart';
 import 'package:bodytrace_flutter/features/profile/profile_settings_screen.dart';
 import 'package:bodytrace_flutter/features/shell/app_shell.dart';
 import 'package:bodytrace_flutter/main.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -321,6 +326,211 @@ void main() {
       expect(find.byType(ProfileSettingsScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '第 3 页重力贴纸盒响应上下左右倾斜与摇晃，四壁不溢出且离开页即停传感器',
+      (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+
+        final motionCtrl = StreamController<Offset>();
+        addTearDown(motionCtrl.close);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Center(
+                child: OnboardingGravityBoxStage(
+                  isActive: true,
+                  motionStream: motionCtrl.stream,
+                ),
+              ),
+            ),
+          ),
+        );
+        // 等待首批 12 枚贴纸完成落定
+        await tester.pumpAndSettle();
+        expect(motionCtrl.hasListener, isTrue);
+
+        final boxRect = tester.getRect(
+          find.byKey(const Key('onboarding-gravity-box')),
+        );
+
+        Offset measureCentroid() {
+          var sumX = 0.0;
+          var sumY = 0.0;
+          for (var i = 0; i < 12; i++) {
+            final rect = tester.getRect(
+              find.byKey(ValueKey('gravity-sticker-$i')),
+            );
+            // 验证贴纸始终处于盒子四壁之内
+            expect(rect.left, greaterThanOrEqualTo(boxRect.left - 1));
+            expect(rect.right, lessThanOrEqualTo(boxRect.right + 1));
+            expect(rect.top, greaterThanOrEqualTo(boxRect.top - 1));
+            expect(rect.bottom, lessThanOrEqualTo(boxRect.bottom + 1));
+            sumX += rect.center.dx;
+            sumY += rect.center.dy;
+          }
+          return Offset(sumX / 12, sumY / 12);
+        }
+
+        final baseCentroid = measureCentroid();
+
+        // 1. 向右倾斜：贴纸质心明显右移
+        for (var k = 0; k < 6; k++) {
+          motionCtrl.add(const Offset(1.1, 0.2));
+          await tester.pump(const Duration(milliseconds: 90));
+        }
+        final rightCentroid = measureCentroid();
+        expect(rightCentroid.dx, greaterThan(baseCentroid.dx + 25));
+
+        // 2. 向左倾斜：贴纸质心明显左移
+        for (var k = 0; k < 8; k++) {
+          motionCtrl.add(const Offset(-1.1, 0.2));
+          await tester.pump(const Duration(milliseconds: 90));
+        }
+        final leftCentroid = measureCentroid();
+        expect(leftCentroid.dx, lessThan(rightCentroid.dx - 40));
+
+        // 3. 向上猛摇 / 倒置：贴纸向上浮起且不突破盒顶天花板
+        for (var k = 0; k < 5; k++) {
+          motionCtrl.add(const Offset(0.0, -1.6));
+          await tester.pump(const Duration(milliseconds: 80));
+        }
+        final upCentroid = measureCentroid();
+        expect(upCentroid.dy, lessThan(baseCentroid.dy - 30));
+
+        // 4. 自然 45° 斜持静止（持续推送稳定 Offset(0.0, 0.7)）应能收敛停机不空转
+        for (var k = 0; k < 4; k++) {
+          motionCtrl.add(const Offset(0.0, 0.7));
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
+
+        // 5. 平放桌面（Offset(0.0, 0.0)）时仍保留柔和向下偏置让贴纸落底
+        motionCtrl.add(Offset.zero);
+        await tester.pumpAndSettle();
+        final flatCentroid = measureCentroid();
+        expect(flatCentroid.dy, greaterThan(boxRect.center.dy));
+
+        // 6. 离开第 3 页（isActive = false）后立即释放传感器监听
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Center(
+                child: OnboardingGravityBoxStage(
+                  isActive: false,
+                  motionStream: motionCtrl.stream,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(motionCtrl.hasListener, isFalse);
+      },
+    );
+
+    testWidgets(
+      '第 1/3/4 页入场、物理碰撞及摇晃均按节奏和强度分级触发触觉震动',
+      (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+
+        final haptics = <String>[];
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            haptics.add('${call.arguments}');
+          }
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+
+        // 1. 第 1 页 5 卡依次弹入 -> 5 次轻震
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(
+              body: Center(child: OnboardingCardFanStage(isActive: true)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          haptics.where((h) => h == 'HapticFeedbackType.lightImpact').length,
+          5,
+        );
+
+        // 2. 第 3 页掉落与体感猛烈晃动 -> 触发分级碰撞与摇晃震动且受节流保护
+        haptics.clear();
+        final motionCtrl = StreamController<Offset>();
+        addTearDown(motionCtrl.close);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Center(
+                child: OnboardingGravityBoxStage(
+                  isActive: true,
+                  motionStream: motionCtrl.stream,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final dropHapticCount = haptics.length;
+        expect(dropHapticCount, greaterThanOrEqualTo(2));
+
+        // 施加左右及倒置甩动冲击
+        motionCtrl.add(const Offset(1.8, -1.2));
+        await tester.pump(const Duration(milliseconds: 180));
+        motionCtrl.add(const Offset(-1.8, 0.4));
+        await tester.pump(const Duration(milliseconds: 180));
+        motionCtrl.add(const Offset(0.0, 1.0));
+        await tester.pumpAndSettle();
+
+        expect(haptics.length, greaterThan(dropHapticCount));
+        expect(
+          haptics.any(
+            (h) =>
+                h == 'HapticFeedbackType.mediumImpact' ||
+                h == 'HapticFeedbackType.lightImpact',
+          ),
+          isTrue,
+        );
+        // 节流保护：不会无限刷屏
+        expect(haptics.length, lessThan(80));
+
+        // 3. 第 4 页贴纸爆发 -> 外圈微震 + 中心生煎包 mediumImpact
+        haptics.clear();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(
+              body: Center(child: OnboardingStickerBurstStage(isActive: true)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          haptics.where((h) => h == 'HapticFeedbackType.selectionClick').length,
+          4,
+        );
+        expect(
+          haptics.where((h) => h == 'HapticFeedbackType.mediumImpact').length,
+          1,
+        );
+      },
+    );
   });
 
   test('onboarding 与 auth 目录文件均严格遵守 <= 600 行架构红线', () {

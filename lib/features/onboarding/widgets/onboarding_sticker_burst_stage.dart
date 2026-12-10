@@ -21,8 +21,11 @@ class OnboardingStickerBurstStage extends StatefulWidget {
 class _OnboardingStickerBurstStageState
     extends State<OnboardingStickerBurstStage>
     with SingleTickerProviderStateMixin {
+  static const List<double> _hapticMilestones = [0.08, 0.24, 0.40, 0.54, 0.62];
+
   late final AnimationController _controller;
   bool _heroPopped = false;
+  int _playedHapticCount = 0;
 
   // 外围与中层 12 枚贴纸相对圆心的预设坐标，保证视觉饱满而有序。
   static const List<_BurstItem> _ringItems = [
@@ -118,9 +121,23 @@ class _OnboardingStickerBurstStageState
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1120),
-    );
+    )..addListener(_onBurstTick);
     if (widget.isActive) {
       _controller.forward();
+    }
+  }
+
+  void _onBurstTick() {
+    if (!mounted || !widget.isActive) return;
+    while (_playedHapticCount < _hapticMilestones.length &&
+        _controller.value >= _hapticMilestones[_playedHapticCount]) {
+      final isHero = _playedHapticCount == _hapticMilestones.length - 1;
+      _playedHapticCount++;
+      if (isHero) {
+        HapticFeedback.mediumImpact();
+      } else {
+        HapticFeedback.selectionClick();
+      }
     }
   }
 
@@ -129,12 +146,14 @@ class _OnboardingStickerBurstStageState
     super.didUpdateWidget(oldWidget);
     if (widget.isActive && !oldWidget.isActive) {
       _heroPopped = false;
+      _playedHapticCount = 0;
       _controller.forward(from: 0);
     }
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onBurstTick);
     _controller.dispose();
     super.dispose();
   }

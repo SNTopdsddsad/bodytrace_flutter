@@ -1,21 +1,31 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/native/motion_tilt_service.dart';
 import '../../../core/theme/bodytrace_tokens.dart';
 import '../../../core/widgets/ambient_scaffold.dart';
 import '../../../core/widgets/sticker_hero.dart';
 
-/// 引导页第 3 页视觉舞台：重力掉落并自然堆叠的 BodyTrace 贴纸盒。
+/// 引导页第 3 页视觉舞台：随手机上下左右倾倒晃动的物理贴纸盒。
 ///
 /// 致敬「有趣的统计」物理掉落盒子效果：激活后 12 枚涵盖三餐、补剂、训练与身体监测的
-/// 写实贴纸依次从上方落下、弹跳碰撞并稳稳堆叠在盒底；支持点击盒子补充掉落或轻晃重排。
+/// 写实贴纸依次从上方落下、弹跳碰撞并稳稳堆叠在盒底；订阅原生加速度/重力传感器，
+/// 手机上下左右倾斜或摇晃时贴纸按真实二维重力方向倾倒翻滚，离开本页立即释放传感器。
 class OnboardingGravityBoxStage extends StatefulWidget {
-  const OnboardingGravityBoxStage({super.key, required this.isActive});
+  const OnboardingGravityBoxStage({
+    super.key,
+    required this.isActive,
+    this.motionStream,
+  });
 
   final bool isActive;
+
+  /// 可选体感力向量流（用于测试注入合成倾角/晃动事件；默认读取设备原生传感器）。
+  final Stream<Offset>? motionStream;
 
   @override
   State<OnboardingGravityBoxStage> createState() =>
@@ -49,12 +59,20 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
 
   late final Ticker _ticker;
   final List<_StickerBody> _bodies = [];
+  StreamSubscription<Offset>? _motionSub;
   Duration _lastTick = Duration.zero;
   double _simElapsed = 0;
   double _activeRunElapsed = 0;
   int _spawnedCount = 0;
   int _calmFrames = 0;
   double _boxWidth = _defaultBoxWidth;
+  double _gx = 0.0;
+  double _gy = 1.0;
+  double _settledGx = 0.0;
+  double _settledGy = 1.0;
+  double _hapticClock = 0.0;
+  double _lastCollisionHapticAt = -1.0;
+  DateTime _lastHapticAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -62,6 +80,7 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
     _ticker = createTicker(_onTick);
     if (widget.isActive) {
       _startSimulation();
+      _subscribeMotion();
     }
   }
 
@@ -70,15 +89,88 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
     super.didUpdateWidget(oldWidget);
     if (widget.isActive && !oldWidget.isActive) {
       _startSimulation();
+      _subscribeMotion();
     } else if (!widget.isActive && oldWidget.isActive) {
+      _settledGx = _gx;
+      _settledGy = _gy;
       _ticker.stop();
+      _unsubscribeMotion();
+    } else if (widget.isActive && widget.motionStream != oldWidget.motionStream) {
+      _subscribeMotion();
     }
   }
 
   @override
   void dispose() {
+    _unsubscribeMotion();
     _ticker.dispose();
     super.dispose();
+  }
+
+  void _subscribeMotion() {
+    _motionSub?.cancel();
+    final stream = widget.motionStream ?? MotionTiltService.stream();
+    _motionSub = stream.listen(
+      _onMotionEvent,
+      onError: (Object _) {},
+      cancelOnError: false,
+    );
+  }
+
+  void _unsubscribeMotion() {
+    _motionSub?.cancel();
+    _motionSub = null;
+    _gx = 0.0;
+    _gy = 1.0;
+    _settledGx = 0.0;
+    _settledGy = 1.0;
+  }
+
+  void _onMotionEvent(Offset raw) {
+    if (!mounted || !widget.isActive) return;
+    final fx = raw.dx.clamp(-3.2, 3.2);
+    final rawFy = raw.dy.clamp(-3.2, 3.2);
+    // 手机平放桌面时重力几乎垂直屏幕，保留柔和向下偏置确保贴纸仍可自然落底。
+    final effectiveFy = (fx.abs() < 0.12 && rawFy.abs() < 0.18) ? 0.55 : rawFy;
+    final prevGx = _gx;
+    final prevGy = _gy;
+    final delta = (fx - prevGx).abs() + (effectiveFy - prevGy).abs();
+
+    // 低通平滑重力倾斜，同时保留急剧摇晃的瞬时冲量。
+    _gx = prevGx * 0.55 + fx * 0.45;
+    _gy = prevGy * 0.55 + effectiveFy * 0.45;
+
+    if (delta > 0.35) {
+      final impulseX = (fx - prevGx) * 145;
+      final impulseY = (effectiveFy - prevGy) * 145;
+      for (var i = 0; i < _bodies.length; i++) {
+        final body = _bodies[i];
+        body.vx += impulseX + (i.isEven ? 12 : -12);
+        body.vy += impulseY;
+        body.angularVel += (fx - prevGx) * 2.4;
+      }
+      final now = DateTime.now();
+      if (now.difference(_lastHapticAt) >= const Duration(milliseconds: 160)) {
+        _lastHapticAt = now;
+        if (delta > 0.65) {
+          HapticFeedback.mediumImpact();
+        } else {
+          HapticFeedback.lightImpact();
+        }
+      }
+    }
+
+    // 仅在相对当前向量或上次静止姿态有明显偏移时唤醒物理步进，避免静止斜持耗电。
+    final shiftedFromSettled =
+        (fx - _settledGx).abs() + (effectiveFy - _settledGy).abs() > 0.12;
+    if (delta > 0.08 || shiftedFromSettled) {
+      _activeRunElapsed = 0;
+      _calmFrames = 0;
+      if (!_ticker.isActive) {
+        _lastTick = Duration.zero;
+        _ticker.start();
+      }
+    }
   }
 
   void _startSimulation() {
@@ -89,6 +181,12 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
     _activeRunElapsed = 0;
     _spawnedCount = 0;
     _calmFrames = 0;
+    _gx = 0.0;
+    _gy = 1.0;
+    _settledGx = 0.0;
+    _settledGy = 1.0;
+    _hapticClock = 0.0;
+    _lastCollisionHapticAt = -1.0;
     _spawnSticker(initialOffset: 0);
     _ticker.start();
   }
@@ -131,6 +229,7 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
 
     _simElapsed += dt;
     _activeRunElapsed += dt;
+    _hapticClock += dt;
 
     // 依次定时投放首批 12 枚贴纸。
     while (_spawnedCount < _initialTargetCount &&
@@ -138,7 +237,8 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
       _spawnSticker(initialOffset: 0);
     }
 
-    _stepPhysics(dt);
+    final maxImpact = _stepPhysics(dt);
+    _emitCollisionHaptic(maxImpact);
 
     // 全部贴纸投放完毕且能量收敛（或到达单轮超时上限）后停机，确保测试帧调度完全稳定。
     final allSpawned = _spawnedCount >= _initialTargetCount;
@@ -156,6 +256,8 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
         body.vy = 0;
         body.angularVel = 0;
       }
+      _settledGx = _gx;
+      _settledGy = _gy;
       _ticker.stop();
     }
 
@@ -164,40 +266,82 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
     }
   }
 
-  void _stepPhysics(double dt) {
-    const floorPadding = 10.0;
-    const wallPadding = 10.0;
-    final floorY = _boxHeight - floorPadding;
+  void _emitCollisionHaptic(double maxImpact) {
+    if (maxImpact < 95) return;
+    if (_hapticClock - _lastCollisionHapticAt < 0.075) return;
+    _lastCollisionHapticAt = _hapticClock;
+    if (maxImpact >= 360) {
+      HapticFeedback.mediumImpact();
+    } else if (maxImpact >= 165) {
+      HapticFeedback.lightImpact();
+    } else {
+      HapticFeedback.selectionClick();
+    }
+  }
+
+  double _stepPhysics(double dt) {
+    const padding = 10.0;
+    final ceilingY = padding;
+    final floorY = _boxHeight - padding;
+    var maxImpact = 0.0;
 
     for (final b in _bodies) {
-      b.vy += _gravity * dt;
+      // 应用二维体感重力与加速度
+      b.vx += _gx * _gravity * dt;
+      b.vy += _gy * _gravity * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;
-      b.angle = (b.angle + b.angularVel * dt).clamp(-0.55, 0.55);
+      b.angle += b.angularVel * dt;
 
       // 空气与滚动阻尼
       b.vx *= 0.992;
-      b.angularVel *= 0.94;
+      b.vy *= 0.992;
+      b.angularVel *= 0.95;
+
+      // 贴纸完整进入盒顶后开启四壁全封闭约束，上下甩动或倒置时绝不飞出盒子。
+      if (!b.enteredBox && b.y - b.radius >= ceilingY) {
+        b.enteredBox = true;
+      }
 
       // 左右侧壁碰撞
-      if (b.x - b.radius < wallPadding) {
-        b.x = wallPadding + b.radius;
+      if (b.x - b.radius < padding) {
+        if (b.vx < 0) maxImpact = math.max(maxImpact, -b.vx);
+        b.x = padding + b.radius;
         b.vx = b.vx.abs() * _restitution;
-      } else if (b.x + b.radius > _boxWidth - wallPadding) {
-        b.x = _boxWidth - wallPadding - b.radius;
+        b.vy *= 0.94;
+        b.angularVel += b.vy * 0.008;
+      } else if (b.x + b.radius > _boxWidth - padding) {
+        if (b.vx > 0) maxImpact = math.max(maxImpact, b.vx);
+        b.x = _boxWidth - padding - b.radius;
         b.vx = -b.vx.abs() * _restitution;
+        b.vy *= 0.94;
+        b.angularVel -= b.vy * 0.008;
+      }
+
+      // 盒顶天花板碰撞（仅对已入盒贴纸生效）
+      if (b.enteredBox && b.y - b.radius < ceilingY) {
+        if (b.vy < 0) maxImpact = math.max(maxImpact, -b.vy);
+        b.y = ceilingY + b.radius;
+        if (b.vy < -45) {
+          b.vy = -b.vy * _restitution;
+        } else {
+          b.vy = math.max(0, b.vy);
+        }
+        b.vx *= 0.94;
+        b.angularVel -= b.vx * 0.012;
       }
 
       // 盒底碰撞
       if (b.y + b.radius > floorY) {
+        if (b.vy > 0) maxImpact = math.max(maxImpact, b.vy);
         b.y = floorY - b.radius;
-        if (b.vy.abs() > 45) {
+        if (b.vy > 45) {
           b.vy = -b.vy * _restitution;
         } else {
-          b.vy = 0;
+          b.vy = math.min(0, b.vy);
         }
-        b.vx *= 0.84;
-        b.angularVel *= 0.72;
+        b.vx *= 0.94;
+        b.angularVel += b.vx * 0.012;
       }
     }
 
@@ -228,27 +372,36 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
           final rvy = b.vy - a.vy;
           final relNormal = rvx * nx + rvy * ny;
           if (relNormal < 0) {
+            maxImpact = math.max(maxImpact, -relNormal);
             final impulse = -(1 + _restitution) * relNormal * 0.5;
             a.vx -= impulse * nx;
             a.vy -= impulse * ny;
             b.vx += impulse * nx;
             b.vy += impulse * ny;
+            // 切向摩擦带出灵动自旋
+            final tangent = -rvx * ny + rvy * nx;
+            a.angularVel -= tangent * 0.006;
+            b.angularVel += tangent * 0.006;
           }
         }
       }
     }
 
-    // 约束盒底避免迭代推开穿透地板
+    // 约束四壁避免迭代推开穿透边界
     for (final b in _bodies) {
       if (b.y + b.radius > floorY) {
         b.y = floorY - b.radius;
       }
-      if (b.x - b.radius < wallPadding) {
-        b.x = wallPadding + b.radius;
-      } else if (b.x + b.radius > _boxWidth - wallPadding) {
-        b.x = _boxWidth - wallPadding - b.radius;
+      if (b.enteredBox && b.y - b.radius < ceilingY) {
+        b.y = ceilingY + b.radius;
+      }
+      if (b.x - b.radius < padding) {
+        b.x = padding + b.radius;
+      } else if (b.x + b.radius > _boxWidth - padding) {
+        b.x = _boxWidth - padding - b.radius;
       }
     }
+    return maxImpact;
   }
 
   double _totalKineticEnergy() {
@@ -308,7 +461,7 @@ class _OnboardingGravityBoxStageState extends State<OnboardingGravityBoxStage>
                         top: 12,
                         right: 14,
                         child: Text(
-                          '点一点再落一枚 ✦',
+                          '晃晃手机或点一点 ✦',
                           style: TextStyle(
                             fontSize: 11,
                             color: tokens.inkMuted.withValues(alpha: 0.78),
@@ -365,4 +518,5 @@ class _StickerBody {
   double vy;
   double angle;
   double angularVel;
+  bool enteredBox = false;
 }

@@ -79,7 +79,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   void _handlePrimaryPressed() {
     if (_page < _pageCount - 1) {
-      HapticFeedback.selectionClick();
+      // 翻页触觉反馈统一由 onPageChanged 触发，避免点击「继续」重复震动。
       _pageController.nextPage(
         duration: const Duration(milliseconds: 340),
         curve: Curves.easeOutCubic,
@@ -154,7 +154,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   key: const Key('onboarding-page-view'),
                   controller: _pageController,
                   itemCount: _pageCount,
-                  onPageChanged: (index) => setState(() => _page = index),
+                  onPageChanged: (index) {
+                    if (index != _page) {
+                      HapticFeedback.selectionClick();
+                    }
+                    setState(() => _page = index);
+                  },
                   itemBuilder: (context, index) {
                     final spec = _pages[index];
                     final isActive = _page == index;

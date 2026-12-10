@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
     private var cutout: StickerCutoutHandler? = null
+    private var motionTilt: MotionTiltHandler? = null
     private var healthSyncChannel: MethodChannel? = null
     private var widgetBridgeChannel: MethodChannel? = null
 
@@ -19,6 +20,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         cutout = StickerCutoutHandler(applicationContext, messenger)
+        motionTilt = MotionTiltHandler(applicationContext, messenger)
 
         // 健康同步通道：在 Android 端优雅回退为 supported = false，前端据此无感收起健康卡片
         healthSyncChannel = MethodChannel(messenger, "com.aigcwe.bodytrace/health_sync").also { channel ->
@@ -71,6 +73,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         cutout?.detach()
         cutout = null
+        motionTilt?.detach()
+        motionTilt = null
         healthSyncChannel?.setMethodCallHandler(null)
         healthSyncChannel = null
         widgetBridgeChannel?.setMethodCallHandler(null)

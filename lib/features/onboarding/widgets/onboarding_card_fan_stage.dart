@@ -18,8 +18,11 @@ class OnboardingCardFanStage extends StatefulWidget {
 
 class _OnboardingCardFanStageState extends State<OnboardingCardFanStage>
     with SingleTickerProviderStateMixin {
+  static const List<double> _hapticMilestones = [0.05, 0.14, 0.22, 0.30, 0.38];
+
   late final AnimationController _controller;
   int? _focusedIndex;
+  int _playedHapticCount = 0;
 
   @override
   void initState() {
@@ -27,9 +30,18 @@ class _OnboardingCardFanStageState extends State<OnboardingCardFanStage>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 920),
-    );
+    )..addListener(_onAnimationTick);
     if (widget.isActive) {
       _controller.forward();
+    }
+  }
+
+  void _onAnimationTick() {
+    if (!mounted || !widget.isActive) return;
+    while (_playedHapticCount < _hapticMilestones.length &&
+        _controller.value >= _hapticMilestones[_playedHapticCount]) {
+      _playedHapticCount++;
+      HapticFeedback.lightImpact();
     }
   }
 
@@ -38,12 +50,14 @@ class _OnboardingCardFanStageState extends State<OnboardingCardFanStage>
     super.didUpdateWidget(oldWidget);
     if (widget.isActive && !oldWidget.isActive) {
       _focusedIndex = null;
+      _playedHapticCount = 0;
       _controller.forward(from: 0);
     }
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onAnimationTick);
     _controller.dispose();
     super.dispose();
   }

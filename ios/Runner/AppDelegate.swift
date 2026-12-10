@@ -30,6 +30,9 @@ import UserNotifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "BuddyPushBridgePlugin") {
       BuddyPushBridgePlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MotionTiltPlugin") {
+      MotionTiltPlugin.register(with: registrar)
+    }
   }
 
   override func application(

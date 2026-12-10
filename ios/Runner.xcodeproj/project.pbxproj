@@ -15,6 +15,7 @@
 		D10A10010000000000000001 /* HealthKitPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10010000000000000002 /* HealthKitPlugin.swift */; };
 		D10A10020000000000000001 /* WidgetBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10020000000000000002 /* WidgetBridgePlugin.swift */; };
 		D10A10040000000000000001 /* BuddyPushBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */; };
+		D10A10050000000000000001 /* MotionTiltPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10A10050000000000000002 /* MotionTiltPlugin.swift */; };
 		D10C30010000000000000001 /* BodyTraceBuddySharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */; };
 		D10C30010000000000000003 /* BodyTraceBuddySharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */; };
 		D10B20010000000000000001 /* BodyTraceWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D10B20010000000000000002 /* BodyTraceWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -89,6 +90,7 @@
 		D10A10010000000000000002 /* HealthKitPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HealthKitPlugin.swift; sourceTree = "<group>"; };
 		D10A10020000000000000002 /* WidgetBridgePlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WidgetBridgePlugin.swift; sourceTree = "<group>"; };
 		D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BuddyPushBridgePlugin.swift; sourceTree = "<group>"; };
+		D10A10050000000000000002 /* MotionTiltPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MotionTiltPlugin.swift; sourceTree = "<group>"; };
 		D10C30010000000000000002 /* BodyTraceBuddySharedStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BodyTraceBuddySharedStore.swift; sourceTree = "<group>"; };
 		D10A10030000000000000002 /* Runner.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		D10B20010000000000000002 /* BodyTraceWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BodyTraceWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -194,6 +196,7 @@
 				D10A10010000000000000002 /* HealthKitPlugin.swift */,
 				D10A10020000000000000002 /* WidgetBridgePlugin.swift */,
 				D10A10040000000000000002 /* BuddyPushBridgePlugin.swift */,
+				D10A10050000000000000002 /* MotionTiltPlugin.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -421,6 +424,7 @@
 				D10A10010000000000000001 /* HealthKitPlugin.swift in Sources */,
 				D10A10020000000000000001 /* WidgetBridgePlugin.swift in Sources */,
 				D10A10040000000000000001 /* BuddyPushBridgePlugin.swift in Sources */,
+				D10A10050000000000000001 /* MotionTiltPlugin.swift in Sources */,
 				D10C30010000000000000001 /* BodyTraceBuddySharedStore.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
