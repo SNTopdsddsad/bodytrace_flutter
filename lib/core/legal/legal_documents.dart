@@ -2,29 +2,31 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-/// Supported compliance document kinds across Login and Settings surfaces.
+/// 登录页与设置页支持的合规协议文档类型。
 enum LegalDocType {
   privacy,
   terms;
 
+  /// 对应服务端 `GET /api/v1/legal` 响应中的字段键名。
   String get apiKey => switch (this) {
     LegalDocType.privacy => 'privacy',
     LegalDocType.terms => 'terms',
   };
 
+  /// 对应公开网页的相对路径。
   String get webPath => switch (this) {
     LegalDocType.privacy => LegalConstants.privacyPath,
     LegalDocType.terms => LegalConstants.termsPath,
   };
 
+  /// 页面与入口展示的中文简称。
   String get shortTitle => switch (this) {
     LegalDocType.privacy => '隐私政策',
     LegalDocType.terms => '用户协议',
   };
 }
 
-/// Single-source compliance constants shared across fallback documents, API
-/// parsing, and web link presentation.
+/// 离线兜底协议、云端接口解析与网页链接复用的单一数据源合规常量。
 class LegalConstants {
   const LegalConstants._();
 
@@ -38,9 +40,10 @@ class LegalConstants {
   static const String termsPath = '/terms';
   static const String apiPath = '/api/v1/legal';
   static const String defaultEffectiveDate = '2026-12-09';
+  static const String defaultUpdatedAt = '2026-12-10';
 }
 
-/// One titled section inside a legal document.
+/// 合规文档中的单个带标题章节。
 @immutable
 class LegalSection {
   const LegalSection({
@@ -78,7 +81,7 @@ class LegalSection {
   };
 }
 
-/// Complete structured representation of a legal compliance document.
+/// 合规协议文档的完整结构化内容。
 @immutable
 class LegalDocumentContent {
   const LegalDocumentContent({
@@ -107,11 +110,12 @@ class LegalDocumentContent {
   };
 }
 
-/// Built-in offline fallback copy and defensive cloud payload parser for
-/// `GET /api/v1/legal`, strictly aligned with `ios/Runner/PrivacyInfo.xcprivacy`.
+/// `GET /api/v1/legal` 的本机离线兜底文案与防御性解析器，
+/// 披露范围与 `ios/Runner/PrivacyInfo.xcprivacy` 及 Apple Guideline 5.1.3 严格对齐。
 class LegalDocuments {
   const LegalDocuments._();
 
+  /// 返回指定协议类型的本机内置离线兜底内容。
   static LegalDocumentContent fallback(LegalDocType type) {
     return switch (type) {
       LegalDocType.privacy => _privacyFallback,
@@ -119,11 +123,10 @@ class LegalDocuments {
     };
   }
 
-  /// Safely parses `GET /api/v1/legal` payloads:
-  /// `{ updatedAt, operatorName, contactEmail, privacy: { title, effectiveDate, updatedAt, sections: [{ heading, paragraphs }] }, terms: { ... } }`.
+  /// 安全解析 `GET /api/v1/legal` 响应载荷：
+  /// `{ updatedAt, operatorName, contactEmail, privacy: { title, effectiveDate, updatedAt, sections: [{ heading, paragraphs }] }, terms: { ... } }`。
   ///
-  /// Returns `null` whenever the payload or target document is missing,
-  /// malformed, or empty so the UI cleanly retains [fallback].
+  /// 当响应载荷或目标协议缺失、格式异常或章节为空时返回 `null`，以便 UI 平滑保留 [fallback]。
   static LegalDocumentContent? tryParseApiPayload(
     dynamic raw,
     LegalDocType type,
@@ -196,7 +199,7 @@ class LegalDocuments {
   static const LegalDocumentContent _privacyFallback = LegalDocumentContent(
     title: 'BodyTrace 隐私政策',
     effectiveDate: LegalConstants.defaultEffectiveDate,
-    updatedAt: LegalConstants.defaultEffectiveDate,
+    updatedAt: LegalConstants.defaultUpdatedAt,
     operatorName: LegalConstants.operatorName,
     contactEmail: LegalConstants.contactEmail,
     sections: <LegalSection>[
@@ -204,7 +207,7 @@ class LegalDocuments {
         heading: '一、引言与适用范围',
         paragraphs: <String>[
           '欢迎使用 BodyTrace（以下简称“本应用”）。本应用由 ${LegalConstants.operatorName} 提供运营与技术支持。我们深知饮食、身体指标与生活记录属于高度私密的个人信息，始终遵循“最小必要、端侧优先、透明可控、绝不追踪广告”的原则保护您的隐私权益。',
-          '本政策如实说明您在注册登录、记录饮食与餐次照片、追踪身体变化、管理每日补剂与力量训练、以及使用自带密钥（BYOK）AI 营养估算功能时，我们如何收集、存储、使用与删除相关数据。本政策披露内容与 iOS 隐私清单（PrivacyInfo.xcprivacy）严格保持一致，本应用不进行任何跨应用或第三方广告追踪（NSPrivacyTracking 为 false）。',
+          '本政策如实说明您在注册登录、记录饮食与餐次照片、追踪身体变化、连接 Apple HealthKit 与桌面/锁屏小组件、管理每日补剂与力量训练、以及使用自带密钥（BYOK）AI 营养估算功能时，我们如何收集、存储、使用与删除相关数据。本政策披露内容与 iOS 隐私清单（PrivacyInfo.xcprivacy）严格保持一致，本应用不进行任何跨应用或第三方广告追踪（NSPrivacyTracking 为 false）。',
         ],
       ),
       LegalSection(
@@ -212,7 +215,7 @@ class LegalDocuments {
         paragraphs: <String>[
           '1. 账号与身份核验信息（手机号 / 电子邮箱）：当您使用中国大陆手机号短信验证码或电子邮箱密码注册登录时，我们会收集您的手机号码或邮箱地址及登录会话令牌（Bearer Token），仅用于身份认证、防刷限流与跨设备同步个人记录。手机号登录且未绑定真实邮箱的账号，系统内部生成的 .invalid 占位标识仅用于数据库唯一性校验，绝不对外展示或发送邮件。',
           '2. 饮食、营养与个人档案数据：包括您主动录入的餐次食物名称、食用克数、热量与宏量营养素快照、个人食物库、每日热量与宏量目标，以及昵称、性别、身高、目标体重等可选基础资料。所有业务日期统一按 Asia/Shanghai（UTC+8）规范化存储，避免跨时区旅行造成记录错位。',
-          '3. 健康与运动健身数据（身体指标 / 补剂 / 力量训练）：包括您主动记录的体重、体脂率、晨间与夜间收缩压/舒张压及脉搏、每日补剂清单与打卡状态、力量训练动作库及训练组数/重量/次数日志。上述健康与健身数据仅用于为您生成个人趋势折线与习惯统计，不会共享给任何广告商或数据经纪商。',
+          '3. 健康与运动健身数据（身体指标 / 补剂 / 力量训练）：包括您主动记录或确认导入的体重、体脂率、晨间与夜间收缩压/舒张压及脉搏、每日补剂清单与打卡状态、力量训练动作库及训练组数/重量/次数日志。上述健康与健身数据仅用于为您生成个人趋势折线与习惯统计，不会共享给任何广告商或数据经纪商。',
           '4. 演示模式说明：若您在登录页选择“先用贴纸演示数据逛逛”，所有操作仅保存在当前设备内存中，不会向服务端上传任何个人数据。',
         ],
       ),
@@ -233,27 +236,35 @@ class LegalDocuments {
         ],
       ),
       LegalSection(
-        heading: '五、本地推送提醒、离线缓存与设备 API 访问',
+        heading: '五、Apple HealthKit 健康同步（5.1.3 承诺）与桌面/锁屏小组件',
         paragraphs: <String>[
-          '1. 补剂本地通知：补剂昼夜提醒完全基于设备本机本地通知（Local Notifications）按您设定的时段在本地触发，不依赖营销推送通道。仅在您首次开启提醒开关时才会申请系统通知权限；退出登录或申请注销账号时，系统将立即取消全部已注册的本地提醒通知。',
-          '2. 弱网离线只读快照：为保障地铁、地下室或飞行模式下的顺畅查阅，本应用会在私有沙盒目录按账号哈希隔离缓存近 7 天非敏感展示快照（缓存前自动剥离所有带签名的餐照 URL），并在登出、会话失效（HTTP 401）、清空记录或申请注销时彻底删除。',
-          '3. 系统必需 API 声明：本应用访问系统偏好存储（UserDefaults / SharedPreferences）、文件时间戳（FileTimestamp）与系统启动时间（SystemBootTime），仅用于持久化浅色/深色外观与提醒偏好、维护本机贴纸缓存及计算本地请求耗时，不用于设备指纹识别。',
+          '1. Apple HealthKit 只读健康数据接入：仅当您在 iOS 设备上主动开启健康同步并明确授予 Apple Health（HealthKit）读取权限后，本应用才会在设备本地只读访问：（1）活动与能量消耗数据（活动能量消耗、静息/基础能量消耗、步数及体能训练记录），仅在端侧结合当日饮食摄入计算并展示每日热量收支（缺口/平衡/盈余）参考；（2）身体测量数据（体重、体脂率、收缩压与舒张压），仅用于生成待导入预览，在您本人明确点击确认后才导入个人健康手账。您可随时在 iOS“设置 → 健康 → 数据访问与设备”中撤回授权。',
+          '2. Apple App Store 5.1.3 专项隐私承诺：通过 Apple HealthKit 读取的所有健康与运动数据绝不用于广告宣传、精准营销或数据挖掘，绝不发送给第三方 AI 模型，也绝不出售或共享给任何第三方广告商及数据经纪商。',
+          '3. iOS 桌面与锁屏小组件（WidgetKit & App Group）：桌面与锁屏小组件仅通过本机 App Group 本地共享沙盒存储非敏感的每日摘要数字（如当日热量进度、宏量营养素、补剂打卡进度、最新体重与热量收支摘要），绝不存储任何登录会话令牌（Token）或 AI API Key，并在您退出登录、会话失效、清空记录或提交注销申请时立即清空。',
         ],
       ),
       LegalSection(
-        heading: '六、数据自主管理与 7 天冷静期账号注销',
+        heading: '六、本地推送提醒、离线缓存与设备 API 访问',
         paragraphs: <String>[
-          '1. 查阅、修改与清空记录：您可随时在应用内编辑或删除单条饮食、餐照、身体指标、补剂与训练记录，也可在“设置与账号 → 清空全部历史记录”中一键清空全部历史流水（同时保留个人食物库、补剂配置与每日目标）。',
+          '1. 补剂本地通知：补剂昼夜提醒完全基于设备本机本地通知（Local Notifications）按您设定的时段在本地触发，不依赖营销推送通道。仅在您首次开启提醒开关时才会申请系统通知权限；退出登录或申请注销账号时，系统将立即取消全部已注册的本地提醒通知。',
+          '2. 弱网离线只读快照：为保障地铁、地下室或飞行模式下的顺畅查阅，本应用会在私有沙盒目录按账号哈希隔离缓存近 7 天非敏感展示快照（缓存前自动剥离所有带签名的餐照 URL），并在登出、会话失效（HTTP 401）、清空记录或申请注销时彻底删除。',
+          '3. 系统必需 API 声明：本应用访问系统偏好存储（UserDefaults / SharedPreferences）、文件时间戳（FileTimestamp）与系统启动时间（SystemBootTime），仅用于持久化浅色/深色外观、提醒偏好与桌面小组件脱敏摘要、维护本机贴纸缓存及计算本地请求耗时，不用于设备指纹识别。',
+        ],
+      ),
+      LegalSection(
+        heading: '七、数据自主管理与 7 天冷静期账号注销',
+        paragraphs: <String>[
+          '1. 查阅、修改与清空记录：您可随时在应用内编辑或删除单条饮食、餐照、身体指标、补剂与训练记录，也可在“设置与账号 → 清空全部历史记录”中一键清空全部历史流水（同时保留个人食物库、补剂配置与每日目标，并立即清空桌面/锁屏小组件摘要快照）。',
           '2. 账号注销与 7 天冷静期规则：您可在“设置与账号 → 注销账号”中随时提交注销申请，全程无人工审核阻碍：\n'
-              '（1）即时下线与本机清场：提交注销申请后，服务端立即吊销您账号下的全部登录会话（所有历史 Token 即刻返回 401 失效），客户端同步退出登录并彻底清除本机登录凭证、本机 AI API Key、贴纸缓存、离线快照缓存及已调度的本地补剂提醒通知；\n'
+              '（1）即时下线与本机清场：提交注销申请后，服务端立即吊销您账号下的全部登录会话（所有历史 Token 即刻返回 401 失效），客户端同步退出登录并彻底清除本机登录凭证、本机 AI API Key、贴纸缓存、离线快照缓存、桌面/锁屏小组件（App Group）本地摘要及已调度的本地补剂提醒通知；\n'
               '（2）7 天注销冷静期与自动恢复：自提交申请起 7 天（168 小时）内为防误触冷静期，期间您的云端历史记录暂作锁定保留；若您在 7 天内使用原手机号或原邮箱重新登录，系统将自动撤销注销申请并完整恢复账号数据；\n'
               '（3）期满正式封存与号码释放：满 7 天未重新登录的，系统将正式完成账号封存注销，立即释放所绑定的手机号与邮箱、清除残余认证凭据，并自动解除好友/桌面小组件等关联绑定关系。此后使用同一手机号或邮箱再次登录将创建全新的独立账号，与已封存记录完全隔离。',
         ],
       ),
       LegalSection(
-        heading: '七、非医疗健康参考声明与联系我们',
+        heading: '八、非医疗健康参考声明与联系我们',
         paragraphs: <String>[
-          '1. 非医疗用途提示：本应用内的食物热量与营养参考值、AI 估算草稿、TDEE 热量目标建议、体重/体脂率/血压趋势折线与补剂提醒仅供日常健康生活自我记录参考，不构成任何医疗诊断、临床营养处方或治疗建议。如有疾病管理或特殊生理阶段需求，请遵从执业医师指导。',
+          '1. 非医疗用途提示：本应用内的食物热量与营养参考值、AI 估算草稿、TDEE 与每日热量收支参考、体重/体脂率/血压趋势折线与补剂提醒仅供日常健康生活自我记录参考，不构成任何医疗诊断、临床营养处方或治疗建议。如有疾病管理或特殊生理阶段需求，请遵从执业医师指导。',
           '2. 隐私联络与修订通知：如您对本隐私政策、个人信息查阅/更正/注销有任何疑问或申诉，请发送邮件至 ${LegalConstants.contactEmail} 与我们联系，我们将在核验身份后及时予以处理与回复。政策发生重要变更时，我们将通过应用内条款页更新生效日期并向您透明公示。',
         ],
       ),
@@ -263,7 +274,7 @@ class LegalDocuments {
   static const LegalDocumentContent _termsFallback = LegalDocumentContent(
     title: 'BodyTrace 用户协议',
     effectiveDate: LegalConstants.defaultEffectiveDate,
-    updatedAt: LegalConstants.defaultEffectiveDate,
+    updatedAt: LegalConstants.defaultUpdatedAt,
     operatorName: LegalConstants.operatorName,
     contactEmail: LegalConstants.contactEmail,
     sections: <LegalSection>[

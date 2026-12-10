@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/app_config.dart';
+import '../../core/health/health_sync_provider.dart';
 import '../../core/models/measurement_models.dart';
 import '../../core/models/profile_models.dart';
 import '../../core/state/app_state.dart';
@@ -12,6 +13,7 @@ import '../workouts/workout_entry_cards.dart';
 import '../workouts/workouts_screen.dart';
 import 'body_editor_sheets.dart';
 import 'body_trend_chart.dart';
+import 'widgets/body_energy_balance_card.dart';
 import 'widgets/body_focus_hero_card.dart';
 import 'widgets/body_history_card.dart';
 import 'widgets/body_metric_pockets.dart';
@@ -259,8 +261,12 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
       children: [
         RefreshIndicator(
           color: tokens.charcoal,
-          onRefresh: () =>
+          onRefresh: () async {
+            await Future.wait<void>([
               ref.read(bodyTraceControllerProvider.notifier).refreshAll(),
+              ref.read(healthSyncControllerProvider.notifier).refresh(),
+            ]);
+          },
           child: ListView(
             padding: EdgeInsets.fromLTRB(
               BodyTraceTokens.pagePaddingH,
@@ -298,6 +304,9 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
                 onKindChanged: widget.onKindChanged,
               ),
               const SizedBox(height: 12),
+
+              // Step 10 · Apple 健康每日热量差与新指标导入卡片（独立内部订阅，不支持平台零高度折叠）。
+              const BodyEnergyBalanceCard(),
 
               // 核心主角卡片：贴纸 + 主数值 + 安全快捷胶囊 + 交互折线趋势图。
               BodyFocusHeroCard(

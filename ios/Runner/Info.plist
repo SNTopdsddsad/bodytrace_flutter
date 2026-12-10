@@ -14,6 +14,25 @@
 	<string>拍摄这一餐的照片，预览贴纸后可保存到饮食日记。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>从相册选择餐照，预览贴纸效果并保存到饮食日记。</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>用于读取每日运动消耗与步数以计算热量差，并在你确认后将体重、体脂率与血压同步至个人手账。相关数据绝不用于广告或共享给第三方。</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>BodyTrace 仅以只读方式读取你授权的健康数据用于计算热量差与生成导入预览，不会向 Apple 健康写入或修改任何数据。</string>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.aigcwe.bodytrace</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>bodytrace</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

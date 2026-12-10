@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/health/health_sync_provider.dart';
 import '../../core/media/meal_gallery.dart';
 import '../../core/models/measurement_models.dart';
 import '../../core/notifications/supplement_reminder_models.dart';
@@ -13,13 +14,14 @@ import '../../core/theme/bodytrace_tokens.dart';
 import '../../core/widgets/ambient_scaffold.dart';
 import '../../core/widgets/floating_dock.dart';
 import '../../core/widgets/journal_form_widgets.dart';
+import '../../core/widgets_bridge/widget_sync_provider.dart';
 import '../body/body_screen.dart';
 import '../capture/quick_capture_screen.dart';
 import '../journal/journal_screen.dart';
 import '../profile/profile_screen.dart';
 import '../supplements/supplements_screen.dart';
 
-/// Root 4-tab shell with dynamic pastel ambient wash and translucent FloatingDock.
+/// 应用 4-Tab 根容器：承载顶部动态粉彩氛围晕染、离线缓存提示、半透明悬浮 `FloatingDock` 与小组件深链路由。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -33,6 +35,7 @@ class _AppShellState extends ConsumerState<AppShell>
   MeasurementKind _activeBodyKind = MeasurementKind.weight;
   RecoveredMealGallery? _recovered;
   bool _openingGallery = false;
+  bool _openingDeepLinkCapture = false;
 
   @override
   void initState() {
@@ -42,8 +45,43 @@ class _AppShellState extends ConsumerState<AppShell>
       if (!mounted) return;
       _recoverGallery();
       _consumeReminderTapIfAny();
+      _consumeWidgetDeepLinkIfAny();
       _consumeAccountRestoredNoticeIfAny();
     });
+  }
+
+  /// 消费桌面与锁屏小组件触发的 `bodytrace://` 深链跳转请求。
+  void _consumeWidgetDeepLinkIfAny() {
+    if (!mounted) return;
+    final target = ref
+        .read(widgetSyncControllerProvider.notifier)
+        .consumePendingDeepLink();
+    if (target == null || !mounted) return;
+
+    if (target == WidgetDeepLinkTarget.capture) {
+      // 防重入保护：连续点击桌面「+ 拍记」小组件时禁止重复叠加拍记弹窗。
+      if (_openingDeepLinkCapture) return;
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) {
+        navigator.popUntil((route) => route.isFirst);
+      }
+      unawaited(_openQuickCapture());
+      return;
+    }
+
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.popUntil((route) => route.isFirst);
+    }
+    final nextTab = switch (target) {
+      WidgetDeepLinkTarget.journal => AppTab.journal,
+      WidgetDeepLinkTarget.supplements => AppTab.supplements,
+      WidgetDeepLinkTarget.body => AppTab.body,
+      WidgetDeepLinkTarget.capture => _currentTab,
+    };
+    if (_currentTab != nextTab) {
+      setState(() => _currentTab = nextTab);
+    }
   }
 
   void _consumeAccountRestoredNoticeIfAny() {
@@ -90,6 +128,8 @@ class _AppShellState extends ConsumerState<AppShell>
             .read(supplementReminderControllerProvider.notifier)
             .refreshOnResume(ref.read(bodyTraceControllerProvider)),
       );
+      // 切回前台时静默增量同步 Apple 健康最新步数与运动消耗（内置防抖且未关联时为空操作）。
+      unawaited(ref.read(healthSyncControllerProvider.notifier).refreshOnResume());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -197,14 +237,21 @@ class _AppShellState extends ConsumerState<AppShell>
     AppTab.profile => AmbientWash.lavender,
   };
 
+  /// 打开极速拍记 / AI 补记全屏弹窗（带防重入锁，避免小组件深链与底部按钮重复叠加模态路由）。
   Future<void> _openQuickCapture() async {
-    final logged = await Navigator.of(context).push(
-      MaterialPageRoute<bool>(
-        fullscreenDialog: true,
-        builder: (_) => const QuickCaptureScreen(),
-      ),
-    );
-    if (logged == true && mounted) setState(() => _currentTab = AppTab.journal);
+    if (_openingDeepLinkCapture) return;
+    _openingDeepLinkCapture = true;
+    try {
+      final logged = await Navigator.of(context).push(
+        MaterialPageRoute<bool>(
+          fullscreenDialog: true,
+          builder: (_) => const QuickCaptureScreen(),
+        ),
+      );
+      if (logged == true && mounted) setState(() => _currentTab = AppTab.journal);
+    } finally {
+      _openingDeepLinkCapture = false;
+    }
   }
 
   void _showOfflineFeedback(String message, {bool isError = false}) {
@@ -260,6 +307,14 @@ class _AppShellState extends ConsumerState<AppShell>
       (prev, next) {
         if (next != null && next.id != prev?.id) {
           _consumeReminderTapIfAny();
+        }
+      },
+    );
+    ref.listen<WidgetDeepLinkTarget?>(
+      widgetSyncControllerProvider.select((s) => s.pendingDeepLink),
+      (prev, next) {
+        if (next != null) {
+          _consumeWidgetDeepLinkIfAny();
         }
       },
     );

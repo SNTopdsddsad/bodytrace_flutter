@@ -9,6 +9,7 @@ import 'core/theme/app_theme.dart';
 import 'core/theme/bodytrace_tokens.dart';
 import 'core/widgets/ambient_scaffold.dart';
 import 'core/widgets/sticker_hero.dart';
+import 'core/widgets_bridge/widget_sync_provider.dart';
 import 'features/auth/login_screen.dart';
 import 'features/shell/app_shell.dart';
 
@@ -24,6 +25,7 @@ Future<void> main() async {
   );
 }
 
+/// BodyTrace 应用根组件，统一挂载主题、会话模式切换以及本地通知与桌面小组件生命周期观察者。
 class BodyTraceApp extends ConsumerWidget {
   const BodyTraceApp({super.key});
 
@@ -35,8 +37,9 @@ class BodyTraceApp extends ConsumerWidget {
     final themeMode = ref.watch(
       bodyTraceControllerProvider.select((state) => state.themeMode),
     );
-    // Keep supplement reminder lifecycle observer alive across session changes.
+    // 跨会话保活本地补剂提醒与 WidgetKit 桌面小组件同步观察者（仅订阅稳定作用域键，零多余重绘）。
     ref.watch(supplementReminderControllerProvider.select((s) => s.scopeId));
+    ref.watch(widgetSyncControllerProvider.select((s) => s.scopeKey));
 
     return MaterialApp(
       // Drop pushed details and open forms when their account leaves the app.

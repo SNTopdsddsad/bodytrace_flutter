@@ -24,7 +24,7 @@
 | [x] | **Step 07** | Phase B (P1) | 力量训练产品逻辑重构 | **是** | 去掉全动作库分母进度条、支持 `0kg` 自重、加组间计时器与动态入口 |
 | [x] | **Step 08** | Phase B (P1) | 身体/趋势口径修正与全站一致性扫除 | 否 | 统一宏量配色、修达标口径与伪体重条、开放 `range=all`、清原生弹窗与异常泄露 |
 | [x] | **Step 09** | Phase C (P2) | 补剂按昼夜时段本地推送提醒 | 否 | 补齐晚间统一（默认）与 7 时段本地通知提醒（iOS 优先，Android 保编译），让补剂打卡真正“记得吃” |
-| [ ] | **Step 10** | Phase C (P2) | 健康生态同步、桌面小组件与数据导出 | 否 | 衔接 `phase3c` 落地 HealthKit / Health Connect、WidgetKit、CSV/MD 导出 |
+| [x] | **Step 10** | Phase C (P2) | 健康生态同步与 iOS 桌面/锁屏小组件 | **是**（合规条款） | 落地 iOS HealthKit 只读热量收支与 UUID v5 幂等指标导入、4 主题 6 卡片 WidgetKit 小组件及 5.1.3 隐私合规披露 |
 | [x] | **Step 11** | Phase C (P2) | 深色模式、单位偏好与 TDEE 引导 | 否 | 落地 `design.md` 深色主题，让设置页偏好项真正可配置 |
 | [x] | **Step 12** | Phase C (P2) | 状态层拆分与 4-Tab 重绘治理 | 否 | 根 Tab 全面改用 `.select` 止血，按业务域拆解 26 个状态子模块与 10 个超千行巨型 UI 文件，并落地 Step 10 会话生命周期钩子 |
 
@@ -421,23 +421,35 @@
 
 ---
 
-### Step 10 · 生态接入：HealthKit / Health Connect、桌面小组件与数据导出
+### Step 10 · 生态接入：iOS HealthKit 只读同步、每日热量收支与 WidgetKit 小组件矩阵
 
-> **C1（健康同步）与 C2（iOS 桌面/锁屏小组件）** 的完整技术方案与验收用例已沉淀于 [phase3c_health_widgets_and_monetization.md](phase3c_health_widgets_and_monetization.md)，本步直接沿用该方案，并补齐实用工具能力：
+> **C1（Apple HealthKit 只读同步与每日热量收支）与 C2（iOS 桌面/锁屏小组件矩阵）** 已基于第一方原生桥接与 [phase3c_health_widgets_and_monetization.md](phase3c_health_widgets_and_monetization.md) 落地收口。
+>
+> **正式提审/上线前待办：确认并替换《隐私政策》《用户协议》中的最终运营方名称与官方联系邮箱（当前临时配置为 BodyTrace（aigcwe.com） / xuwudi404@outlook.com）**。
 
-#### 实施清单
-1. **健康数据同步（复用 `phase3c` §2）**：
-   - 接入 `health` 插件，支持体重、体脂率（注意 HealthKit `0..1` vs `0..100` 归一化）、血压（按 `Asia/Shanghai` `<12:00` 判晨间、`>=12:00` 判夜间），以确定性 **UUID v5** 作为 `POST /api/v1/measurements` 的 `requestId` 实现 0 后端改动幂等防重。
-2. **iOS 桌面与锁屏小组件（复用 `phase3c` §3）**：
-   - 通过 `home_widget` + App Groups 向 SwiftUI `BodyTraceWidgetExtension` 推送脱敏快照（严禁写 Token/Key），支持 `bodytrace://capture` 直达拍记页，跨午夜自动归零，登出立即清空。
-3. **本机数据导出（CSV / Markdown 健康周报）**：
-   - 新增 `lib/core/export/health_report_exporter.dart`：拉取近 7/30/90 天饮食趋势、身体指标、补剂完成率与力量训练周报，在本机生成可读性极高的 Markdown 复盘报告或标准 UTF-8 BOM CSV 文件，调用系统分享面板（`share_plus`）导出保存，0 后端改动。
-4. **（可选）包装食品条码扫码 & 轻量饮水记录**：
-   - 若后续高频有外购包装食品需求，可在 `QuickCaptureScreen` 输入台右上角加扫码图标（`mobile_scanner`）对接条码营养查询接口，预填食物编辑器。
+#### 实施清单（已落地架构）
+1. **第一方只读 iOS HealthKit 同步与每日热量收支（`lib/core/health/` + `ios/Runner/HealthKitPlugin.swift`）**：
+   - 采用原生 Swift `HealthKit` 只读桥接（避免重型第三方健康插件依赖）：仅在用户显式授权后，按 `Asia/Shanghai` 业务日在端侧读取活动能量消耗、静息能量消耗、步数与体能训练摘要，在 `BodyScreen` 渲染「每日热量收支（缺口 / 平衡 / 盈余）」卡片。
+   - **全天 BMR 基线防午间失真**：查看今日（`date == today`）时采用 `max(估算全天 BMR, HealthKit 已累计静息消耗) + 活动消耗` 计算全天总消耗基线，避免午间静息累计不足或未佩戴 Apple Watch（`hkBasal == 0`）时误报虚假热量盈余；查看历史日期（`date < today`）且 `hkBasal > 0` 时优先采用实测 `hkBasal + hkActive`。
+   - **UUID v5 幂等身体指标预览导入**：支持体重、体脂率（自动将 `0..1` 小数归一化为百分比，如 `0.182 → 18.2%`）与血压（按 `Asia/Shanghai` `< 12:00` 判 `morning`、`>= 12:00` 判 `evening` 配对收缩压/舒张压），以确定性 **UUID v5** 生成 `POST /api/v1/measurements` 的 `requestId`，过滤已存在于 `MeasurementDashboard` 的样本后通过 `BodyTraceSheetFrame` 预览确认批量导入（0 后端表结构改动）。
+   - **跨平台优雅折叠与重绘隔离**：在不支持 HealthKit 的 Android ROM 上（`supported: false`），`BodyEnergyBalanceCard` 优雅折叠为 `SizedBox.shrink()` 零报错；刷新 HealthKit 状态严格局部化，对 `JournalScreen`、`SupplementsScreen`、`ProfileScreen` 产生 **0 次跨 Tab 重建**。
+2. **iOS 桌面与锁屏小组件矩阵（WidgetKit 4 主题 / 6 卡片 `BodyTraceWidgetBundle`）**：
+   - 通过零第三方插件的第一方原生桥接（`ios/Runner/WidgetBridgePlugin.swift` + `lib/core/widgets_bridge/`）与 App Group 本地共享沙盒向 SwiftUI `BodyTraceWidgetExtension` 推送严格脱敏的当日快照（严禁写入 Token / AI API Key / 邮箱，且在 `selectedDate` 浏览历史日期时保护今日热量快照不被历史数据覆盖）。
+   - **4 主题 / 6 卡片覆盖**：
+     1. 食光日记小号 / 中号（`systemSmall` / `systemMedium`，中号带哑光炭黑 `+ 拍记` 胶囊直达 `bodytrace://capture`）；
+     2. 身体与热量收支小号（`systemSmall`，联动 HealthKit 当日热量缺口/盈余与最新体重）；
+     3. 补剂节律小号（`systemSmall`，展示当日补剂完成进度）；
+     4. 锁屏圆形 / 矩形组件（`accessoryCircular` / `accessoryRectangular`）；
+     - 同时完整适配浅色/暗夜模式，内置 `Asia/Shanghai` 跨午夜自动归零，支持 `bodytrace://journal`、`bodytrace://supplements`、`bodytrace://body`、`bodytrace://capture` Deep Link 切 Tab / 拉起 `QuickCaptureScreen`（防重复弹窗叠栈），监听 `sessionLifecycleProvider` 在 `signOut()`、`clearAllRecords()`、`requestAccountDeletion()` 时即刻擦除快照，并预留 Phase 2 好友搭子小组件槽位。
+3. **Apple App Store Guideline 5.1.3 隐私合规披露**：
+   - 双端同源更新《BodyTrace 隐私政策》（后端 `src/lib/legal.ts`、独立静态页 `docs/legal_web/privacy.html` & `terms.html`、客户端离线兜底 `lib/core/legal/legal_documents.dart`），明确声明通过 Apple HealthKit 读取的所有健康与运动数据**绝不用于广告宣传、精准营销或数据挖掘，绝不发送给第三方 AI 模型，也绝不出售或共享给任何第三方广告商及数据经纪商**，并披露 WidgetKit App Group 本地脱敏摘要与登出即清规则。
+4. **延后至首发后迭代 Backlog（保持首版依赖极简）**：
+   - 可选的本机 CSV / Markdown 健康周报导出与包装食品条码扫码延后至首发上线后的迭代 Backlog，确保首版提审包体与原生权限面最小化。
 
 #### 验收标准
-- [ ] 对齐 [phase3c_health_widgets_and_monetization.md](phase3c_health_widgets_and_monetization.md) §6 的 AC-01 至 AC-05。
-- [ ] 导出的 Markdown / CSV 在手机备忘录与 Excel 中打开无乱码、数据与 App 内一致。
+- [x] iOS HealthKit 只读授权、全天 BMR 基线热量收支卡片、UUID v5 幂等体重/体脂率/晨夜间血压预览导入、Android 不支持环境优雅折叠及 4-Tab 重绘隔离全部验证通过。
+- [x] iOS WidgetKit `BodyTraceWidgetBundle`（4 主题 / 6 卡片、浅/深色自适应、`Asia/Shanghai` 午夜归零、历史日防覆盖、`sessionLifecycleProvider` 登出/清库/注销即刻擦除与 4 条 Deep Link 路由）原生编译与单测通过。
+- [x] 双端《BodyTrace 隐私政策》补齐 Apple Guideline 5.1.3 HealthKit 承诺与 WidgetKit App Group 披露，保留上线前替换临时运营主体名称与联系邮箱（`xuwudi404@outlook.com`）待办提示，前后端合规测试 100% 通过。
 
 ---
 

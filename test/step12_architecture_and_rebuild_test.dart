@@ -993,9 +993,12 @@ void main() {
       }
 
       const extractedDirs = <String>[
+        'lib/core/health',
+        'lib/core/widgets_bridge',
         'lib/features/journal/widgets',
         'lib/features/supplements/widgets',
         'lib/features/body/widgets',
+        'lib/features/body/sheets',
         'lib/features/profile/widgets',
         'lib/features/profile/sheets',
         'lib/features/capture/widgets',
