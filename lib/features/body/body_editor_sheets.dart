@@ -23,6 +23,8 @@ Future<MeasurementWritePayload?> showMeasurementEditorSheet({
   MeasurementEntry? referenceLatest,
   String? initialDate,
   BpPeriod initialBpPeriod = BpPeriod.morning,
+  Set<String> recordedDates = const <String>{},
+  Future<Set<String>> Function()? loadRecordedDates,
   MeasurementSheetSubmit? onSubmit,
 }) {
   return showModalBottomSheet<MeasurementWritePayload>(
@@ -36,6 +38,8 @@ Future<MeasurementWritePayload?> showMeasurementEditorSheet({
       referenceLatest: referenceLatest,
       initialDate: initialDate,
       initialBpPeriod: initialBpPeriod,
+      recordedDates: recordedDates,
+      loadRecordedDates: loadRecordedDates,
       onSubmit: onSubmit,
     ),
   );
@@ -49,6 +53,8 @@ class _MeasurementEditorSheet extends StatefulWidget {
     this.referenceLatest,
     this.initialDate,
     this.initialBpPeriod = BpPeriod.morning,
+    this.recordedDates = const <String>{},
+    this.loadRecordedDates,
     this.onSubmit,
   });
 
@@ -58,6 +64,8 @@ class _MeasurementEditorSheet extends StatefulWidget {
   final MeasurementEntry? referenceLatest;
   final String? initialDate;
   final BpPeriod initialBpPeriod;
+  final Set<String> recordedDates;
+  final Future<Set<String>> Function()? loadRecordedDates;
   final MeasurementSheetSubmit? onSubmit;
 
   @override
@@ -148,11 +156,21 @@ class _MeasurementEditorSheetState extends State<_MeasurementEditorSheet> {
 
   Future<void> _pickAnyPastDate() async {
     if (_submitting) return;
+    final wash = switch (widget.kind) {
+      MeasurementKind.weight => AmbientWash.sage,
+      MeasurementKind.bodyFat => AmbientWash.peach,
+      MeasurementKind.bloodPressure => AmbientWash.blue,
+    };
     final picked = await pickPastBizDate(
       context,
       initialDate: _selectedDate,
       today: widget.today,
       helpText: '选择补记日期（不可选未来）',
+      wash: wash,
+      recordedDates: widget.recordedDates,
+      loadRecordedDates: widget.loadRecordedDates,
+      recordedLabel: '有${widget.kind.label}记录',
+      confirmVerb: '确认',
     );
     if (picked == null || !mounted) return;
     setState(() {

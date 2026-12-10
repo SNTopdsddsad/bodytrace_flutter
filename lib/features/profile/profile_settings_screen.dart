@@ -19,6 +19,7 @@ import '../../core/widgets/debug_log_sheet.dart';
 import '../../core/widgets/journal_form_widgets.dart';
 import '../ai/deepseek_config_sheet.dart';
 import '../legal/legal_document_screen.dart';
+import '../onboarding/onboarding_screen.dart';
 import '../supplements/supplement_reminder_sheet.dart';
 import 'profile_editor_sheets.dart';
 
@@ -425,6 +426,28 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                               : () => openLegalDocument(
                                   context,
                                   LegalDocType.terms,
+                                ),
+                        ),
+                        const Divider(),
+                        _SettingsTile(
+                          key: const ValueKey('settings-replay-onboarding-tile'),
+                          icon: Icons.collections_bookmark_outlined,
+                          iconBg: tokens.honeySoft,
+                          iconColor: tokens.proGoldAccent,
+                          title: '欢迎引导页',
+                          subtitle: '重温 BodyTrace 贴纸手账首次体验',
+                          onTap: _busy
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  PageRouteBuilder<void>(
+                                    pageBuilder: (_, _, _) =>
+                                        const OnboardingScreen(isReplay: true),
+                                    transitionsBuilder: (_, anim, _, child) =>
+                                        FadeTransition(
+                                          opacity: anim,
+                                          child: child,
+                                        ),
+                                  ),
                                 ),
                         ),
                       ],

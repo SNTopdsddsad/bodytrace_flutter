@@ -200,6 +200,7 @@ extension ProfileRecordsActions on BodyTraceController {
       _demoDays.clear();
       _demoIntakes.clear();
       _demoMeasurements.clear();
+      _clearCalendarRecordedDatesCache();
       _demoWorkouts.logs.clear();
       _discardWorkoutHistory();
       _clearIntakeRequests();
@@ -250,6 +251,7 @@ extension ProfileRecordsActions on BodyTraceController {
           ).catchError((Object _) {});
         }
         _invalidateTrends();
+        _clearCalendarRecordedDatesCache();
         _discardWorkoutHistory();
       }
     } catch (error) {
@@ -268,6 +270,7 @@ extension ProfileRecordsActions on BodyTraceController {
       _dataClearEpoch++;
       _data = _data.copyWith(dataClearEpoch: _dataClearEpoch);
       _invalidateTrends();
+      _clearCalendarRecordedDatesCache();
       _discardWorkoutHistory();
       await refreshAll();
       throw const ApiException(message: '清空结果待核对，请查看最新记录。');

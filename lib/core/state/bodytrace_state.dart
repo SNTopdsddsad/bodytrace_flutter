@@ -113,6 +113,7 @@ class BodyTraceState {
     this.accountRestoredNotice,
     this.themeMode = ThemeMode.system,
     this.captureDefaultMode = CaptureDefaultMode.lastUsed,
+    this.onboardingCompleted = true,
     this.errorMessage,
   });
 
@@ -181,6 +182,9 @@ class BodyTraceState {
   final String? accountRestoredNotice;
   final ThemeMode themeMode;
   final CaptureDefaultMode captureDefaultMode;
+
+  /// 是否已完成首次进入的欢迎引导（老用户或已看过引导时为 `true`）。
+  final bool onboardingCompleted;
   final String? errorMessage;
 
   /// 查询指定日期与餐次下待核对或待重试的本地餐照列表。
@@ -257,6 +261,7 @@ class BodyTraceState {
     Object? accountRestoredNotice = _unset,
     ThemeMode? themeMode,
     CaptureDefaultMode? captureDefaultMode,
+    bool? onboardingCompleted,
     Object? errorMessage = _unset,
   }) {
     return BodyTraceState(
@@ -332,6 +337,7 @@ class BodyTraceState {
           : accountRestoredNotice as String?,
       themeMode: themeMode ?? this.themeMode,
       captureDefaultMode: captureDefaultMode ?? this.captureDefaultMode,
+      onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
       errorMessage: identical(errorMessage, _unset)
           ? this.errorMessage
           : errorMessage as String?,

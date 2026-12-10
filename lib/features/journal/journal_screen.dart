@@ -154,10 +154,16 @@ class _JournalScreenState extends ConsumerState<JournalScreen> {
     _pickingDate = true;
     HapticFeedback.selectionClick();
     try {
+      final ctrl = ref.read(bodyTraceControllerProvider.notifier);
       final picked = await pickPastBizDate(
         context,
         initialDate: selectedDate,
         today: today,
+        wash: AmbientWash.green,
+        recordedDates: ctrl.peekRecordedMealDates(),
+        loadRecordedDates: () => ctrl.loadRecordedMealDates(days: 180),
+        recordedLabel: '有饮食记录',
+        confirmVerb: '查看',
       );
       if (picked == null || !mounted) return;
       final currentSelected =

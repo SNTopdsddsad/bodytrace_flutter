@@ -85,6 +85,7 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
     final latest = state.measurements?.latestFor(kind);
     final beforeNoticeId = state.measurementNotice?.id;
 
+    final ctrl = ref.read(bodyTraceControllerProvider.notifier);
     final payload = await showMeasurementEditorSheet(
       context: context,
       kind: kind,
@@ -92,6 +93,8 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
       referenceLatest: latest,
       initialDate: initialDate,
       initialBpPeriod: initialBpPeriod,
+      recordedDates: ctrl.peekRecordedMeasurementDates(kind),
+      loadRecordedDates: () => ctrl.loadRecordedMeasurementDates(kind),
       onSubmit: (submitted, requestId) async {
         await ref
             .read(bodyTraceControllerProvider.notifier)
@@ -118,11 +121,14 @@ class _BodyScreenState extends ConsumerState<BodyScreen> {
     if (state.measurementWriteBusy) return;
     final beforeNoticeId = state.measurementNotice?.id;
 
+    final ctrl = ref.read(bodyTraceControllerProvider.notifier);
     final payload = await showMeasurementEditorSheet(
       context: context,
       kind: entry.kind,
       today: state.today,
       existing: entry,
+      recordedDates: ctrl.peekRecordedMeasurementDates(entry.kind),
+      loadRecordedDates: () => ctrl.loadRecordedMeasurementDates(entry.kind),
       onSubmit: (submitted, _) async {
         await ref
             .read(bodyTraceControllerProvider.notifier)

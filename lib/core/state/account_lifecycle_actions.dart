@@ -37,6 +37,7 @@ extension AccountLifecycleActions on BodyTraceController {
     _demoDays.clear();
     _demoIntakes.clear();
     _demoMeasurements.clear();
+    _clearCalendarRecordedDatesCache();
     _clearingRecords = false;
     _deletingAccountInFlight = false;
     _pendingRestorationCheckOnFreshLogin = false;
@@ -71,6 +72,7 @@ extension AccountLifecycleActions on BodyTraceController {
       isOfflineCached: false,
       themeMode: _data.themeMode,
       captureDefaultMode: _data.captureDefaultMode,
+      onboardingCompleted: true,
       errorMessage: message,
     );
   }
@@ -103,6 +105,7 @@ extension AccountLifecycleActions on BodyTraceController {
     final fixtures = _DemoFixtures.build(today);
     _demoDays.clear();
     _demoIntakes.clear();
+    _clearCalendarRecordedDatesCache();
     _demoMeasurements
       ..clear()
       ..addAll(fixtures.measurements.entries);
@@ -186,8 +189,17 @@ extension AccountLifecycleActions on BodyTraceController {
       busy: false,
       themeMode: _data.themeMode,
       captureDefaultMode: _data.captureDefaultMode,
+      onboardingCompleted: true,
       errorMessage: null,
     );
+    final prefs = _prefs;
+    if (prefs != null && prefs.getString(StorageKeys.onboardingSeen) != '1') {
+      unawaited(
+        prefs
+            .setString(StorageKeys.onboardingSeen, '1')
+            .catchError((Object _) {}),
+      );
+    }
   }
 
   /// 登出当前会话：先冲刷待提交的延迟删除，再吊销服务端 Token 并擦除本机凭据与快照。

@@ -90,6 +90,42 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
   /// Legible sage accent inside primary [charcoal] capsules/timers.
   Color get sageOnCharcoal => isDark ? const Color(0xFF3E722E) : sage;
 
+  /// 炭黑选中胶囊/圆形内可用的高对比蜜桃强调色。
+  Color get peachOnCharcoal => isDark ? const Color(0xFFA84F30) : peach;
+
+  /// 炭黑选中胶囊/圆形内可用的高对比雾蓝强调色。
+  Color get blueOnCharcoal => isDark ? const Color(0xFF2F618A) : blue;
+
+  /// 炭黑选中胶囊/圆形内可用的高对比薰衣草强调色。
+  Color get lavenderOnCharcoal => isDark ? const Color(0xFF5A498F) : lavender;
+
+  /// 根据场景氛围 [AmbientWash] 解析对应的主题强调色（用于日历记录圆点与今日高亮）。
+  Color washAccent(AmbientWash wash) => switch (wash) {
+    AmbientWash.green || AmbientWash.sage => sage,
+    AmbientWash.yellow => honey,
+    AmbientWash.peach => peach,
+    AmbientWash.blue => blue,
+    AmbientWash.lavender => lavender,
+  };
+
+  /// 根据场景氛围 [AmbientWash] 解析对应的极淡粉彩柔底色（用于今日圆底与微胶囊）。
+  Color washSoft(AmbientWash wash) => switch (wash) {
+    AmbientWash.green || AmbientWash.sage => sageSoft,
+    AmbientWash.yellow => honeySoft,
+    AmbientWash.peach => peachSoft,
+    AmbientWash.blue => blueSoft,
+    AmbientWash.lavender => lavenderSoft,
+  };
+
+  /// 根据场景氛围 [AmbientWash] 解析深炭黑选中圆内部的高对比圆点色。
+  Color washOnCharcoal(AmbientWash wash) => switch (wash) {
+    AmbientWash.green || AmbientWash.sage => sageOnCharcoal,
+    AmbientWash.yellow => honeyOnCharcoal,
+    AmbientWash.peach => peachOnCharcoal,
+    AmbientWash.blue => blueOnCharcoal,
+    AmbientWash.lavender => lavenderOnCharcoal,
+  };
+
   /// Elevated inner pill surface inside light-active segmented tracks.
   Color get elevatedPill => isDark ? pillMuted : card;
 
@@ -335,6 +371,69 @@ class BodyTraceTokens extends ThemeExtension<BodyTraceTokens> {
       end: Alignment.bottomCenter,
       stops: const [0.0, 0.28, 0.56, 1.0],
       colors: [top, mid, canvas, canvas],
+    );
+  }
+
+  /// 底部手账风弹层（如全局日历抽屉）专用的顶部极淡粉彩氛围晕染，自然融回 [card] 纸面底色。
+  LinearGradient sheetWashGradient(AmbientWash wash) {
+    final (Color top, Color mid) = isDark
+        ? switch (wash) {
+            AmbientWash.green => (
+              const Color(0xFF233022),
+              const Color(0xFF20251F),
+            ),
+            AmbientWash.yellow => (
+              const Color(0xFF2F2719),
+              const Color(0xFF242019),
+            ),
+            AmbientWash.peach => (
+              const Color(0xFF30221C),
+              const Color(0xFF251E1B),
+            ),
+            AmbientWash.blue => (
+              const Color(0xFF1E2933),
+              const Color(0xFF1E2226),
+            ),
+            AmbientWash.sage => (
+              const Color(0xFF212D21),
+              const Color(0xFF1F241F),
+            ),
+            AmbientWash.lavender => (
+              const Color(0xFF282233),
+              const Color(0xFF221F26),
+            ),
+          }
+        : switch (wash) {
+            AmbientWash.green => (
+              const Color(0xFFEFF8E7),
+              const Color(0xFFF8FCF4),
+            ),
+            AmbientWash.yellow => (
+              const Color(0xFFFFF6DC),
+              const Color(0xFFFEFBF2),
+            ),
+            AmbientWash.peach => (
+              const Color(0xFFFDEFE7),
+              const Color(0xFFFEF7F3),
+            ),
+            AmbientWash.blue => (
+              const Color(0xFFEDF5FC),
+              const Color(0xFFF6FAFD),
+            ),
+            AmbientWash.sage => (
+              const Color(0xFFECF6EB),
+              const Color(0xFFF6FAF5),
+            ),
+            AmbientWash.lavender => (
+              const Color(0xFFF3EFFB),
+              const Color(0xFFF9F7FD),
+            ),
+          };
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: const [0.0, 0.34, 0.68, 1.0],
+      colors: [top, mid, card, card],
     );
   }
 

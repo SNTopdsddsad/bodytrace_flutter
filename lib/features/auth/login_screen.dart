@@ -17,6 +17,8 @@ import '../../core/widgets/journal_form_widgets.dart';
 import '../../core/widgets/segmented_pill.dart';
 import '../../core/widgets/sticker_hero.dart';
 import '../legal/legal_document_screen.dart';
+import '../onboarding/onboarding_screen.dart';
+import 'widgets/login_compliance_footer.dart';
 
 enum _LoginTab { phone, email }
 
@@ -407,7 +409,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      _LoginComplianceFooter(
+                      LoginComplianceFooter(
                         onOpenTerms: () =>
                             openLegalDocument(context, LegalDocType.terms),
                         onOpenPrivacy: () =>
@@ -473,29 +475,72 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                TextButton.icon(
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    ref
-                        .read(bodyTraceControllerProvider.notifier)
-                        .enterDemoMode();
-                  },
-                  style: TextButton.styleFrom(
-                    backgroundColor: tokens.card.withValues(alpha: 0.9),
-                    foregroundColor: tokens.inkPrimary,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 13,
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        ref
+                            .read(bodyTraceControllerProvider.notifier)
+                            .enterDemoMode();
+                      },
+                      style: TextButton.styleFrom(
+                        backgroundColor: tokens.card.withValues(alpha: 0.9),
+                        foregroundColor: tokens.inkPrimary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                      label: const Text(
+                        '先用贴纸演示数据逛逛',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
+                    TextButton.icon(
+                      key: const Key('login-replay-onboarding-button'),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.of(context).push(
+                          PageRouteBuilder<void>(
+                            pageBuilder: (_, _, _) =>
+                                const OnboardingScreen(isReplay: true),
+                            transitionsBuilder: (_, anim, _, child) =>
+                                FadeTransition(opacity: anim, child: child),
+                          ),
+                        );
+                      },
+                      style: TextButton.styleFrom(
+                        backgroundColor: tokens.card.withValues(alpha: 0.68),
+                        foregroundColor: tokens.inkSecondary,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 13,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                      icon: const Icon(Icons.collections_bookmark_outlined, size: 15),
+                      label: const Text(
+                        '初见指南',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
-                  ),
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 16),
-                  label: const Text(
-                    '先用贴纸演示数据逛逛',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
+                  ],
                 ),
                 if (kDebugMode) ...[
                   const SizedBox(height: 10),
@@ -518,87 +563,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ],
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LoginComplianceFooter extends StatelessWidget {
-  const _LoginComplianceFooter({
-    required this.onOpenTerms,
-    required this.onOpenPrivacy,
-  });
-
-  final VoidCallback onOpenTerms;
-  final VoidCallback onOpenPrivacy;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final mutedStyle = TextStyle(
-      fontSize: 12,
-      height: 1.4,
-      color: tokens.inkMuted,
-    );
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text('登录即表示阅读并同意', style: mutedStyle),
-        _LegalInlineLink(
-          key: const ValueKey('login-terms-link'),
-          label: '《用户协议》',
-          semanticLabel: '阅读用户协议',
-          onTap: onOpenTerms,
-        ),
-        Text('与', style: mutedStyle),
-        _LegalInlineLink(
-          key: const ValueKey('login-privacy-link'),
-          label: '《隐私政策》',
-          semanticLabel: '阅读隐私政策',
-          onTap: onOpenPrivacy,
-        ),
-      ],
-    );
-  }
-}
-
-class _LegalInlineLink extends StatelessWidget {
-  const _LegalInlineLink({
-    super.key,
-    required this.label,
-    required this.semanticLabel,
-    required this.onTap,
-  });
-
-  final String label;
-  final String semanticLabel;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                fontWeight: FontWeight.w600,
-                color: tokens.inkSecondary,
-              ),
             ),
           ),
         ),

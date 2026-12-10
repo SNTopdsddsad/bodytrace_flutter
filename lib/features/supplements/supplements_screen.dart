@@ -58,10 +58,21 @@ class _SupplementsScreenState extends ConsumerState<SupplementsScreen> {
     _pickingDate = true;
     HapticFeedback.selectionClick();
     try {
+      final dash = ref.read(bodyTraceControllerProvider).supplements;
+      final recordedDates = <String>{
+        if (dash != null) ...[
+          for (final intake in dash.windowIntakes) intake.date,
+          for (final intake in dash.intakes) intake.date,
+        ],
+      };
       final picked = await pickPastBizDate(
         context,
         initialDate: selectedDate,
         today: today,
+        wash: AmbientWash.yellow,
+        recordedDates: recordedDates,
+        recordedLabel: '有补剂记录',
+        confirmVerb: '查看',
       );
       if (picked == null || !mounted) return;
       if (_view != SupplementsView.today) {

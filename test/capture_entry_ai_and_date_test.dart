@@ -111,8 +111,7 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-/// Selects [targetYmd] inside an open Material [DatePickerDialog] starting from
-/// [initialYmd], navigating back months when the target falls in an earlier month.
+/// 在已打开的方案 B 手账底部日历抽屉中选择 [targetYmd]（跨月时自动翻回对应月份并点击确认）。
 Future<void> _pickDateInDialog(
   WidgetTester tester, {
   required String initialYmd,
@@ -123,15 +122,12 @@ Future<void> _pickDateInDialog(
   final monthsBack =
       (initial.year - target.year) * 12 + (initial.month - target.month);
   for (var i = 0; i < monthsBack; i++) {
-    await tester.tap(find.byTooltip('Previous month'));
+    await tester.tap(find.byKey(const ValueKey('calendar-prev-month')));
     await tester.pumpAndSettle();
   }
-  final dialog = find.byType(DatePickerDialog);
-  await tester.tap(
-    find.descendant(of: dialog, matching: find.text('${target.day}')).first,
-  );
+  await tester.tap(find.byKey(ValueKey('calendar-day-$targetYmd')));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('确定'));
+  await tester.tap(find.byKey(const ValueKey('calendar-confirm-button')));
   await tester.pumpAndSettle();
 }
 

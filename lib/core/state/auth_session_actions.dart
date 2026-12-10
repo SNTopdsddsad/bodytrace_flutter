@@ -6,8 +6,23 @@ part of 'app_state.dart';
 /// 认证引导、重连与登录激活内部实现扩展。
 extension AuthSessionActions on BodyTraceController {
   /// 冷启动引导：恢复外观与拍照偏好、校验服务端地址、先渲染本机快照再后台验签同步。
+  ///
+  /// 外层包裹异常兜底，确保任何本地存储或原生通道异常都不会使应用永久停留在启动过渡页。
   Future<void> _bootstrapImpl() async {
     var session = _sessionEpoch;
+    try {
+      await _bootstrapBody(session);
+    } catch (_) {
+      if (mounted && _data.mode == AppSessionMode.booting) {
+        _resetSession(
+          message: '启动初始化遇到异常，请重新登录或重试连接。',
+          clearSnapshots: false,
+        );
+      }
+    }
+  }
+
+  Future<void> _bootstrapBody(int session) async {
     _prefs ??= await AppPreferences.create();
     if (!_currentSession(session)) return;
     // 若冷启动期间用户尚未手动改动偏好，则用磁盘持久化值回填。
@@ -44,6 +59,7 @@ extension AuthSessionActions on BodyTraceController {
         captureDefaultMode: restoredCaptureDefault,
       );
     }
+    final seenOnboarding = _prefs?.getString(StorageKeys.onboardingSeen) == '1';
     final savedUrl = _prefs?.getString(StorageKeys.apiBaseUrl);
     final invalidSavedUrl =
         savedUrl != null && AppConfig.serverUri(savedUrl) == null;
@@ -52,8 +68,10 @@ extension AuthSessionActions on BodyTraceController {
         : AppConfig.defaultBaseUrl();
     _api.setBaseUrl(baseUrl);
 
-    await _removeLegacyAiKeys();
-    final token = await _secureStore.read(StorageKeys.authToken);
+    await _removeLegacyAiKeys().catchError((Object _) {});
+    final token = await _secureStore
+        .read(StorageKeys.authToken)
+        .catchError((Object _) => null);
     if (!_currentSession(session)) return;
     final today = BizDate.today();
 
@@ -62,6 +80,7 @@ extension AuthSessionActions on BodyTraceController {
       today: today,
       selectedDate: today,
       deepSeekKeyConfigured: false,
+      onboardingCompleted: seenOnboarding,
     );
 
     if (invalidSavedUrl) {
@@ -80,8 +99,22 @@ extension AuthSessionActions on BodyTraceController {
         busy: false,
         hasSavedSession: false,
         isOfflineCached: false,
+        onboardingCompleted: seenOnboarding,
       );
       return;
+    }
+
+    // 已有登录凭据的老用户或覆盖安装用户直接标记已看过引导，避免打扰。
+    if (!seenOnboarding) {
+      _data = _data.copyWith(onboardingCompleted: true);
+      final prefs = _prefs;
+      if (prefs != null) {
+        unawaited(
+          prefs
+              .setString(StorageKeys.onboardingSeen, '1')
+              .catchError((Object _) {}),
+        );
+      }
     }
 
     _api.setBearerToken(token);
@@ -353,6 +386,7 @@ extension AuthSessionActions on BodyTraceController {
     await _changeAuthStorage(() async {
       _prefs ??= await AppPreferences.create();
       await _prefs!.setString(StorageKeys.apiBaseUrl, url);
+      await _prefs!.setString(StorageKeys.onboardingSeen, '1');
       await _secureStore.write(StorageKeys.authToken, session.token);
     });
     if (!_currentSession(epoch)) return;
@@ -391,8 +425,18 @@ extension AuthSessionActions on BodyTraceController {
       pendingPhotos: pending,
       themeMode: _data.themeMode,
       captureDefaultMode: _data.captureDefaultMode,
+      onboardingCompleted: true,
     );
     await refreshAll();
+  }
+
+  /// 标记用户已完成首次进入的欢迎引导并持久化到本地偏好。
+  Future<void> _completeOnboardingImpl() async {
+    _data = _data.copyWith(onboardingCompleted: true);
+    await _changeAuthStorage(() async {
+      _prefs ??= await AppPreferences.create();
+      await _prefs!.setString(StorageKeys.onboardingSeen, '1');
+    });
   }
 
   /// 若本次重新登录触发了 7 天注销冷静期自动恢复，去重后发射欢迎恢复提示。

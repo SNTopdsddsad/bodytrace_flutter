@@ -132,6 +132,9 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
                  _prefs?.getString(StorageKeys.captureDefaultMode),
                ) ??
                CaptureDefaultMode.lastUsed,
+           onboardingCompleted:
+               !autoBootstrap ||
+               (_prefs?.getString(StorageKeys.onboardingSeen) == '1'),
          ),
        ) {
     _aiClient = aiClient ?? DeepSeekClient();
@@ -234,6 +237,34 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   final _supplementRequestIds = <Record, String>{};
   Object? _activeSupplementWrite;
   Future<void> _authStorage = Future.value();
+  ({
+    AppSessionMode mode,
+    String? userId,
+    String baseUrl,
+    int sessionEpoch,
+    int dataClearEpoch,
+    String today,
+    int trendsRevision,
+    Set<String> dates,
+  })?
+  _mealRecordedDatesCache;
+  ({
+    AppSessionMode mode,
+    String? userId,
+    String baseUrl,
+    int sessionEpoch,
+    int dataClearEpoch,
+    String today,
+    MeasurementDashboard? source,
+    Map<MeasurementKind, Set<String>> byKind,
+  })?
+  _measurementRecordedDatesCache;
+
+  /// 清空日历「有记录圆点」内存缓存（用于登出、401、切换账号/服务端与清空全部记录）。
+  void _clearCalendarRecordedDatesCache() {
+    _mealRecordedDatesCache = null;
+    _measurementRecordedDatesCache = null;
+  }
 
   /// 最近一次在快捷记录页停留的模式。
   CaptureMode get lastCaptureMode => _lastCaptureMode;
@@ -251,8 +282,10 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   BodyTraceState get _data => state;
   set _data(BodyTraceState value) => state = value;
 
-  void _invalidateTrends() =>
-      state = state.copyWith(trendsRevision: state.trendsRevision + 1);
+  void _invalidateTrends() {
+    _mealRecordedDatesCache = null;
+    state = state.copyWith(trendsRevision: state.trendsRevision + 1);
+  }
 
   bool _currentSession(int epoch) => mounted && _sessionEpoch == epoch;
   bool _currentDay(int session, int day) =>
@@ -260,6 +293,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
 
   @override
   void dispose() {
+    _clearCalendarRecordedDatesCache();
     _cancelPendingMealDeleteLocal();
     _cancelPendingMeasurementDeleteLocal();
     _resetAiMemory();
@@ -298,6 +332,7 @@ class BodyTraceController extends StateNotifier<BodyTraceState> {
   Future<void> setCaptureDefaultMode(CaptureDefaultMode mode) =>
       _setCaptureDefaultModeImpl(mode);
   Future<void> bootstrap() => _bootstrapImpl();
+  Future<void> completeOnboarding() => _completeOnboardingImpl();
   Future<bool> reconnectSession() => _reconnectSessionImpl();
   Future<void> updateBaseUrl(String rawUrl) => _updateBaseUrlImpl(rawUrl);
   Future<void> sendPhoneOtp(String phone) => _sendPhoneOtpImpl(phone);

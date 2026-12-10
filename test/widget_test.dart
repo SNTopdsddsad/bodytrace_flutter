@@ -2,6 +2,8 @@ import 'package:bodytrace_flutter/core/cache/local_snapshot_cache.dart';
 import 'package:bodytrace_flutter/core/media/sticker_cache_store.dart';
 import 'package:bodytrace_flutter/core/network/secure_store.dart';
 import 'package:bodytrace_flutter/core/state/app_state.dart';
+import 'package:bodytrace_flutter/features/auth/login_screen.dart';
+import 'package:bodytrace_flutter/features/onboarding/onboarding_screen.dart';
 import 'package:bodytrace_flutter/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,7 +36,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 0. Fresh install shows the interactive 4-page onboarding first.
+    expect(find.byType(OnboardingScreen), findsOneWidget);
+    expect(find.text('把每一天贴进生活口袋'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('onboarding-skip-button')));
+    await tester.pumpAndSettle();
+
     // 1. Login screen renders cleanly with demo preview entry.
+    expect(find.byType(LoginScreen), findsOneWidget);
     expect(find.text('BodyTrace'), findsOneWidget);
     expect(find.text('先用贴纸演示数据逛逛'), findsOneWidget);
 
@@ -102,6 +111,8 @@ void main() {
     );
     await scope.read(bodyTraceControllerProvider.notifier).signOut();
     await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(OnboardingScreen), findsNothing);
     expect(find.text('先用贴纸演示数据逛逛'), findsOneWidget);
     expect(find.text('相机'), findsNothing);
   });

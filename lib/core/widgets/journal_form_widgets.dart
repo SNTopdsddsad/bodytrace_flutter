@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ai/deepseek_config.dart';
-import '../config/app_config.dart';
 import '../network/api_client.dart';
 import '../theme/app_theme.dart';
 import '../theme/bodytrace_tokens.dart';
+
+export 'bodytrace_calendar_sheet.dart'
+    show BodyTraceCalendarSheet, pickPastBizDate;
 
 /// Sanitizes any thrown [error] into a clean, user-friendly Chinese message
 /// without leaking internal exception class names or raw stack traces.
@@ -740,76 +742,4 @@ class BodyTraceNutritionStrip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Opens a pastel-themed date picker strictly clamped to non-future business
-/// dates (`Asia/Shanghai` UTC+8) up to [today], supporting 3 years of history
-/// (or earlier if [initialDate] predates that window).
-Future<String?> pickPastBizDate(
-  BuildContext context, {
-  required String initialDate,
-  required String today,
-  String helpText = '选择日期（不可选未来）',
-}) async {
-  final todayUtc = BizDate.parse(today);
-  final selectedUtc = BizDate.parse(initialDate);
-  final lastLocal = DateTime(todayUtc.year, todayUtc.month, todayUtc.day);
-  final initialLocal = DateTime(
-    selectedUtc.year,
-    selectedUtc.month,
-    selectedUtc.day,
-  );
-  final threeYearsAgo = DateTime(todayUtc.year - 3, 1, 1);
-  final firstLocal = initialLocal.isBefore(threeYearsAgo)
-      ? initialLocal
-      : threeYearsAgo;
-  final clampedInitial = initialLocal.isAfter(lastLocal)
-      ? lastLocal
-      : initialLocal;
-
-  final tokens = context.tokens;
-  final picked = await showDatePicker(
-    context: context,
-    initialDate: clampedInitial,
-    currentDate: lastLocal,
-    firstDate: firstLocal,
-    lastDate: lastLocal,
-    helpText: helpText,
-    cancelText: '取消',
-    confirmText: '确定',
-    builder: (ctx, child) {
-      final base = Theme.of(ctx);
-      return Theme(
-        data: base.copyWith(
-          colorScheme: base.colorScheme.copyWith(
-            primary: tokens.charcoal,
-            onPrimary: tokens.inkOnDark,
-            surface: tokens.card,
-            onSurface: tokens.inkPrimary,
-          ),
-          dialogTheme: DialogThemeData(
-            backgroundColor: tokens.card,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
-            ),
-          ),
-          datePickerTheme: DatePickerThemeData(
-            backgroundColor: tokens.card,
-            surfaceTintColor: Colors.transparent,
-            headerBackgroundColor: tokens.canvas,
-            headerForegroundColor: tokens.inkPrimary,
-            dividerColor: tokens.hairline,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
-            ),
-          ),
-        ),
-        child: child!,
-      );
-    },
-  );
-  if (picked == null) return null;
-  final ymd = BizDate.formatYmd(picked.year, picked.month, picked.day);
-  if (BizDate.isFuture(ymd, referenceToday: today)) return null;
-  return ymd;
 }

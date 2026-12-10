@@ -16,6 +16,7 @@ class StorageKeys {
   static const String lastCaptureMode = 'bodytrace.ui.last_capture_mode';
   static const String captureDefaultMode = 'bodytrace.ui.capture_default_mode';
   static const String themeMode = 'bodytrace.ui.theme_mode';
+  static const String onboardingSeen = 'bodytrace.ui.onboarding_seen.v1';
   static const String deepSeekConfig = 'bodytrace.deepseek.config.v2';
   static const String deepSeekApiKey = 'bodytrace.deepseek.api_key';
   static const String deepSeekBaseUrl = 'bodytrace.deepseek.base_url';
@@ -51,7 +52,11 @@ class FlutterSecureKeyValueStore implements SecureKeyValueStore {
 
   @override
   Future<void> delete(String key) async {
-    await _storage.delete(key: key);
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {
+      // 避免个别系统 Keychain 瞬态异常阻断冷启动或登出清场链路。
+    }
   }
 }
 

@@ -7,11 +7,10 @@ import 'core/network/secure_store.dart';
 import 'core/notifications/supplement_reminder_provider.dart';
 import 'core/state/app_state.dart';
 import 'core/theme/app_theme.dart';
-import 'core/theme/bodytrace_tokens.dart';
-import 'core/widgets/ambient_scaffold.dart';
-import 'core/widgets/sticker_hero.dart';
 import 'core/widgets_bridge/widget_sync_provider.dart';
 import 'features/auth/login_screen.dart';
+import 'features/onboarding/boot_splash_screen.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/shell/app_shell.dart';
 
 Future<void> main() async {
@@ -26,14 +25,27 @@ Future<void> main() async {
   );
 }
 
+enum _RootStage { booting, onboarding, login, shell }
+
 /// BodyTrace 应用根组件，统一挂载主题、会话模式切换以及本地通知与桌面小组件生命周期观察者。
 class BodyTraceApp extends ConsumerWidget {
   const BodyTraceApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(
-      bodyTraceControllerProvider.select((state) => state.mode),
+    final stage = ref.watch(
+      bodyTraceControllerProvider.select(
+        (state) => switch (state.mode) {
+          AppSessionMode.booting => _RootStage.booting,
+          AppSessionMode.demo || AppSessionMode.live => _RootStage.shell,
+          AppSessionMode.signedOut =>
+            (!state.onboardingCompleted &&
+                    !state.hasSavedSession &&
+                    state.errorMessage == null)
+                ? _RootStage.onboarding
+                : _RootStage.login,
+        },
+      ),
     );
     final themeMode = ref.watch(
       bodyTraceControllerProvider.select((state) => state.themeMode),
@@ -43,9 +55,14 @@ class BodyTraceApp extends ConsumerWidget {
     ref.watch(widgetSyncControllerProvider.select((s) => s.scopeKey));
     ref.watch(buddyControllerProvider.select((s) => s.scopeKey));
 
+    // 仅在登录态与未登录态间重建路由栈，让启动过渡屏 -> 引导页 -> 登录页保留顺滑淡入过渡。
+    final navBoundaryKey = ValueKey(
+      stage == _RootStage.shell ? 'authenticated-shell' : 'pre-auth-flow',
+    );
+
     return MaterialApp(
       // Drop pushed details and open forms when their account leaves the app.
-      key: ValueKey(mode),
+      key: navBoundaryKey,
       title: 'BodyTrace',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
@@ -57,43 +74,20 @@ class BodyTraceApp extends ConsumerWidget {
         onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
         child: child ?? const SizedBox.shrink(),
       ),
-      home: switch (mode) {
-        AppSessionMode.booting => const _BootSplash(),
-        AppSessionMode.signedOut => const LoginScreen(),
-        AppSessionMode.demo || AppSessionMode.live => const AppShell(),
-      },
-    );
-  }
-}
-
-class _BootSplash extends StatelessWidget {
-  const _BootSplash();
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return AmbientScaffold(
-      wash: AmbientWash.green,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const StickerHero(
-              assetPath: StickerAssets.bun,
-              size: 96,
-              showSparkles: false,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'BodyTrace',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: tokens.inkPrimary,
-              ),
-            ),
-          ],
-        ),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 340),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        child: switch (stage) {
+          _RootStage.booting => const BootSplashScreen(
+            key: ValueKey('root-booting'),
+          ),
+          _RootStage.onboarding => const OnboardingScreen(
+            key: ValueKey('root-onboarding'),
+          ),
+          _RootStage.login => const LoginScreen(key: ValueKey('root-login')),
+          _RootStage.shell => const AppShell(key: ValueKey('root-shell')),
+        },
       ),
     );
   }

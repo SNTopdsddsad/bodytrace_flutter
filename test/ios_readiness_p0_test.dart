@@ -77,7 +77,9 @@ void main() {
   });
 
   testWidgets('tapping blank area unfocuses active text field', (tester) async {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      StorageKeys.onboardingSeen: '1',
+    });
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
